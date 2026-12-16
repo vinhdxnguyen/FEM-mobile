@@ -5,20 +5,31 @@ const here = path.join(__dirname, '..', 'src');
 const src = fs.existsSync(path.join(here, 'template.html')) ? here : '/home/user/fem/src';   // the folder beside this one, as in the repository
 const out = path.join(__dirname, 'dist');
 const rd = (f) => fs.readFileSync(path.join(src, f), 'utf8');
-const wasm = rd('femcore-wasm.js') + '\n' + rd('femcore.js') + '\n';   // the WebAssembly core and its loader come first
-const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css'), core = rd('core.js'), ui = rd('ui.js');
-const js3 = rd('core3d.js') + '\n' + rd('ui3d.js');
-const jsS = rd('core3s.js') + '\n' + rd('models3s.js') + '\n' + rd('ui3s.js');   // plates, shells and solids   // the ready-made 3D floater
+// The page's scripts are made smaller before they go in: comments and spaces out, names inside functions shortened (terser, mangle only).
+// No expression is rewritten, so every calculation is the same code as in src/. The tests run on this built page.
+// FEM_PLAIN=1 node build.js keeps the scripts as written, for reading or debugging the built page.
+let small = (code) => code;
+if (!process.env.FEM_PLAIN) {
+  try {
+    const { minify_sync } = require('terser');
+    small = (code) => { const r = minify_sync(code, { compress: false, mangle: true }); if (r.error) throw r.error; return r.code; };
+  } catch (e) { if (e && e.code !== 'MODULE_NOT_FOUND') throw e; console.log('terser is not installed: the scripts go in as written (npm install in this folder to get the smaller page)'); }
+}
+const wasm = rd('femcore-wasm.js') + '\n';   // the WebAssembly core comes first, then its loader
+const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css');
+const main = small(rd('femcore.js') + '\n' + rd('core.js') + '\n' + rd('ui.js'));
+const js3 = small(rd('core3d.js') + '\n' + rd('ui3d.js'));   // the ready-made 3D floater
+const jsS = small(rd('core3s.js') + '\n' + rd('models3s.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids
 function build(headExtra, pre) {
   // function replacements so that "$" sequences in the sources are left alone
   return tpl.replace('<!--HEAD_EXTRA-->', () => headExtra)
     .replace('/*CSS*/', () => css)
     // the floater code goes in a script element of its own, so a fault in one part cannot stop the other from loading
-    .replace('/*JS*/', () => pre + wasm + core + '\n' + ui + '\n</script>\n<script>\n' + js3 + '\n</script>\n<script>\n' + jsS);
+    .replace('/*JS*/', () => pre + wasm + main + '\n</script>\n<script>\n' + js3 + '\n</script>\n<script>\n' + jsS);
 }
 fs.mkdirSync(path.join(out, 'pwa'), { recursive: true });
 const single = build('', '');
-if (/<\/script/i.test(wasm + core + ui + js3 + jsS)) throw new Error('script close tag inside the sources');
+if (/<\/script/i.test(wasm + main + js3 + jsS)) throw new Error('script close tag inside the sources');
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
 // PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.

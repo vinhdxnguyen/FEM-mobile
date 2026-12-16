@@ -1,5 +1,5 @@
 // Exports meshes and the app's frequencies for an independent check in Python.
-const FEM = require('/home/user/fem/src/core.js');
+const FEM = require('../src/core.js');
 const E = 210e9, A = 28.5e-4, I = 1943e-8, rho = 7850;
 const line = (id, a, b) => ({ id, kind: 'line', pts: [a, b], closed: false });
 const arc = FEM.arcThrough([5, 3], [8, 0], -1.2);

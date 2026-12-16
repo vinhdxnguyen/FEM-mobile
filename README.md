@@ -66,7 +66,7 @@ The plates and shells use a flat four-node element that bends, shears and stretc
 
 ## The WebAssembly core
 
-All the heavy arithmetic runs in one small WebAssembly module (about 210 KB) built from the Rust code in `source/core-rs/`. It has no outside libraries. The screens stay in JavaScript and call the core through a thin loader (`source/src/femcore.js`), so the app is still one page that works offline.
+All the heavy arithmetic runs in one small WebAssembly module (about 185 KB) built from the Rust code in `source/core-rs/`. It has no outside libraries. The screens stay in JavaScript and call the core through a thin loader (`source/src/femcore.js`), so the app is still one page that works offline.
 
 - **Same answers:** for every model the old app could solve, the core does the same arithmetic in the same order, so the displacements, stresses and frequencies agree with FEM Sketch to the last digit. This was checked on all 2D examples and sketches, the eight plate, shell and solid examples at every mesh level, and the floater set-ups.
 - **2D frames** (`band.rs`): the banded stiffness and mass matrices live in the core, which factors them and runs the mode search.
@@ -76,6 +76,9 @@ All the heavy arithmetic runs in one small WebAssembly module (about 210 KB) bui
   - larger shells use a sparse factor kept in single precision, ordered by minimum degree or nested dissection (whichever needs less work), as a preconditioner for conjugate gradients. It needs about a third of the memory of the full profile and converges in three or four steps;
   - larger solids use conjugate gradients with a block Jacobi preconditioner, which needs little more memory than the matrix itself;
   - a model that would need more than about 1.2 GB is refused with a message instead of stalling the phone.
+- **Vibration modes** work on all the trial shapes together: one pass over the factor solves for every shape, the mass is applied once a round, and three work arrays are kept instead of four. The shapes are stored in the factor's own order, so nothing is renumbered or copied in a round.
+- **Profile factor:** the sums over a row are taken four columns at a time. Each sum still adds its terms in the old order, so the answers do not change by a single bit, but the processor works on four sums at once instead of waiting on one.
+- **Static solve:** for models up to 16 MB of element matrices (all the examples in the app), the matrices worked out for the assembly are kept for the residual and the reactions instead of being worked out a second time. Larger models work them out twice, as before, to save the memory.
 
 ### Speed and memory
 
@@ -90,6 +93,20 @@ Measured in Node on a laptop; a recent phone is roughly two to four times slower
 | Solid cube, 20 × 20 × 20 bricks | 26,460 | 49 s | 1.3 s | 19 MB |
 | Solid cube, 30 × 30 × 30 bricks | 86,490 | too large | 8.6 s | 62 MB |
 | Floater, 20 modes | 294 | 0.19 s | 0.04 s | small |
+
+Ten vibration modes and the static solve of the app's largest examples, before and after the changes listed above (Node on a four-core cloud machine, the WebAssembly build; static answers are the same to the last bit, frequencies agree to about 14 digits):
+
+| Model | Unknowns | Static before | Static now | Ten modes before | Ten modes now |
+|---|---|---|---|---|---|
+| Water tank, finest mesh | 10,368 | 0.28 s | 0.17 s | 1.59 s | 0.95 s |
+| Plate with a hole, finest mesh | 9,783 | 0.42 s | 0.24 s | 1.29 s | 0.72 s |
+| Stiffened panel, finest mesh | 6,423 | 0.15 s | 0.09 s | 0.81 s | 0.48 s |
+| Thick pipe, finest mesh | 4,420 | 0.14 s | 0.08 s | 0.64 s | 0.37 s |
+| Square plate, 60 × 60 shells | 20,886 | 0.39 s | 0.39 s | 2.9 s | 1.8 s |
+| Square plate, 96 × 96 shells | 54,150 | 1.2 s | 1.3 s | 11.3 s | 4.0 s |
+| Square plate, 150 × 150 shells | 133,206 | 4.2 s | 4.1 s | 37 s | 13.6 s |
+
+The page itself is 662 KB to store (246 KB over the network with gzip), down from 898 KB (290 KB): the scripts are stripped of comments and spaces and the names inside functions are shortened when the page is built, and the compiled core gets a second size pass.
 
 The mesh levels in the app are those of FEM Sketch for now. Finer levels, and running the solver in the background so the screen stays live during a long solve, are the next steps.
 
@@ -108,8 +125,9 @@ Everything used is free and open source.
 
 1. Install Rust (`https://rustup.rs`) and the WebAssembly target: `rustup target add wasm32-unknown-unknown`.
 2. Install Node.js.
-3. In `source/build/`, run `node wasm.js` to build the core into `source/src/femcore-wasm.js`, then `node build.js` to build the app into `source/build/dist/`. Copy the files in `dist/pwa/` to the top of the repository to publish them.
-4. The screen tests use jsdom and @napi-rs/canvas: run `npm install` in `source/build/` once, then `node test-ui.js` and the other `test-*.js` files.
+3. In `source/build/`, run `npm install` once. It brings the build and test tools: terser (makes the page's scripts smaller), binaryen (its `wasm-opt` makes the compiled core smaller), and jsdom and @napi-rs/canvas for the icons and the screen tests.
+4. Still in `source/build/`, run `node wasm.js` to build the core into `source/src/femcore-wasm.js`, then `node build.js` to build the app into `source/build/dist/`. Copy the files in `dist/pwa/` to the top of the repository to publish them. `FEM_PLAIN=1 node build.js` leaves the scripts as written, which is easier to read when debugging the built page.
+5. Run the tests with `node test-ui.js` and the other `test-*.js` files. `source/core-rs/examples/` has two small timing tools for the native build: `cargo run --release --example modes plate 96` times a static solve and ten modes, `--example phases` the steps of the sparse solver.
 
 ## What the 2D model assumes
 

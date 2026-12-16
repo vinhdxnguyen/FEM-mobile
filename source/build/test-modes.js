@@ -1,5 +1,5 @@
 // Checks the vibration modes against closed-form results for beams, rods and rings.
-const FEM = require('/home/user/fem/src/core.js');
+const FEM = require('../src/core.js');
 let fails = 0, n = 0;
 const quiet = process.argv.includes('-q');
 function ok(name, cond, extra) { n++; if (!cond) { fails++; console.log('FAIL', name, extra || ''); } else if (!quiet) console.log('ok  ', name, extra || ''); }

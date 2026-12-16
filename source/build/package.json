@@ -12,5 +12,9 @@
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
     "jsdom": "^31.2.0"
+  },
+  "devDependencies": {
+    "binaryen": "^132.0.0",
+    "terser": "^5.51.4"
   }
 }

@@ -103,7 +103,7 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
 #[no_mangle] pub unsafe extern "C" fn m3s_assemble(h: usize, eq: *const f64, first: *const f64, ptr: *const f64, n: usize, shift: f64, has_shift: i32) {
     clear_out(); with_m(h, |m| {
         let nt = m.nn() * m.nd(); let num = num_from(sl(eq, nt), sl(first, n), sl(ptr, n + 1), n);
-        let (val, warp, _) = m.assemble_skyline(&num, if has_shift != 0 { Some(shift) } else { None });
+        let (val, warp, _) = m.assemble_skyline(&num, if has_shift != 0 { Some(shift) } else { None }, None);
         put(0, val); put(1, vec![warp]);
     })
 }
@@ -146,7 +146,7 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
 #[no_mangle] pub extern "C" fn m3s_modes_end(h: usize) {
     clear_out(); with_m(h, |m| {
         let st = m.modes.as_ref().unwrap(); let nt = st.nt; let mut sh = vec![0.0; st.want * nt];
-        for j in 0..st.want { for i in 0..nt { let q = st.eq[i]; if q >= 0 { sh[j * nt + i] = st.x[j * st.n + q as usize]; } } }
+        for i in 0..nt { let r = st.row[i]; if r >= 0 { for j in 0..st.want { sh[j * nt + i] = st.y[r as usize * st.q + j]; } } }
         put(0, st.mu.clone()); put(1, sh); put(2, vec![st.it as f64, if st.conv { 1.0 } else { 0.0 }, st.n as f64, st.work, st.sig, st.total, st.want as f64]);
     });
 }

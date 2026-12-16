@@ -1,5 +1,5 @@
 // Checks the solver and shape fitting against textbook results.
-const FEM = require('/home/user/fem/src/core.js');
+const FEM = require('../src/core.js');
 let fails = 0, n = 0;
 function ok(name, cond, extra) { n++; if (!cond) { fails++; console.log('FAIL', name, extra || ''); } else console.log('ok  ', name, extra || ''); }
 function close(name, got, want, rel) { ok(name, Math.abs(got - want) <= (rel || 1e-3) * Math.abs(want) + 1e-12, `got ${got} want ${want}`); }

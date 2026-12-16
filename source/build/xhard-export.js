@@ -1,6 +1,6 @@
 // Runs the hard sketches of hard-cases.js through the app's solver and writes the mesh and the app's answers to /tmp/xhard.json
 // for xhard.py, which solves each one again by a separately written method in extended precision.
-const FEM = require(process.env.FEM_CORE || '/home/user/fem/src/core.js');
+const FEM = require(process.env.FEM_CORE || '../src/core.js');
 const H = require('./hard-cases.js')(FEM), base = H.base, cases = H.cases;
 const out = {};
 Object.keys(cases).forEach((k) => {

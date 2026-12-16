@@ -129,6 +129,49 @@ impl<T: Store> SparseChol<T> {
         }
         for j in 0..nn { let v = self.perm[j] as usize; x[v * b..v * b + b].copy_from_slice(&y[j * b..j * b + b]); }
     }
+    /// Solve for q right-hand sides at once, in place and in the factor's own order: x[(j * b + d) * q + c] is unknown d
+    /// of the node eliminated j-th, right-hand side c. Nothing is copied or renumbered and the factor is read once for all of them;
+    /// each right-hand side sees the operations of `solve` in the same order.
+    pub fn solve_many(&self, x: &mut [f64], q: usize) {
+        let (nn, b) = (self.nn, self.b); let bb = b * b; let bq = b * q;
+        let mut yj = vec![0.0; bq]; let mut s = vec![0.0; q];
+        for j in 0..nn {
+            let d = &self.diag[j * bb..j * bb + bb];
+            {
+                let y = &mut x[j * bq..j * bq + bq];
+                for r in 0..b {
+                    for z in 0..r { let l = d[r * b + z]; let (lo, hi) = y.split_at_mut(r * q); let yz = &lo[z * q..z * q + q]; for c in 0..q { hi[c] -= l * yz[c]; } }
+                    let dr = d[r * b + r]; for v in y[r * q..r * q + q].iter_mut() { *v /= dr; }
+                }
+                yj.copy_from_slice(y);
+            }
+            for p in self.cptr[j]..self.cptr[j + 1] {
+                let r = self.rows[p] as usize; let l = &self.off[p * bb..p * bb + bb]; let yr = &mut x[r * bq..r * bq + bq];
+                for x0 in 0..b {
+                    for v in s.iter_mut() { *v = 0.0; }
+                    for z in 0..b { let lv = l[x0 * b + z].get(); let yz = &yj[z * q..z * q + q]; for c in 0..q { s[c] += lv * yz[c]; } }
+                    let t = &mut yr[x0 * q..x0 * q + q]; for c in 0..q { t[c] -= s[c]; }
+                }
+            }
+        }
+        for j in (0..nn).rev() {
+            yj.copy_from_slice(&x[j * bq..j * bq + bq]);
+            for p in self.cptr[j]..self.cptr[j + 1] {
+                let r = self.rows[p] as usize; let l = &self.off[p * bb..p * bb + bb]; let yr = &x[r * bq..r * bq + bq];
+                for z in 0..b {
+                    for v in s.iter_mut() { *v = 0.0; }
+                    for x0 in 0..b { let lv = l[x0 * b + z].get(); let yx = &yr[x0 * q..x0 * q + q]; for c in 0..q { s[c] += lv * yx[c]; } }
+                    let t = &mut yj[z * q..z * q + q]; for c in 0..q { t[c] -= s[c]; }
+                }
+            }
+            let d = &self.diag[j * bb..j * bb + bb];
+            for r in (0..b).rev() {
+                for z in r + 1..b { let l = d[z * b + r]; let (lo, hi) = yj.split_at_mut(z * q); let (t, yz) = (&mut lo[r * q..r * q + q], &hi[..q]); for c in 0..q { t[c] -= l * yz[c]; } }
+                let dr = d[r * b + r]; for v in yj[r * q..r * q + q].iter_mut() { *v /= dr; }
+            }
+            x[j * bq..j * bq + bq].copy_from_slice(&yj);
+        }
+    }
 }
 
 /// w -= l m' for b x b blocks (b fixed at compile time, so the loops unroll).
