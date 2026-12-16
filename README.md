@@ -73,7 +73,7 @@ The plates and shells use a flat four-node element that bends, shears and stretc
 
 **The response in time.** The equations of motion M a + C v + K u = F(t) are stepped with Newmark's average-acceleration rule, which is stable for any step and adds no damping of its own. Damping is of the Rayleigh kind, set as a share of critical at the first own period and at five times its frequency (2 % to start with). The step is a twentieth of the shortest period that matters, and the stiffness with the mass and damping is factored once for the whole run, so a step costs one back-substitution. With a wave, the load of the resting answer is followed through the wave period as a mean and six harmonics, eased in over the first period, and the water that moves with a member is added to its mass, (C_M − 1) ρ πD²/4 for each metre under water. On plates, shells and solids the first own period is estimated from the resting shape; it only sets the step and the damping.
 
-The time-stepping sits in `source/core-rs/src/transient.rs` behind one small interface (multiply by the mass, set up and solve the stepping matrix), so a first-order problem such as heat flow can use the same stepping later.
+The time-stepping sits in `source/core-rs/src/transient.rs` behind one small interface (multiply by the mass, set up and solve the stepping matrix), so a first-order problem can use the same plumbing: the heat runs below step through it too.
 
 **Checked against known answers** (`test-sea.js`, `test-dyn.js`, `test-ui-time.js`, and the core's own tests):
 
@@ -96,9 +96,52 @@ The time-stepping sits in `source/core-rs/src/transient.rs` behind one small int
 
 Shells are factored once and then step fast, at the price of memory. Large solids are stepped with conjugate gradients, which is light but slow: a faster preconditioner for solids would speed these runs up the most. The kept states take at most 32 MB more.
 
+## Heat, and temperatures as a load
+
+On the plates, shells and solids screen the **Heat** button in the View row opens the heat set-up. Tap a named edge or face and choose how it is heated or cooled:
+
+- **Temperature:** held at a value in °C.
+- **Heat flow:** so many watts in (or, with a minus, out), spread evenly over the face or edge.
+- **Fluid:** cooled or warmed by a fluid such as air or sea water, with a film coefficient in W/m²K and the fluid's temperature.
+
+**Heat values** sets the conductivity, the heat capacity, the thermal expansion, heat made inside the material, the temperature at the start and the stress-free temperature. They start from typical values for the material of the example (steel: 45 W/m·K, 480 J/kg·K, 12 × 10⁻⁶ per K).
+
+- **Solve heat** gives the temperatures at rest, drawn on the model with a scale in °C. A tap on the model reads the temperature there, and **Details** lists where the heat goes in and out.
+- **In time** follows the model as it warms or cools from an even start. The sheet proposes a length (five settling times) and 200 steps, and offers two rules: backward Euler, which never ripples, and the trapezoidal rule, which is finer. The bar under the picture plays the run, and its chart shows the hottest, the coldest and the tapped point against time.
+- **Stress from this** solves the stresses with the temperatures as a load, together with the supports and loads already set. **Stress now** in the bar of a run does it for the instant on show. **Use in Solve** keeps the heat in every later Solve.
+
+The set-up is kept with the example on the device. Long solves run on the second thread like the others, so the screen stays free and **Stop** ends a run.
+
+**What is solved.** At rest: conduction k ∇²T + q = 0 with held temperatures, a given heat flow and Newton cooling h (T − T_fluid) on named faces and edges. In time: ρc ∂T/∂t = k ∇²T + q, stepped with the one-parameter rule through the same interface as the response in time (`HeatOp` in `source/core-rs/src/heat.rs` is the heat counterpart of the stepping matrix there). The heat that a node stores and the film on a face are gathered at the nodes, so the backward rule never leaves the range between the start and the surroundings. Temperatures use the mesh of the stress model with one unknown per node, against six for a shell and three for a solid, which keeps the heat solve light. The load on the stress solve is the strain α (T − T_ref) that the material would take if free: a free body grows without stress, and a held one pushes back.
+
+**Fast and light.** The heat matrix is factored once (sparse Cholesky, nested dissection) while that is cheap, and solved by conjugate gradients otherwise. Plates and shells are factored. A solid at rest goes to conjugate gradients beyond a small size, where a factor is heavy. A run on a solid starts with conjugate gradients and counts the rounds of its third step: with many rounds (a thin or finely meshed solid) it moves to the factor if that pays back within thirty steps. The choice counts multiplications and never the clock, so a run takes the same turn on the page and in the background. Kept states are stored in single precision.
+
+**Checked against known answers** (the core's own tests in `heat.rs`, `test-heat.js` and `test-ui-heat.js`):
+
+- A wall between two held temperatures: a straight line and the heat flow k A ΔT / L, to nine digits with both solvers. A wall cooled by a fluid on one face: the two resistances in a row. Heat made inside a wall: the parabola (Incropera and DeWitt, *Fundamentals of Heat and Mass Transfer*, chapter 3).
+- A plate of shells heated along one edge, and the same plate as a cooling fin with an insulated tip (Incropera, section 3.6).
+- A thick pipe wall: the logarithm, and the heat flow 2πk ΔT / ln(b/a).
+- A model with nothing that sets its level is told so, not solved.
+- In time: a sine of temperature in a wall dies away as exp(−t/τ) (Carslaw and Jaeger, *Conduction of Heat in Solids*, chapter 3), within 0.6 % with backward Euler and 0.06 % with the trapezoidal rule at 200 steps. A wall suddenly held hot on one face follows the error function, within 0.25 °C of an 80 °C step. A small hot body in a fluid cools as the exponential of lumped capacitance (Incropera, section 5.1).
+- Temperatures as a load: a free block warmed evenly or along a slope grows by α ΔT with no stress (Boley and Weiner, *Theory of Thermal Stresses*, section 3.3). A bar kept from growing takes σ = −E α ΔT (Timoshenko and Goodier, *Theory of Elasticity*, article 148). A plate of shells warmed evenly grows free, and held at two ends it takes −E t α ΔT per width. A thick pipe that is hot inside takes the hoop, radial and axial stresses of article 151, within 2 %.
+- All eight examples: the temperatures stay between the fluid and the held values, the heat that goes in equals the heat that leaves, a run in time ends on the resting answer, and the worker gives the same numbers as the page. The screen is checked tap by tap in `test-ui-heat.js`.
+
+**What it costs** (`node time-heat.js`; uneven heating, so not the special cases that solve in a few rounds; Node on a four-core cloud machine, not measured on a phone, and the times move by a third from run to run):
+
+| Model | Temperatures | At rest | Run in time: setting up | each step | Memory of the heat solve | Temperature load | Stress unknowns |
+|---|---|---|---|---|---|---|---|
+| Square plate, 96 × 96 shells | 9,384 | 0.15 s | 0.08 s | 3 ms | 4 MB | 0.03 s | 54,150 |
+| Square plate, 150 × 150 shells | 22,763 | 0.2 s | 0.2 s | 6 ms | 12 MB | 0.03 s | 133,206 |
+| Solid block, 20 × 20 × 20 bricks | 9,212 | 0.06 s | 0.03 s | 3 to 4 ms | 4 MB | 0.1 s | 26,460 |
+| Solid block, 30 × 30 × 30 bricks | 29,691 | 0.3 s | 0.1 s | 16 to 19 ms | 11 MB | 0.4 to 0.6 s | 86,490 |
+
+So the heat solve is a small part of a coupled answer: the stress solve that follows costs what it costs without heat (see Speed and memory below). On the examples at their finest mesh a heat solve takes under 0.1 s and a run of 200 steps 0.03 to 1 s.
+
+**Limits.** Heat is on the plates, shells and solids screen only, not on the 2D sketch or the 3D floater. A shell has one temperature through its thickness, so a hot face and a cold face (thermal bending) cannot be shown, and a fluid cools one face. Heating and cooling stay constant during a run and are put on at once from an even start. No radiation, and the heat values do not change with temperature. The stresses are linear and elastic as elsewhere. **In time** for vibration is not offered on a result that carries a temperature load.
+
 ## The WebAssembly core
 
-All the heavy arithmetic runs in one small WebAssembly module (about 211 KB) built from the Rust code in `source/core-rs/`. It has no outside libraries. The screens stay in JavaScript and call the core through a thin loader (`source/src/femcore.js`), so the app is still one page that works offline.
+All the heavy arithmetic runs in one small WebAssembly module (about 258 KB) built from the Rust code in `source/core-rs/`. It has no outside libraries. The screens stay in JavaScript and call the core through a thin loader (`source/src/femcore.js`), so the app is still one page that works offline.
 
 - **Same answers:** for every model the old app could solve, the core does the same arithmetic in the same order, so the displacements, stresses and frequencies agree with FEM Sketch to the last digit. This was checked on all 2D examples and sketches, the eight plate, shell and solid examples at every mesh level, and the floater set-ups.
 - **2D frames** (`band.rs`): the banded stiffness and mass matrices live in the core, which factors them and runs the mode search.
@@ -140,7 +183,7 @@ Ten vibration modes and the static solve of the app's largest examples, before a
 
 The page itself is 671 KB to store (250 KB over the network with gzip), down from 898 KB (290 KB): the scripts are stripped of comments and spaces and the names inside functions are shortened when the page is built, and the compiled core gets a second size pass.
 
-With wave loads and the response in time added, the page is 753 KB to store (280 KB with gzip): 28 KB more core and the rest the new screens and their code.
+With wave loads and the response in time added, the page is 753 KB to store (280 KB with gzip): 28 KB more core and the rest the new screens and their code. Heat and temperatures as a load bring it to 857 KB (317 KB with gzip): the core is 47 KB larger and the rest is the heat screens.
 
 ### Solving in the background
 
@@ -184,7 +227,7 @@ Everything used is free and open source.
 2. Install Node.js.
 3. In `source/build/`, run `npm install` once. It brings the build and test tools: terser (makes the page's scripts smaller), binaryen (its `wasm-opt` makes the compiled core smaller), and jsdom and @napi-rs/canvas for the icons and the screen tests.
 4. Still in `source/build/`, run `node wasm.js` to build the core into `source/src/femcore-wasm.js`, then `node build.js` to build the app into `source/build/dist/`. Copy the files in `dist/pwa/` to the top of the repository to publish them. `FEM_PLAIN=1 node build.js` leaves the scripts as written, which is easier to read when debugging the built page.
-5. Run the tests with `node test-ui.js` and the other `test-*.js` files. `source/core-rs/examples/` has two small timing tools for the native build: `cargo run --release --example modes plate 96` times a static solve and ten modes, `--example phases` the steps of the sparse solver.
+5. Run the tests with `node test-ui.js` and the other `test-*.js` files. `source/core-rs/examples/` has two small timing tools for the native build: `cargo run --release --example modes plate 96` times a static solve and ten modes, `--example phases` the steps of the sparse solver. `node time-heat.js` in `source/build/` times the heat solve, a heat run and the temperature load at medium size.
 
 ## What the 2D model assumes
 
@@ -203,7 +246,7 @@ It is a sketching and learning tool. Check anything that matters with your usual
 
 - `index.html`: the whole app.
 - `sw.js`, `manifest.webmanifest`, `fem-sketch-180.png`, `fem-sketch-192.png`, `fem-sketch-512.png`, `fem-sketch-icon.svg`, `fem-sketch-32.png`: let a phone save the app and open it with no connection.
-- `source/src/`: the screens and the loader of the WebAssembly core. `bg.js` runs the core on a second thread. `sea.js` holds the wave and current loads, `dyn.js` drives the time-stepping, and `uitime.js` is the In time sheet, bar and chart.
+- `source/src/`: the screens and the loader of the WebAssembly core. `bg.js` runs the core on a second thread. `sea.js` holds the wave and current loads, `dyn.js` drives the time-stepping, and `uitime.js` is the In time sheet, bar and chart. `heat.js` calls the heat part of the core and `uiheat.js` is the Heat row, its sheets and the bar of a heat run.
 - `source/core-rs/`: the Rust code of the WebAssembly core.
 - `source/build/`: the build script and the automated tests. The 2D inner forces and stresses are checked against hand formulas for a cantilever, a simply supported beam, a bar, a load along a member and the portal frame (`test-core.js`), and the result picker on the screen in `test-ui-stress.js`. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), including the stress in a tube and a box wall from bending, shear, twisting and pull, and its screen in `test-ui3d.js`. The plate, shell and solid elements are checked against textbook results and a separately written reference (`test-core3s.js`, `oracle-elems.json`), and their screen in `test-ui3s.js`. The stress components are checked there too: turned into x, y and z they give back the von Mises stress at every point, and they match the textbook plate, the Lamé pipe and the stress at the hole. `test-results-all.js` solves every example, a set of drawn 2D sketches, every support choice of the plate, shell and solid examples and eight floater set-ups, and checks that every result in the picker gives finite values or a short reason why it cannot arise, and that the colour range and the unit work for each: every unit in the readout, the boxes and Details, a range set by hand with Apply and with the keyboard's Go key, its end marks, a wrong-way range or a box without a number refused, and Full range. `test-solvers.js` checks that the profile, sparse, mixed and conjugate gradient solvers give the same answers, that the right one is picked for each size, that a model too large is refused and that a solve can be stopped. `test-ui-range.js` checks that values beyond a range take the end colours, that a tap reads in the chosen unit, and that the units are kept for the next visit. `test-bg.js` runs the page with a second thread standing in for the browser's worker (`fake-worker.js`): every example solved and its modes found in the background match the page's own to the last bit, Stop and a change of the model end the job, the page stays free during a plate of 54,150 unknowns, the worker is ended after a large job, and a browser with no worker falls back to solving on the page.
 

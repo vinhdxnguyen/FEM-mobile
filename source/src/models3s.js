@@ -1,6 +1,6 @@
 /* FEM Sketch shells and solids: the example structures. Each builder returns a mesh in structured blocks, named places to tap
    (edges and faces), the supports and loads it starts with, and the textbook answers to compare with. No DOM. Units inside: m, N, Pa, kg. */
-var FEMSX = (function (F) {
+var FEMSX = (function (F, H) {
   'use strict';
   var PI = Math.PI, sqrt = Math.sqrt, abs = Math.abs;
   var UX = 1, UY = 2, UZ = 4, RX = 8, RY = 16, RZ = 32, ALL = 63, PIN = 7;
@@ -663,8 +663,11 @@ var FEMSX = (function (F) {
     return { get: get, zero: zero };
   }
 
-  function run(ex, cfg) {
-    var bc = conditions(ex, cfg), t0 = Date.now(), res = F.solve(ex.model, bc.fix, bc.F);
+  /* o.T: temperatures to use as the load in place of the ones at rest (a state of a run in time, see heatLoad). */
+  function run(ex, cfg, o) {
+    var bc = conditions(ex, cfg), t0 = Date.now(), hd = heatLoad(ex, cfg, o), res;
+    if (hd) { var th = H.load(ex.model, hd, bc.F); if (!th.ok) return th; sums(bc); bc.th = th; }
+    res = F.solve(ex.model, bc.fix, bc.F);
     if (!res.ok) return res;
     res.ms = Date.now() - t0;
     return finish(ex, cfg, bc, res, null);
@@ -675,6 +678,13 @@ var FEMSX = (function (F) {
     var nn = ex.model.X.length / 3, i, d, react = [0, 0, 0], mx = 0, at = -1;
     for (i = 0; i < nn; i++) { for (d = 0; d < 3; d++) react[d] += res.R[i * bc.nd + d]; var m = Math.hypot(res.U[i * bc.nd], res.U[i * bc.nd + 1], res.U[i * bc.nd + 2]); if (m > mx) { mx = m; at = i; } }
     res.react = react; res.maxU = mx; res.maxUAt = at;
+    if (bc.th) {   // a temperature load: what the free swelling alone would give is not stress, so it comes off the centre values
+      var tc = bc.th.cen, tl = Infinity, th = -Infinity, T = bc.th.T;
+      cen = cen || F.centres(ex.model, res.U);
+      for (i = 0; i < cen.length; i++) cen[i] -= tc[i];
+      for (i = 0; i < nn; i++) { if (T[i] < tl) tl = T[i]; if (T[i] > th) th = T[i]; }
+      res.th = { T: T, t0: bc.th.t0, lo: tl, hi: th, even: bc.th.even, given: bc.th.given, ms: bc.th.ms };
+    }
     var rec = recover(ex, res.U, cen); res.rec = rec;
     /* von Mises stress at the corners of every element, for colouring: 4 per shell element, 8 per brick */
     var nen = ex.kind === 'shell' ? 4 : 8, ne = ex.model.conn.length / nen, vm = new Float32Array(ne * nen), top = 0, topAt = -1;
@@ -696,7 +706,7 @@ var FEMSX = (function (F) {
       solid: function (node, comp) { return rec.nodal[node * 6 + comp]; },
       nearIndex: function (list, axis, val) { var best = 0; for (var k = 1; k < list.length; k++) if (abs(ex.model.X[3 * list[k] + axis] - val) < abs(ex.model.X[3 * list[best] + axis] - val)) best = k; return best; }
     };
-    res.checks = ex.checks && !bc.plain ? ex.checks(cfg, res, pick) : [];   // a state from a run in time has no textbook value
+    res.checks = ex.checks && !bc.plain && !bc.th ? ex.checks(cfg, res, pick) : [];   // a state from a run in time has no textbook value
     res.checks.forEach(function (c) { c.diff = c.ref ? (c.fe - c.ref) / abs(c.ref) : 0; });
     return res;
   }
@@ -730,17 +740,109 @@ var FEMSX = (function (F) {
     sent = { gen: gen, sig: sig };
     return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat };
   }
-  function runBg(ex, cfg, bg, done, prog) {
+  function runBg(ex, cfg, bg, done, prog, o) {
     var bc = null;
     return bg.run(function (gen) {
       bc = conditions(ex, cfg, true);
-      return { m: { kind: 'solveS', model: modelFor(ex, cfg, gen), mat: cfg.mats, kd: ex.model.kd, fix: bc.fix, F: bc.F, g: cfg.g ? GRAV : null }, tr: [bc.fix.buffer, bc.F.buffer] };
+      var hd = heatLoad(ex, cfg, o);   // the temperatures are worked out in the worker too, before the solve
+      return { m: { kind: 'solveS', model: modelFor(ex, cfg, gen), mat: cfg.mats, kd: ex.model.kd, fix: bc.fix, F: bc.F, g: cfg.g ? GRAV : null, heat: hd }, tr: [bc.fix.buffer, bc.F.buffer] };
     }, function (err, r, x) {
       if (err) { sent.gen = -1; done(err); return; }
       var res = r.res;
       if (!res.ok) { done(null, res, x); return; }
-      try { bc.fix = r.fix; bc.F = r.F; sums(bc); res = finish(ex, cfg, bc, res, r.cen); } catch (x) { done({ error: String((x && x.message) || x), thrown: x }); return; }
+      try { bc.fix = r.fix; bc.F = r.F; sums(bc); if (r.th) bc.th = r.th; res = finish(ex, cfg, bc, res, r.cen); } catch (x) { done({ error: String((x && x.message) || x), thrown: x }); return; }
       done(null, res, x);
+    }, prog);
+  }
+
+  /* ---------- heat (heat.js) ----------
+     cfg.heat: { on (1: Solve uses the temperatures as a load), t0 (the temperature of the whole structure before anything heats or cools it, C),
+       tref (the temperature at which it is free of stress, C), k (W/m K), c (J/kg K), al (expansion per degree), q (heat made inside, W/m3),
+       bc: { region name: { k: 'T', v (C) } | { k: 'q', v (W in all, spread evenly; plus goes in) } | { k: 'h', v (film coefficient, W/m2 K), ta (fluid, C) } } }
+     The density is the one of the materials. A shell is taken as one temperature through its thickness; its faces cool on one side. */
+  var HEATK = { T: 'Temperature', q: 'Heat flow', h: 'Fluid' };
+  function heatDefaults(ex) {
+    var E = ex.mats[0].E, m = E > 150e9 ? [45, 480, 12e-6] : E > 50e9 ? [160, 900, 23e-6] : [1.7, 880, 10e-6];   // steel, aluminium, concrete
+    return { on: 0, t0: 20, tref: 20, k: m[0], c: m[1], al: m[2], q: 0, bc: {} };
+  }
+  function heatOf(ex, cfg) { return cfg.heat || (cfg.heat = heatDefaults(ex)); }
+  /* The heat side of the model as heat.js takes it, and what was set: nT held parts, nQ heat flows, nH cooled parts, qsum (W put on as heat flows). */
+  function heatBC(ex, cfg) {
+    var Hc = heatOf(ex, cfg), model = ex.model, shell = ex.kind === 'shell', X = model.X, c = model.conn, nn = X.length / 3, i, k;
+    var mats = [], fix = new Uint8Array(nn), Td = new Float64Array(nn), pn = [], pv = [], out = { nT: 0, nQ: 0, nH: 0, qsum: 0 }, nodeT = null;
+    cfg.mats.forEach(function (m) { mats.push(Hc.k, m.rho * Hc.c, shell ? m.t : 1, Hc.q); });
+    function thick(n) {
+      if (!nodeT) { nodeT = new Float64Array(nn); for (var e = 0; e < c.length / 4; e++) { var t = cfg.mats[model.emat ? model.emat[e] : 0].t; for (var j = 0; j < 4; j++) if (t > nodeT[c[4 * e + j]]) nodeT[c[4 * e + j]] = t; } }
+      return nodeT[n];
+    }
+    ex.regions.forEach(function (r) {
+      var b = Hc.bc[r.name]; if (!b || !HEATK[b.k]) return;
+      if (b.k === 'T') { out.nT++; r.nodes.forEach(function (n) { fix[n] = 1; Td[n] = b.v; }); return; }
+      var h = b.k === 'h' ? b.v : 0, g = b.k === 'h' ? b.v * b.ta : b.v / r.size;
+      if (b.k === 'h') { if (!(h > 0)) return; out.nH++; } else { if (!b.v) return; out.nQ++; out.qsum += b.v; }
+      if (r.segs) for (i = 0; i < r.segs.length; i += 2) { var a = r.segs[i], d = r.segs[i + 1]; pn.push(a, d, 0, 0); pv.push(2, h, g, b.k === 'h' ? (thick(a) + thick(d)) / 2 : 1); }   // a heat flow on an edge is given per length already
+      else if (r.elems) r.elems.forEach(function (e) { pn.push(c[4 * e], c[4 * e + 1], c[4 * e + 2], c[4 * e + 3]); pv.push(4, h, g, 1); });
+      else if (r.faces) r.faces.forEach(function (q) { var fc = F.FACE[q[1]]; for (k = 0; k < 4; k++) pn.push(c[8 * q[0] + fc[k]]); pv.push(4, h, g, 1); });
+    });
+    out.hc = { mats: Float64Array.from(mats), fix: fix, Td: Td, pn: Uint32Array.from(pn), pv: Float64Array.from(pv) };
+    out.none = !out.nT && !out.nH && !out.nQ && !Hc.q;
+    return out;
+  }
+  /* What Solve needs to put the temperatures on as a load, or null when they are not used. o.T: temperatures given by the caller.
+     With nothing heating or cooling it, the whole structure sits at t0. */
+  function heatLoad(ex, cfg, o) {
+    var Hc = cfg.heat, T = o && o.T;
+    if (!T && !(Hc && Hc.on)) return null;
+    Hc = heatOf(ex, cfg);
+    var d = { t0: Hc.tref, alpha: cfg.mats.map(function () { return Hc.al; }) };
+    if (T) d.T = Float64Array.from(T);
+    else { var b = heatBC(ex, cfg); if (b.none) d.even = Hc.t0; else d.hc = b.hc; }
+    return d;
+  }
+  /* Everything that follows the heat solve: the range, where the heat goes in and out, and the largest flow. */
+  function heatFinish(ex, cfg, b, res) {
+    var nn = ex.model.X.length / 3, T = res.T, i, lo = Infinity, hi = -Infinity, loAt = -1, hiAt = -1, qin = 0, qout = 0, vol = 0, top = 0, topAt = -1, Hc = heatOf(ex, cfg), fl = res.flux;
+    for (i = 0; i < nn; i++) { if (T[i] < lo) { lo = T[i]; loAt = i; } if (T[i] > hi) { hi = T[i]; hiAt = i; } if (b.hc.fix[i]) { if (res.R[i] > 0) qin += res.R[i]; else qout -= res.R[i]; } }
+    for (i = 0; i < nn; i++) vol += res.cap[i] / b.hc.mats[1];   // every material has the same heat per volume and degree only when the densities agree
+    if (cfg.mats.some(function (m) { return m.rho !== cfg.mats[0].rho; })) { vol = 0; }
+    for (i = 0; i < fl.length; i += 3) { var m = Math.hypot(fl[i], fl[i + 1], fl[i + 2]); if (m > top) { top = m; topAt = i / 3; } }
+    res.heat = true; res.lo = lo; res.hi = hi; res.loAt = loAt; res.hiAt = hiAt; res.qin = qin; res.qout = qout; res.qflow = b.qsum; res.qgen = Hc.q * vol;
+    res.film = qin - qout + b.qsum + res.qgen;   // at rest what goes in comes out: the rest leaves to the fluids (minus: the fluids bring it in)
+    res.nT = b.nT; res.nQ = b.nQ; res.nH = b.nH; res.maxFlux = top; res.maxFluxAt = topAt; res.fix = b.hc.fix;
+    return res;
+  }
+  /* the temperatures at rest, on the screen's own thread */
+  function heatRun(ex, cfg) {
+    var b = heatBC(ex, cfg); ex.model.mat = cfg.mats;
+    var res = H.steady(ex.model, b.hc);
+    return res.ok ? heatFinish(ex, cfg, b, res) : res;
+  }
+  /* the same on the second thread */
+  function heatBg(ex, cfg, bg, done, prog) {
+    var b = null;
+    return bg.run(function (gen) {
+      b = heatBC(ex, cfg);
+      return { m: { kind: 'heatS', model: modelFor(ex, cfg, gen), mat: cfg.mats, kd: ex.model.kd, hc: b.hc } };
+    }, function (err, r, x) {
+      if (err) { sent.gen = -1; done(err); return; }
+      var res = r.res;
+      if (!res.ok) { done(null, res, x); return; }
+      try { res = heatFinish(ex, cfg, b, res); } catch (x2) { done({ error: String((x2 && x2.message) || x2), thrown: x2 }); return; }
+      done(null, res, x);
+    }, prog);
+  }
+  /* What a run in time starts from. opt: { len, steps, theta, probes }; the whole structure starts at t0. */
+  function heatTimeOpts(ex, cfg, opt) { var o = { T0: heatOf(ex, cfg).t0 }, k; for (k in opt) o[k] = opt[k]; return o; }
+  /* the plan of such a run: how fast the structure settles, and the steps (see plan in heat.js) */
+  function heatPlan(ex, cfg, opt) { var b = heatBC(ex, cfg); ex.model.mat = cfg.mats; var p = H.plan(ex.model, b.hc, opt); if (p.ok) p.none = b.none; return p; }
+  function heatTime(ex, cfg, opt) { var b = heatBC(ex, cfg); ex.model.mat = cfg.mats; return H.run(ex.model, b.hc, heatTimeOpts(ex, cfg, opt)); }
+  /* The run in time on the second thread (see stream in heat.js): prog(message) brings the plan, the kept states and the progress, done(err, closing message). */
+  function heatTimeBg(ex, cfg, opt, bg, done, prog) {
+    return bg.run(function (gen) {
+      return { m: { kind: 'heatTimeS', model: modelFor(ex, cfg, gen), mat: cfg.mats, kd: ex.model.kd, hc: heatBC(ex, cfg).hc, opt: heatTimeOpts(ex, cfg, opt) } };
+    }, function (err, r, x) {
+      if (err) { sent.gen = -1; done(err); return; }
+      done(null, r, x);
     }, prog);
   }
   /* The response in time on the second thread, from the resting result `base` (see m3sStream in dyn.js). opt: { how, p, len, zeta }.
@@ -778,6 +880,7 @@ var FEMSX = (function (F) {
     return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
   }
 
-  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
-})(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'));
+  return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
+    LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+})(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

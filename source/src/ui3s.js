@@ -80,6 +80,15 @@
       S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, f: num(c.f, 0, 1, 0.5), sgn: c.sgn === -1 ? -1 : 1 };
     } catch (e) { /* start fresh */ }
   }
+  /* the heat side of the settings: what each named part does to the heat, and the heat values of the material */
+  function cleanHeat(ex, q) {
+    var d = FEMSX.heatDefaults(ex), h = { on: q.on ? 1 : 0, t0: num(q.t0, -273, 5000, d.t0), tref: num(q.tref, -273, 5000, d.tref), k: num(q.k, 1e-3, 1e4, d.k), c: num(q.c, 1, 1e5, d.c), al: num(q.al, 0, 1e-3, d.al), q: num(q.q, -1e12, 1e12, 0), bc: {} };
+    if (q.bc && typeof q.bc === 'object') ex.regions.forEach(function (r) {
+      var b = q.bc[r.name]; if (!b || !FEMSX.HEATK[b.k] || !isFinite(+b.v)) return;
+      h.bc[r.name] = b.k === 'T' ? { k: 'T', v: num(b.v, -273, 5000, d.t0) } : b.k === 'q' ? { k: 'q', v: num(b.v, -1e12, 1e12, 0) } : { k: 'h', v: num(b.v, 0, 1e7, 0), ta: num(b.ta, -273, 5000, d.t0) };
+    });
+    return h;
+  }
   /* The settings of an example, from what was saved: anything that does not fit the example is dropped. */
   function clean(ex, q) {
     var c = FEMSX.defaults(ex); if (!q || typeof q !== 'object') return c;
@@ -96,6 +105,7 @@
         });
       }
       c.g = q.g ? 1 : 0;
+      if (q.heat && typeof q.heat === 'object' && !Array.isArray(q.heat)) c.heat = cleanHeat(ex, q.heat);
       c.pts = []; var keys = {};
       if (Array.isArray(q.pts)) q.pts.forEach(function (p) {
         var o = cleanPick(ex, p); if (!o) { if (p && (p.t === 'e' || p.t === 'f') && p.lv !== ex.level) ui.dropped++; return; }
@@ -158,9 +168,13 @@
     if (t === undefined) { t = -Infinity; r.nodes.forEach(function (p) { t = Math.max(t, ex.model.X[3 * p + 2]); }); t = +t.toFixed(3); }
     return t;
   }
+  /* is anything of the heat side in use: a part heated or cooled, heat made inside, or the temperatures as a load */
+  function heatSet(c) { var h = c.heat; return !!h && (!!h.on || !!h.q || Object.keys(h.bc).length > 0); }
+  function heatOn(name) { return CFG.heat ? CFG.heat.bc[name] || null : null; }
+  function heatText(name) { var b = heatOn(name); return !b ? '' : b.k === 'T' ? 'held at ' + trim(b.v, 2) + ' \u00b0C' : b.k === 'q' ? (b.v < 0 ? 'heat out ' : 'heat in ') + FEMRange.num(Math.abs(b.v)) + ' W' : 'fluid at ' + trim(b.ta, 2) + ' \u00b0C'; }
   function sameAsStart() {
     var d = FEMSX.defaults(EX);
-    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; })]); }
+    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0]); }
     return key(d) === key(CFG);
   }
 
@@ -172,7 +186,7 @@
   function carries(r) { return !!CFG.sup[r.name] || loaded(r); }
   function nCarried() { return Object.keys(CFG.sup).length + CFG.loads.filter(function (l) { return !!l.v; }).length + pts().length + psups().length + (CFG.g ? 1 : 0); }
   /* the named edges and faces that the tool in hand lets you tap */
-  function offer(r) { return ui.mode === 'support' ? ui.pk === 'part' && r.sup.length > 0 : ui.mode === 'load' ? ui.pk === 'part' && r.loads.length > 0 : ui.mode === 'erase' ? carries(r) : false; }
+  function offer(r) { return ui.mode === 'heat' ? true : ui.mode === 'support' ? ui.pk === 'part' && r.sup.length > 0 : ui.mode === 'load' ? ui.pk === 'part' && r.loads.length > 0 : ui.mode === 'erase' ? carries(r) : false; }
   function lower(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
   function remodel() {
     EX = FEMSX.build(S.id, S.level) || FEMSX.build((S.id = 'plate'), S.level);
@@ -298,9 +312,9 @@
   function changed(what) {
     rmCancel();
     if (undoCfg) hideToast();   // the Undo on show was for the set-up before this change
-    timeOff(); ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
+    timeOff(); var hot = !!(ui.result && ui.result.heat); ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
     if (what !== 1) ui.modes = null;
-    if (ui.mode === 'result' || (ui.mode === 'modes' && !ui.modes)) ui.mode = 'view';
+    if (ui.mode === 'result' || (ui.mode === 'modes' && !ui.modes)) ui.mode = hot ? 'heat' : 'view';   // a change made while the temperatures show goes on from the heat set-up
     if (ui.mode === 'modes') setModeShape();
     refreshLoads(); save(); sync(); draw();
   }
@@ -364,14 +378,15 @@
   }
   /* the colour of each named face in the plain picture: picked, held, loaded, or offered for a tap */
   function tints() {
-    var out = [pal.dry], pick = (ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part';
+    var out = [pal.dry], heat = ui.mode === 'heat', pick = heat || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part');
     function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
     EX.regions.forEach(function (r) {
       var c = pal.dry;
       if (r.type === 'face') {
-        var l = loadOn(r.name), offered = offer(r);
-        if (CFG.sup[r.name]) c = mix(c, pal.sup3, 0.42);
-        if (l && l.v) c = mix(c, pal.load3, 0.26);
+        var l = loadOn(r.name), offered = offer(r), hb = heat ? heatOn(r.name) : null;
+        if (hb) c = mix(c, hb.k === 'h' ? pal.sup3 : pal.load3, 0.36);   // heat set-up: warm colour for what heats, cool for what cools
+        if (!heat && CFG.sup[r.name]) c = mix(c, pal.sup3, 0.42);
+        if (!heat && l && l.v) c = mix(c, pal.load3, 0.26);
         if (offered) c = mix(c, pal.acc3, 0.12);
         if (pick && ui.sel === r.name) c = mix(pal.dry, pal.acc3, 0.5);
       }
@@ -438,13 +453,15 @@
     raf = 0; if (!ui.on || !img || !EX) return;
     now = now || clock();
     var B = basis(), def = showing(), i, f = 1, more = false, t0 = clock();
-    if (def) {
+    var hot = def && ui.mode === 'result' && !!ui.result.heat;   // temperatures move nothing: one picture, in colour
+    if (hot) ui.anim = 1;
+    else if (def) {
       if (ui.mode === 'modes') { if (!calm && ui.play) { f = Math.sin(2 * PI * (now - animT0) / 1700); more = true; } }
       else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = ui.anim < 1; }
     }
     zeps = 2.5 / (cam.s * rs) + 1e-6 * size;
     project(W0, B, X0, Y0, Z0);
-    if (def) {
+    if (def && !hot) {
       /* the grey original does not change while the shape moves over it, so its picture is kept until the view changes */
       var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0], CL, S.clip.axis, S.clip.f, S.clip.sgn].join(',');
       if (ghost && ghostKey === key && ghost.length === img.data.length) img.data.set(ghost);
@@ -460,7 +477,7 @@
       project(W1, B, X1, Y1, Z1);
       raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); outline(); marks(0.8, 0.55);
       XS = X1; YS = Y1; ZS = Z1;
-    } else { img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0(); raster(W0, X0, Y0, Z0, B, 0); if (S.mesh) meshLines(X0, Y0, Z0); outline(); marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
+    } else { img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0(); raster(W0, X0, Y0, Z0, B, hot ? 2 : 0); if (S.mesh) meshLines(X0, Y0, Z0); outline(); marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
     rctx.putImageData(img, 0, 0);
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
     ctx.setTransform(os, 0, 0, os, 0, 0);
@@ -666,22 +683,22 @@
     }
   }
   function overlays(B, def) {
-    var i, pick = (ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part';
+    var i, heat = ui.mode === 'heat', pick = heat || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part');
     hits = []; placed = [];
     if (!def) {
       /* held edges, then the edges offered for a tap, then the picked one */
       ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
       EX.regions.forEach(function (r) {
         if (r.type !== 'edge') return;
-        var held = !!CFG.sup[r.name], offered = offer(r), sel = pick && ui.sel === r.name;
+        var hb = heat ? heatOn(r.name) : null, held = heat ? !!hb : !!CFG.sup[r.name], offered = offer(r), sel = pick && ui.sel === r.name;
         if (!held && !offered && !sel) return;
         if (!edgePath(r)) return;
         ctx.strokeStyle = pal.halo; ctx.lineWidth = sel ? 8 : 6.5; ctx.stroke();
         if (sel) { ctx.strokeStyle = pal.accent; ctx.lineWidth = 5; ctx.stroke(); }
-        else if (held) { ctx.strokeStyle = pal.sup; ctx.lineWidth = 3.6; ctx.stroke(); }
+        else if (held) { ctx.strokeStyle = hb && hb.k !== 'h' ? pal.load : pal.sup; ctx.lineWidth = 3.6; ctx.stroke(); }
         else { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.4; ctx.setLineDash([5, 6]); ctx.stroke(); ctx.setLineDash([]); }
       });
-      drawLoads(B);
+      if (!heat) drawLoads(B);
       if (ui.mode === 'erase') drawRm(B);
       if (ui.mode === 'erase') EX.regions.forEach(function (r) {   // what can be erased is named, with what it carries
         if (!carries(r)) return;
@@ -690,18 +707,19 @@
         tag(r.name + (p.behind ? ' (behind)' : ''), ld && held ? 'load and support' : ld ? 'load' : supText(r), p.x, p.y + (r.type === 'edge' ? 16 : 0), held && !ld ? pal.sup : pal.strong, r);
       });
       if (pick) EX.regions.forEach(function (r) {
-        if (!(ui.mode === 'support' ? r.sup.length : r.loads.length)) return;
+        if (!(heat || (ui.mode === 'support' ? r.sup.length : r.loads.length))) return;
         var p = spot(r); if (!p) return;
-        var sel = ui.sel === r.name, l = loadOn(r.name), second = ui.mode === 'support' ? supText(r) : (l && l.v ? '' : 'no load');
-        tag(r.name + (p.behind ? ' (behind)' : ''), second, p.x, p.y + (r.type === 'edge' ? 16 : 0), sel ? pal.accent : ui.mode === 'support' && CFG.sup[r.name] ? pal.sup : pal.strong, r);
+        var sel = ui.sel === r.name, l = loadOn(r.name), hb = heat ? heatOn(r.name) : null, second = heat ? heatText(r.name) : ui.mode === 'support' ? supText(r) : (l && l.v ? '' : 'no load');
+        tag(r.name + (p.behind ? ' (behind)' : ''), second, p.x, p.y + (r.type === 'edge' ? 16 : 0), sel ? pal.accent : hb ? (hb.k === 'h' ? pal.sup : pal.load) : ui.mode === 'support' && CFG.sup[r.name] ? pal.sup : pal.strong, r);
       });
     }
     /* a value read off with a tap */
     if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
       var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
       ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
-      var pf = fieldOf(S.field), pc = pf.signed ? curField() : null;
-      tag(fmtR(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]), 'u'), (ui.result.light ? ui.result.timeTag : pc ? pf.name + ' ' + fmtR(pc.node[p], 's') : 'von Mises ' + fmtR(ui.nodeVm[p], 's')), x, y - 30, pal.strong);
+      var pf = fieldOf(S.field), pc = pf.signed && !ui.result.heat ? curField() : null;
+      if (ui.result.heat) tag(FEMRange.num(ui.result.T[p]) + ' \u00b0C', ui.result.timeTag || 'Temperature', x, y - 30, pal.strong);
+      else tag(fmtR(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]), 'u'), (ui.result.light ? ui.result.timeTag : pc ? pf.name + ' ' + fmtR(pc.node[p], 's') : 'von Mises ' + fmtR(ui.nodeVm[p], 's')), x, y - 30, pal.strong);
     }
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
@@ -725,11 +743,12 @@
       ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
       var lf = modes ? null : fieldOf(S.field);
       if (lf && ui.sc) {   // a mark at an end says that some values lie beyond it and take its colour
-        var sc = ui.sc, E = FEMRange.ends(sc), hand = sc.own ? ', range set by hand' : '';
+        var sc = ui.sc, E = FEMRange.ends(sc), hand = sc.own ? ', range set by hand' : '', ht = !!(ui.result && ui.result.heat);
+        if (ht) lf = { id: 'T' };
         var hiT = E.hi + (lf.signed ? '' : ' ' + sc.u);
         label(E.lo, x0, y0 - 9, pal.text, 'left'); label(hiT, x0 + w, y0 - 9, pal.text, 'right');
         if (E.zero >= 0 && FEMRange.zeroFits(ctx, E.lo, hiT, x0, w, x0 + w * E.zero)) label('0', x0 + w * E.zero, y0 - 9, pal.text, 'center');
-        label(lf.signed ? lf.name + (SHELL ? ', ' + faceName() : '') + ', ' + sc.u + ', plus in tension' + hand : (S.field === 'u' ? 'Movement' : 'Stress (von Mises)') + hand, x0 + w, y0 - 25, pal.text, 'right', true);
+        label(ht ? 'Temperature' + (ui.result.timeTag ? ', ' + ui.result.timeTag : '') : lf.signed ? lf.name + (SHELL ? ', ' + faceName() : '') + ', ' + sc.u + ', plus in tension' + hand : (S.field === 'u' ? 'Movement' : 'Stress (von Mises)') + hand, x0 + w, y0 - 25, pal.text, 'right', true);
       } else {
         label('0', x0, y0 - 9, pal.text, 'left');
         label(fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg', x0 + w, y0 - 9, pal.text, 'right');
@@ -742,6 +761,14 @@
   function nice(v) { for (var i = STEPS.length - 1; i >= 0; i--) if (STEPS[i] <= v) return STEPS[i]; return STEPS[0]; }
   function setField(rescale) {
     var r = ui.result; if (!r) return;
+    if (r.heat) {   // temperatures: nothing moves, the colours run from the lowest to the highest (of the whole run, for a state of a run in time)
+      var hd = r.span || [r.lo, r.hi], hR = hd[1] - hd[0] > 1e-9 * Math.max(1, Math.abs(hd[0]), Math.abs(hd[1])) ? [hd[0], hd[1]] : [hd[0] - 0.5, hd[1] + 0.5], hT = r.T, j;
+      if (!D || D.length !== 3 * nn || !D.still) { D = new Float32Array(3 * nn); D.still = true; }
+      ui.sc = { kd: 'T', u: '\u00b0C', k: 1, d: [r.lo, r.hi], R: hR, own: false }; ui.maxShown = hR[1];
+      for (j = 0; j < 4 * nF; j++) FT[j] = FEMRange.t(hT[FN[j]], hR);
+      for (j = 0; j < nn; j++) NT[j] = FEMRange.t(hT[j], hR);
+      TM = 1; return false;
+    }
     var U = r.U, i, k, mx = r.maxU, f = fieldOf(S.field), why = f.signed ? r.field.zero(f.id) : '';
     if (why) { S.field = 'vm'; f = fieldOf('vm'); toast(why + ' The colours show von Mises instead.', 'warn', 7000); }   // kept from another example, but this one cannot have it
     D = new Float32Array(3 * nn);
@@ -763,8 +790,18 @@
      While a run is followed, its states take the place of the result: light ones (movement only) as it goes and for the slider,
      a full one (with every stress) for the peak. The resting result is kept and comes back when the run is left. */
   var tBase = null, tField = '';
-  function timeOff() { if (window.FEMTime) window.FEMTime.left('3s'); }
-  function timeBase() { return tBase || (ui.result && !ui.result.timeNote ? ui.result : null); }
+  function timeOff() { if (window.FEMTime) window.FEMTime.left('3s'); if (window.FEMHeatUI) window.FEMHeatUI.left(); }
+  /* a run in time starts from a resting answer of the loads alone: not from temperatures, and not from an answer with a temperature load in it */
+  function timeBase() { return tBase || (ui.result && !ui.result.timeNote && !ui.result.heat && !ui.result.th ? ui.result : null); }
+  /* temperatures on show (uiheat.js): a state of a run in time, or the temperatures at rest it started from. quiet: the rows stay as they are. */
+  function heatShow(r, quiet) { ui.result = r; ui.mode = 'result'; if (ui.probe >= nn) ui.probe = -1; setField(false); ui.anim = 1; if (!quiet) { sync(); resizeSoon(); } draw(); }
+  /* the run in time of the temperatures is over: what was there before it comes back, or else the heat set-up */
+  function heatEnd(base) {
+    if (!ui.result || !ui.result.heat || !ui.result.timeNote) return;
+    ui.result = base || null;
+    if (!ui.result) { D = null; ui.probe = -1; if (ui.mode === 'result') ui.mode = 'heat'; } else if (ui.mode === 'result') setField(false);
+    sync(); resizeSoon(); draw();
+  }
   function timeShow(U, o) {
     if (!tBase) { if (!ui.result) return false; tBase = ui.result; tField = S.field; }
     var r, i, k;
@@ -789,17 +826,18 @@
   }
   function warnings() {
     var r = ui.result, w = [];
-    if (!r) return w;
+    if (!r || r.heat) return w;
     if (r.maxU > 0.05 * size) w.push('The movement is large for the size of the structure, so this small-movement calculation is no longer accurate.');
     else if (EX.flat && r.maxU > CFG.mats[0].t) w.push('The plate sags more than its own thickness. A real plate then also carries the load by stretching, so its true movement and bending stress are smaller than shown.');
     if (r.maxVm > YIELD && CFG.mats[0].E > 150e9 && CFG.mats[0].E < 260e9) w.push('The largest stress is above 355 MPa, the yield stress of common structural steel. Steel would have yielded there, and this elastic result is not valid beyond that point.');
     return w;
   }
   function blurVal() { var a = document.activeElement; if (a && (a.id === 'loadSVal' || a.id === 'pickSVal' || a.id === 'windV' || /^(vs|pv)[012]$/.test(a.id))) a.blur(); }
-  function solveNow() {
+  /* o: { heat: 1 } works out the temperatures at rest in place of the stresses; { T } solves the stresses with these temperatures as the load */
+  function solveNow(o) {
     timeOff();
     var r;
-    try { r = FEMSX.run(EX, CFG); }
+    try { r = o && o.heat ? FEMSX.heatRun(EX, CFG) : FEMSX.run(EX, CFG, o); }
     catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
     return solved(r);
   }
@@ -808,9 +846,11 @@
       var water = r.error === 'noload' && CFG.loads.some(function (l) { return l.k === 'h' && l.v; });
       toast(water ? 'The water level is at or below the lowest point of that surface, so the water presses on nothing. Raise the level.' : r.msg, 'warn', 6000); return false;
     }
-    ui.result = r; ui.probe = -1;
+    timeOff(); ui.result = r; ui.probe = -1;
     var fell = setField(true); ui.mode = 'result'; sync(); resizeSoon(); replay();
-    var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000); else if (!fell) hideToast();
+    var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000);
+    else if (r.th && !fell) toast(r.th.given ? 'The stresses of that instant: its temperatures are the load, with the loads you set.' : r.th.even ? 'The whole structure at ' + FEMRange.num(r.th.lo) + ' \u00b0C is part of the load (free of stress at ' + FEMRange.num(r.th.t0) + ' \u00b0C).' : 'The temperatures, ' + FEMRange.num(r.th.lo) + ' to ' + FEMRange.num(r.th.hi) + ' \u00b0C, are part of the load. Heat turns that off.', '', 6000);
+    else if (!fell) hideToast();
     return true;
   }
   /* The second thread (bg.js), where this browser has one. The screen then stays alive during the work, which can be stopped. */
@@ -828,13 +868,14 @@
       show();
     };
   }
-  function solve() {
+  function solve(o) {
+    o = o && (o.heat || o.T) ? o : undefined;   // a tap hands in its event
     blurVal(); if (busy && busyKind === 'solve') return;
     cancelJob();   // Solve pressed while the vibration modes are being worked out: the modes give way
-    busy = true; busyKind = 'solve'; var my = ++jobNo, head = 'Solving ' + grp(unknowns()) + ' unknowns...';
-    function here() { toast(head, '', 20000); setTimeout(function () { if (my !== jobNo) return; busy = false; busyKind = ''; solveNow(); }, 30); }   // on the screen's own thread
+    busy = true; busyKind = 'solve'; var my = ++jobNo, head = o && o.heat ? 'Working out the temperatures at ' + grp(nn) + ' nodes...' : 'Solving ' + grp(unknowns()) + ' unknowns...';
+    function here() { toast(head, '', 20000); setTimeout(function () { if (my !== jobNo) return; busy = false; busyKind = ''; solveNow(o); }, 30); }   // on the screen's own thread
     if (!bgOn()) { here(); return; }
-    var prog = null, job = FEMSX.runBg(EX, CFG, FEMBG, function (err, r) {
+    function done(err, r) {
       if (my !== jobNo) return;
       endBg();
       if (err && err.nostart) { here(); return; }
@@ -842,7 +883,9 @@
       busy = false; busyKind = '';
       if (err) { if (window.console) console.error(err.thrown || err.error); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return; }
       solved(r);
-    }, function (p) { if (my === jobNo && prog) prog(p); });
+    }
+    function step(p) { if (my === jobNo && prog) prog(p); }
+    var prog = null, job = o && o.heat ? FEMSX.heatBg(EX, CFG, FEMBG, done, step) : FEMSX.runBg(EX, CFG, FEMBG, done, step, o);
     if (!job) { here(); return; }
     bgJob = job; prog = watch(head);
   }
@@ -853,7 +896,7 @@
     if (m === 'modes') { ui.result = null; setModeShape(); } else if (m === 'result') setField(false);
     if ((m === 'support' || m === 'load') && curSel().length) ui.pk = 'sel';
     if (m !== ui.mode) { rmCancel(); ui.box = null; }
-    ui.mode = m; if (m !== 'support' && m !== 'load') ui.sel = null; else if (ui.sel) { var r = region(ui.sel); if (!r || !(m === 'support' ? r.sup.length : r.loads.length)) ui.sel = null; }
+    ui.mode = m; if (m !== 'support' && m !== 'load' && m !== 'heat') ui.sel = null; else if (ui.sel) { var r = region(ui.sel); if (!r || (m !== 'heat' && !(m === 'support' ? r.sup.length : r.loads.length))) ui.sel = null; }
     sync(); draw(); resizeSoon();
   }
   function modesDone(r, from) {
@@ -1078,6 +1121,11 @@
       var mk = markNear(x, y);
       if (mk) { erase(mk.what, function () { mk.list.splice(mk.list.indexOf(mk.p), 1); }, (mk.what === 1 ? 'Load' : 'Support') + ' removed from the ' + PK[mk.p.t] + '.'); return; }
     }
+    if (ui.mode === 'heat') {
+      var hr = regionAt(x, y, function () { return true; });
+      if (!hr) { toast('Tap one of the named edges or faces to heat or cool it.'); return; }
+      ui.sel = hr.name; hideToast(); sync(); draw(); return;
+    }
     if (ui.mode === 'support' || ui.mode === 'load') {
       var sup = ui.mode === 'support', r = regionAt(x, y, function (q) { return sup ? q.sup.length > 0 : q.loads.length > 0; });
       if (!r) { toast(sup ? 'Tap one of the named edges or faces to choose how it is held.' : 'Tap one of the named edges or faces to put a load on it.'); return; }
@@ -1233,6 +1281,7 @@
     each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
     $('bSModes').classList.toggle('on', ui.mode === 'modes');
     ['View', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
+    var hot = !!(ui.result && ui.result.heat); if (hot) $('oSResult').hidden = true;   // temperatures have a row of their own (uiheat.js)
     each('[data-sew]', function (b) { b.classList.toggle('on', b.getAttribute('data-sew') === ui.rm.way); });
     each('[data-srw]', function (b) { b.classList.toggle('on', b.getAttribute('data-srw') === ui.rm.what); });
     var rl = rmList(), nsel = ui.sels.n.length + ui.sels.e.length + ui.sels.f.length;
@@ -1275,7 +1324,7 @@
       $('tSGrav').classList.toggle('on', !!CFG.g);
     }
     syncSel();
-    if (ui.result) {
+    if (ui.result && !hot) {
       var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
       var su = resUnit('s'), sk = FEMRange.factor('s', su);
       $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + fmtR(ui.result.maxVm, 's');
@@ -1283,6 +1332,7 @@
       $('faceS').hidden = !(SHELL && sf.signed);
       each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
       $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
+      if ($('bSTime')) $('bSTime').hidden = !!ui.result.th;   // the run in time follows the loads alone
     }
     if (ui.modes) {
       var md = ui.modes.list[ui.modeIx];
@@ -1291,6 +1341,7 @@
       $('bSPlay').textContent = ui.play ? 'Pause' : 'Play'; $('bSPlay').hidden = calm;
     }
     var b = document.querySelector('#top .brand'); if (b && ui.on) b.textContent = EX.title;
+    if (window.FEMHeatUI) window.FEMHeatUI.sync();
   }
   /* the load row with the Node, Edge and Face filter, and the direction of a force as a vector */
   function vecInputs(pre, d) { [0, 1, 2].forEach(function (i) { var el = $(pre + i); if (document.activeElement !== el) el.value = trim(+d[i], 4); }); }
@@ -1413,14 +1464,15 @@
     else if (key === 'nu') { cur = +m0.nu.toPrecision(4); msg = 'The Poisson ratio must be between 0 and 0.49.'; if (isFinite(v) && v >= 0 && v <= 0.49) { CFG.mats.forEach(function (q) { q.nu = v; }); ok = true; } }
     else if (key === 'rho') { cur = +m0.rho.toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { CFG.mats.forEach(function (q) { q.rho = v; }); ok = true; } }
     if (!ok) { toast(msg, 'warn', 5000); if (box) box.value = cur; return; }   // the box goes back to the value in use
-    var was = ui.mode === 'result' && !!ui.result;
-    changed(2); syncInfo(); if (was) solve();
+    var was = ui.mode === 'result' && !!ui.result, hot = was && !!ui.result.heat;
+    changed(2); syncInfo(); if (was) solve(hot ? { heat: 1 } : undefined);
   }
   function where(n) { var X = EX.model.X; if (!(n >= 0)) return 'no single point'; return 'x ' + f3(X[3 * n]) + ', y ' + f3(X[3 * n + 1]) + ', z ' + f3(X[3 * n + 2]) + ' m'; }
   var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
     '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
   function details() {
     var r = ui.result, h = '', c = r.checks || [];
+    if (r.heat) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = window.FEMHeatUI ? window.FEMHeatUI.details(r) : ''; return; }
     if (r.timeNote) h += '<p class="warn">' + r.timeNote + '</p>';
     warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
     var su = resUnit('s'), sk = FEMRange.factor('s', su);
@@ -1434,13 +1486,17 @@
     });
     h += '</table><p>&sigma; is a normal stress, plus in tension, and &tau; a shear stress, both in the x, y and z axes of the picture. &sigma;1 and &sigma;3 are the largest and smallest principal stresses' +
       (SHELL ? '. For a plate or shell they are given on its ' + faceName() + ' (pick the face beside the list), and the principal stresses are the two in the surface: a thin wall carries no stress square to its faces, which is also why some components cannot arise in a flat plate.' : ', the normal stresses on the faces that carry no shear.') + '</p>';
+    if (r.th) h += '<h3>Temperatures as a load</h3><p>' + (r.th.given ? 'The temperatures of one instant of the run in time, ' + f3(r.th.lo) + ' to ' + f3(r.th.hi) + ' \u00b0C,' : r.th.even ? 'One temperature everywhere, ' + f3(r.th.lo) + ' \u00b0C,' : 'The temperatures at rest, ' + f3(r.th.lo) + ' to ' + f3(r.th.hi) + ' \u00b0C,') +
+      ' act as a load beside the loads you set. Every part tries to grow by its expansion per degree times its temperature above ' + f3(r.th.t0) + ' \u00b0C, at which the structure is free of stress. Where the supports or the material beside it stop that growth, stress arises. The stresses shown are those: the free growth itself is taken off.' +
+      (SHELL ? ' A plate or shell has one temperature through its thickness here, so it stretches and does not bend from a hot face and a cold one.' : '') + (r.th.given ? '' : ' Heat, in the View row, turns the temperatures off as a load.') + '</p>';
     if (r.timeNote) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + '<p>This is one instant of a run in time. The check against theory and the balance of loads and supports belong to the resting answer: close the run to see them.</p>' + LIMITS; return; }
     h += '<h3>Check against theory</h3>';
     if (c.length) {
       h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
       c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
       h += '</table><p>' + esc(EX.text) + '</p>';
-    } else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in the example menu brings it back.</p>';
+    } else if (r.th) h += '<p>The temperatures are part of the load, so there is no textbook value to compare with here.</p>';
+    else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in the example menu brings it back.</p>';
     h += '<h3>Loads and supports in balance</h3><table><tr><th>Direction</th><th>Load kN</th><th>Carried by supports kN</th></tr>';
     for (var i = 0; i < 3; i++) h += '<tr><td>' + AX[i] + '</td><td>' + f3(r.load[i] / 1e3) + '</td><td>' + f3(-r.react[i] / 1e3) + '</td></tr>';
     h += '</table>';
@@ -1501,7 +1557,7 @@
     add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
     add(app, '<section id="optsS">' +
-      '<div id="oSView" class="orow"><span class="hint" id="hSView">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="tSClip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
+      '<div id="oSView" class="orow"><span class="hint" id="hSView">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="tSClip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="bSHeat" class="chip" aria-label="Heat: temperatures, and their stresses">Heat</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
       '<div id="clipS" class="crow" hidden><div class="seg" role="group" aria-label="The plane cuts across this axis"><button data-cs="0">X</button><button data-cs="1">Y</button><button data-cs="2">Z</button></div>' +
       '<button id="bSFlip" class="chip" aria-label="Show the other side of the cut">Flip</button>' +
       '<div class="cpos"><button id="bSClipDn" class="cstep">&#8722;</button><input id="clipSPos" type="range" aria-label="Where the section plane sits"><button id="bSClipUp" class="cstep">+</button></div></div>' +
@@ -1537,7 +1593,7 @@
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
-      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
       '<div id="detailsS" class="sheet" hidden><div class="head"><h2 id="detSTitle">Results</h2><button class="btn" data-xs>Done</button></div><div id="detSBody"></div></div>');
@@ -1566,12 +1622,12 @@
   function droppedText() { return (ui.dropped === 1 ? 'A load on one element edge or face was' : ui.dropped + ' loads on element edges or faces were') + ' taken off, because the mesh changed and that edge or face is no longer there. Point forces moved to the nearest node.'; }
   function setLevel(lv) {
     if (lv === S.level) return;
-    var was = ui.mode === 'result' && !!ui.result;
+    var was = ui.mode === 'result' && !!ui.result, hot = was && !!ui.result.heat;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
     ui.dropped = 0; clearSel(); remodel(); save(); sync(); syncSheet(); drawNow();
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
-    if (was) solve();
+    if (was) solve(hot ? { heat: 1 } : undefined);
   }
   function on(id, ev, fn) { $(id).addEventListener(ev, fn); }
   function bind() {
@@ -1589,6 +1645,7 @@
     each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });
     each('#toolsS button[data-ms]', function (b) { b.addEventListener('click', function () { blurVal(); setMode(b.getAttribute('data-ms')); }); });
     on('bSSolve', 'click', solve);
+    on('bSHeat', 'click', function () { blurVal(); setMode('heat'); });
     on('bSModes', 'click', function () { blurVal(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
     on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
     /* the section plane */
@@ -1704,7 +1761,7 @@
     });
     each('[data-face]', function (b) { b.addEventListener('click', function () { S.face = +b.getAttribute('data-face'); setField(false); save(); sync(); draw(); }); });
     ui.rg = FEMRange.control('rgS', {
-      field: function () { return ui.mode === 'result' && ui.result ? fieldOf(S.field) : null; },
+      field: function () { return ui.mode === 'result' && ui.result && !ui.result.heat ? fieldOf(S.field) : null; },
       data: function () { return dataOf(fieldOf(S.field)); },
       unit: resUnit, setUnit: function (kd, u) { if (kd === 'u') S.unitU = u; else S.unitS = u; },
       ranges: function () { return ui.ranges; },
@@ -1798,5 +1855,7 @@
   window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
     example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
     labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; },
-    x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; } } };
+    x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; },
+      solve: solve, changed: function (w) { changed(w); syncInfo(); }, setMode: setMode, heatShow: heatShow, heatEnd: heatEnd, heatText: heatText, heatSet: function () { return heatSet(CFG); }, region: region, bgOn: bgOn,
+      sheet: function () { details(); openSheet('detailsS'); }, paused: function (p) { paused = !!p; if (!p) draw(); } } };
 })();

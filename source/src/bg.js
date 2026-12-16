@@ -16,7 +16,7 @@ var FEMBG = (function () {
   var w = null, gen = 0, ready = false, dead = false, job = null, seq = 0, startTimer = 0, idleTimer = 0, sentBytes = false, hid = false, why = '';
 
   /* ---------- the worker's side: this function's text is run inside the worker, after the calculation scripts ---------- */
-  function workerSide(self, W, FEM, FEM3, FEMS, FEMDyn) {
+  function workerSide(self, W, FEM, FEM3, FEMS, FEMDyn, FEMHeat) {
     var curS = null, pid = 0, last = 0, lastStage = -1;
     /* progress from the core: 1 setting up, 2 factorising (value: share done), 3 iterating (value: steps). Passed on a few times a second at most. */
     W.onProgress = function (stage, value) {
@@ -33,11 +33,22 @@ var FEMBG = (function () {
     var JOBS = {
       /* plates, shells and solids: own weight, the solve, and the values at the element centres */
       solveS: function (d) {
-        var m = modelS(d), t0, res, cen = null, tr = [d.fix.buffer, d.F.buffer];
+        var m = modelS(d), t0 = Date.now(), res, cen = null, th = null, tr = [d.fix.buffer, d.F.buffer];
         if (d.g) FEMS.weight(m, d.g, d.F);
-        t0 = Date.now(); res = FEMS.solve(m, d.fix, d.F, d.opt || undefined); res.ms = Date.now() - t0;
+        if (d.heat) { th = FEMHeat.load(m, d.heat, d.F); if (!th.ok) return { r: { res: th } }; tr.push(th.T.buffer, th.cen.buffer); }   // the temperatures first: they are a load
+        res = FEMS.solve(m, d.fix, d.F, d.opt || undefined); res.ms = Date.now() - t0;
         if (res.ok) { cen = FEMS.centres(m, res.U); tr.push(res.U.buffer, res.R.buffer, cen.buffer); }
-        return { r: { res: res, cen: cen, fix: d.fix, F: d.F }, tr: tr };
+        return { r: { res: res, cen: cen, fix: d.fix, F: d.F, th: th }, tr: tr };
+      },
+      /* temperatures at rest, with the heat flow at the element centres */
+      heatS: function (d) {
+        var res = FEMHeat.steady(modelS(d), d.hc, d.opt || undefined);
+        return { r: { res: res }, tr: res.ok ? [res.T.buffer, res.R.buffer, res.flux.buffer, res.cap.buffer] : [] };
+      },
+      /* temperatures in time: the plan and the kept states come as progress while it runs (see stream in heat.js) */
+      heatTimeS: function (d) {
+        var r = FEMHeat.stream(modelS(d), d.hc, d.opt, function (msg, tr) { msg.t = 'p'; msg.id = pid; self.postMessage(msg, tr || []); });
+        return { r: r, tr: r.ok ? [r.lo.buffer, r.hi.buffer, r.T.buffer] : [] };
       },
       /* their vibration modes: the shapes come back as one block */
       modesS: function (d) {
@@ -87,7 +98,7 @@ var FEMBG = (function () {
     /* the first message brings the compiled core (or its bytes); the scripts then load exactly as they do on the page */
     return 'self.onmessageerror=function(){self.postMessage({t:"bytes"});};\n' +
       'self.onmessage=function(e){if(!e.data||!e.data.core){self.postMessage({t:"bytes"});return;}self.onmessage=null;var FEMCORE_MOD=e.data.core;try{\n' +
-      parts.join('\n;\n') + '\n;(' + workerSide.toString() + ')(self,FEMW,typeof FEM!=="undefined"?FEM:null,typeof FEM3!=="undefined"?FEM3:null,typeof FEMS!=="undefined"?FEMS:null,typeof FEMDyn!=="undefined"?FEMDyn:null);\n' +
+      parts.join('\n;\n') + '\n;(' + workerSide.toString() + ')(self,FEMW,typeof FEM!=="undefined"?FEM:null,typeof FEM3!=="undefined"?FEM3:null,typeof FEMS!=="undefined"?FEMS:null,typeof FEMDyn!=="undefined"?FEMDyn:null,typeof FEMHeat!=="undefined"?FEMHeat:null);\n' +
       '}catch(x){self.postMessage({t:"fail",msg:String((x&&x.message)||x)});}};';
   }
   function drop() {

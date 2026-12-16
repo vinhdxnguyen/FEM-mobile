@@ -1,0 +1,12 @@
+/* The heat rows, the bar that follows temperatures in time, and its chart. */
+#heatBar{padding-top:2px}
+#heatBar input[type=range]{flex:1 1 110px;min-width:90px;height:40px;margin:0;accent-color:var(--accent)}
+#heatBar .resmax,#oSHeatRes .resmax{flex:0 1 auto;font-variant-numeric:tabular-nums}
+#oSHeat .val input{width:84px}
+#oSHeat .val span{white-space:nowrap}
+#kindH{display:flex;flex-wrap:wrap}
+#htRule{display:flex;flex-wrap:wrap}
+#htInfo{min-height:38px}
+.tchart .curve.low{stroke:var(--muted)}
+.tchart .curve.pt{stroke:var(--danger);stroke-dasharray:3 2}
+.tkey .k3{display:inline-block;width:18px;height:0;border-top:2px dashed var(--danger);vertical-align:middle;margin:0 6px 0 14px}

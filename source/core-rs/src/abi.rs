@@ -8,8 +8,8 @@ thread_local! {
     static M3S: RefCell<Vec<Option<Box<Model3s>>>> = RefCell::new(Vec::new());
 }
 
-fn put(slot: usize, v: Vec<f64>) { OUT.with(|o| { let mut o = o.borrow_mut(); while o.len() <= slot { o.push(Vec::new()); } o[slot] = v; }); }
-fn clear_out() { OUT.with(|o| o.borrow_mut().iter_mut().for_each(|v| *v = Vec::new())); }
+pub(crate) fn put(slot: usize, v: Vec<f64>) { OUT.with(|o| { let mut o = o.borrow_mut(); while o.len() <= slot { o.push(Vec::new()); } o[slot] = v; }); }
+pub(crate) fn clear_out() { OUT.with(|o| o.borrow_mut().iter_mut().for_each(|v| *v = Vec::new())); }
 
 #[no_mangle] pub extern "C" fn out_ptr(slot: usize) -> *const f64 { OUT.with(|o| o.borrow().get(slot).map(|v| v.as_ptr()).unwrap_or(std::ptr::null())) }
 #[no_mangle] pub extern "C" fn out_len(slot: usize) -> usize { OUT.with(|o| o.borrow().get(slot).map(|v| v.len()).unwrap_or(0)) }
@@ -20,14 +20,14 @@ fn clear_out() { OUT.with(|o| o.borrow_mut().iter_mut().for_each(|v| *v = Vec::n
 }
 #[no_mangle] pub unsafe extern "C" fn wfree(p: *mut u8, bytes: usize) { drop(Vec::from_raw_parts(p as *mut u64, 0, (bytes + 7) / 8 + 1)); }
 
-unsafe fn sl<'a, T>(p: *const T, n: usize) -> &'a [T] { if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) } }
+pub(crate) unsafe fn sl<'a, T>(p: *const T, n: usize) -> &'a [T] { if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) } }
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
 extern "C" { fn progress(stage: i32, value: f64) -> i32; }
 #[cfg(not(target_arch = "wasm32"))]
 unsafe fn progress(_stage: i32, _value: f64) -> i32 { 1 }
-fn report(stage: i32, v: f64) -> bool { unsafe { progress(stage, v) != 0 } }
+pub(crate) fn report(stage: i32, v: f64) -> bool { unsafe { progress(stage, v) != 0 } }
 
 /* ---------- single elements ---------- */
 #[no_mangle] pub unsafe extern "C" fn shell_k(x: *const f64, e: f64, nu: f64, t: f64, kd: f64) {
@@ -71,7 +71,7 @@ fn report(stage: i32, v: f64) -> bool { unsafe { progress(stage, v) != 0 } }
 }
 
 /* ---------- plates, shells and solids ---------- */
-fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.with(|m| { let mut m = m.borrow_mut(); let mm = m[h].as_mut().unwrap(); mm.bad.set(false); f(mm) }) }
+pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.with(|m| { let mut m = m.borrow_mut(); let mm = m[h].as_mut().unwrap(); mm.bad.set(false); f(mm) }) }
 /// 1 when an element met in the last call was too badly shaped to use.
 #[no_mangle] pub extern "C" fn m3s_bad(h: usize) -> i32 { M3S.with(|m| m.borrow()[h].as_ref().unwrap().bad.get() as i32) }
 
