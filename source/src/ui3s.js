@@ -55,6 +55,7 @@
   /* the lowest and highest of the result on show, in m or Pa */
   function dataOf(f) {
     var r = ui.result, lo = Infinity, hi = -Infinity, i, v;
+    if (f.id === 'u' && r.span) return r.span;   // a state from a run in time keeps the scale of the whole run
     if (f.id === 'u') { for (i = 0; i < nn; i++) { v = Math.hypot(r.U[i * ND], r.U[i * ND + 1], r.U[i * ND + 2]); if (v < lo) lo = v; if (v > hi) hi = v; } }
     else if (f.id === 'vm') { for (i = 0; i < 4 * nF; i++) { v = r.vm[FV[i]]; if (v < lo) lo = v; if (v > hi) hi = v; } }
     else { var c = curField(); lo = c.lo; hi = c.hi; }
@@ -297,7 +298,7 @@
   function changed(what) {
     rmCancel();
     if (undoCfg) hideToast();   // the Undo on show was for the set-up before this change
-    ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
+    timeOff(); ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
     if (what !== 1) ui.modes = null;
     if (ui.mode === 'result' || (ui.mode === 'modes' && !ui.modes)) ui.mode = 'view';
     if (ui.mode === 'modes') setModeShape();
@@ -700,7 +701,7 @@
       var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
       ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
       var pf = fieldOf(S.field), pc = pf.signed ? curField() : null;
-      tag(fmtR(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]), 'u'), (pc ? pf.name + ' ' + fmtR(pc.node[p], 's') : 'von Mises ' + fmtR(ui.nodeVm[p], 's')), x, y - 30, pal.strong);
+      tag(fmtR(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]), 'u'), (ui.result.light ? ui.result.timeTag : pc ? pf.name + ' ' + fmtR(pc.node[p], 's') : 'von Mises ' + fmtR(ui.nodeVm[p], 's')), x, y - 30, pal.strong);
     }
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
@@ -758,6 +759,34 @@
     return !!why;
   }
   function replay() { ui.anim = 0; animT0 = clock(); draw(); }
+  /* ---------- states from a run in time (uitime.js) ----------
+     While a run is followed, its states take the place of the result: light ones (movement only) as it goes and for the slider,
+     a full one (with every stress) for the peak. The resting result is kept and comes back when the run is left. */
+  var tBase = null, tField = '';
+  function timeOff() { if (window.FEMTime) window.FEMTime.left('3s'); }
+  function timeBase() { return tBase || (ui.result && !ui.result.timeNote ? ui.result : null); }
+  function timeShow(U, o) {
+    if (!tBase) { if (!ui.result) return false; tBase = ui.result; tField = S.field; }
+    var r, i, k;
+    if (o.full) { r = FEMSX.state(EX, CFG, tBase, U); S.field = tField; }
+    else {
+      r = {}; for (k in tBase) r[k] = tBase[k];
+      var mx = 0, at = -1;
+      for (i = 0; i < nn; i++) { var m = Math.hypot(U[i * ND], U[i * ND + 1], U[i * ND + 2]); if (m > mx) { mx = m; at = i; } }
+      r.U = U; r.maxU = mx; r.maxUAt = at; r.light = true; r.checks = []; S.field = 'u';
+    }
+    r.span = o.top > 0 ? [0, o.top] : null; r.timeNote = o.note; r.timeTag = o.tag || '';
+    ui.result = r; ui.mode = 'result';
+    if (o.rescale && o.top > 0) ui.scale = nice(0.07 * size / o.top);
+    setField(false); ui.anim = 1; if (!o.quiet) sync(); draw();
+    return true;
+  }
+  function timeEnd() {
+    if (!tBase) return;
+    S.field = tField; if (ui.result && ui.result.timeNote) ui.result = tBase;
+    tBase = null;
+    if (ui.mode === 'result' && ui.result) { setField(true); sync(); draw(); }
+  }
   function warnings() {
     var r = ui.result, w = [];
     if (!r) return w;
@@ -768,6 +797,7 @@
   }
   function blurVal() { var a = document.activeElement; if (a && (a.id === 'loadSVal' || a.id === 'pickSVal' || a.id === 'windV' || /^(vs|pv)[012]$/.test(a.id))) a.blur(); }
   function solveNow() {
+    timeOff();
     var r;
     try { r = FEMSX.run(EX, CFG); }
     catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
@@ -818,6 +848,7 @@
   }
   function resizeSoon() { if (window.requestAnimationFrame) window.requestAnimationFrame(resize); else resize(); }
   function setMode(m) {
+    if (m !== 'result') timeOff();
     if ((m === 'result' && !ui.result) || (m === 'modes' && !ui.modes)) m = 'view';
     if (m === 'modes') { ui.result = null; setModeShape(); } else if (m === 'result') setField(false);
     if ((m === 'support' || m === 'load') && curSel().length) ui.pk = 'sel';
@@ -845,6 +876,7 @@
   /* the same in short steps, so the screen stays alive and says how far it is */
   function runModes(want) {
     blurVal(); if (busy) return;
+    timeOff();
     if (want) ui.want = want;
     busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode, head = 'Working out the vibration modes...';
     function fail(msg) { busy = false; busyKind = ''; toast(msg, 'warn', 6000); }
@@ -1247,7 +1279,7 @@
       var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
       var su = resUnit('s'), sk = FEMRange.factor('s', su);
       $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + fmtR(ui.result.maxVm, 's');
-      $('resSField').value = sf.id;
+      $('resSField').value = sf.id; $('resSField').disabled = !!ui.result.light;
       $('faceS').hidden = !(SHELL && sf.signed);
       each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
       $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
@@ -1389,6 +1421,7 @@
     '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
   function details() {
     var r = ui.result, h = '', c = r.checks || [];
+    if (r.timeNote) h += '<p class="warn">' + r.timeNote + '</p>';
     warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
     var su = resUnit('s'), sk = FEMRange.factor('s', su);
     h += '<p>Largest movement</p><div class="big">' + fmtR(r.maxU, 'u') + '</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
@@ -1401,6 +1434,7 @@
     });
     h += '</table><p>&sigma; is a normal stress, plus in tension, and &tau; a shear stress, both in the x, y and z axes of the picture. &sigma;1 and &sigma;3 are the largest and smallest principal stresses' +
       (SHELL ? '. For a plate or shell they are given on its ' + faceName() + ' (pick the face beside the list), and the principal stresses are the two in the surface: a thin wall carries no stress square to its faces, which is also why some components cannot arise in a flat plate.' : ', the normal stresses on the faces that carry no shear.') + '</p>';
+    if (r.timeNote) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + '<p>This is one instant of a run in time. The check against theory and the balance of loads and supports belong to the resting answer: close the run to see them.</p>' + LIMITS; return; }
     h += '<h3>Check against theory</h3>';
     if (c.length) {
       h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
@@ -1524,7 +1558,7 @@
   function pickExample(id) {
     if (id === 'floater') { close(); if (window.FEMSketch3D) window.FEMSketch3D.open(); return; }
     if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
-    cancelJob(); if (undoCfg) hideToast();
+    timeOff(); cancelJob(); if (undoCfg) hideToast();
     S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
     ui.dropped = 0; clearSel(); remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
@@ -1533,7 +1567,7 @@
   function setLevel(lv) {
     if (lv === S.level) return;
     var was = ui.mode === 'result' && !!ui.result;
-    cancelJob(); if (undoCfg) hideToast();
+    timeOff(); cancelJob(); if (undoCfg) hideToast();
     S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
     ui.dropped = 0; clearSel(); remodel(); save(); sync(); syncSheet(); drawNow();
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
@@ -1680,7 +1714,7 @@
     on('bSScaleDown', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
     on('bSScaleUp', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
     on('bSReplay', 'click', replay);
-    on('bSDetails', 'click', function () { if (ui.result) { details(); openSheet('detailsS'); } });
+    on('bSDetails', 'click', function () { if (ui.result && ui.result.light && window.FEMTime) window.FEMTime.chart(); else if (ui.result) { details(); openSheet('detailsS'); } });
     function stepMode(d) { var n = ui.modes.list.length; ui.modeIx = (ui.modeIx + n + d) % n; setModeShape(); sync(); draw(); }
     on('bSModePrev', 'click', function () { if (ui.modes) stepMode(-1); });
     on('bSModeNext', 'click', function () { if (ui.modes) stepMode(1); });
@@ -1740,7 +1774,7 @@
   }
   function close() {
     if (!ui.on) return;
-    cancelJob(); hideToast(); closeSheets();
+    timeOff(); cancelJob(); hideToast(); closeSheets();
     ui.on = false; $('app').classList.remove('m3s');
     var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
     S.open = false; save();
@@ -1763,5 +1797,6 @@
   catch (err) { if (window.console) console.error(err); }
   window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
     example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
-    labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; } };
+    labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; },
+    x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; } } };
 })();

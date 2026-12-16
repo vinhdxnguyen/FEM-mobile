@@ -16,7 +16,7 @@ var FEMBG = (function () {
   var w = null, gen = 0, ready = false, dead = false, job = null, seq = 0, startTimer = 0, idleTimer = 0, sentBytes = false, hid = false, why = '';
 
   /* ---------- the worker's side: this function's text is run inside the worker, after the calculation scripts ---------- */
-  function workerSide(self, W, FEM, FEM3, FEMS) {
+  function workerSide(self, W, FEM, FEM3, FEMS, FEMDyn) {
     var curS = null, pid = 0, last = 0, lastStage = -1;
     /* progress from the core: 1 setting up, 2 factorising (value: share done), 3 iterating (value: steps). Passed on a few times a second at most. */
     W.onProgress = function (stage, value) {
@@ -53,6 +53,11 @@ var FEMBG = (function () {
         r.modes.forEach(function (q) { q.shape = null; });   // the page makes its views on the block again
         return { r: { res: r, nt: nt }, tr: [r.shapes.buffer] };
       },
+      /* their response in time: the kept states come as progress while it runs (see m3sStream in dyn.js), the histories and the peak at the end */
+      timeS: function (d) {
+        var m = modelS(d), r = FEMDyn.m3sStream(FEMS, m, d.fix, d.F, d.opt, function (msg, tr) { msg.t = 'p'; msg.id = pid; self.postMessage(msg, tr || []); });
+        return { r: r, tr: r.ok ? [r.G.buffer, r.u.buffer, r.env.buffer] : [] };
+      },
       /* any other calculation whose values and result are plain data: lib 'FEM' (2D frames) or 'FEM3' (the floater) */
       call: function (d) {
         var lib = d.lib === 'FEM' ? FEM : d.lib === 'FEM3' ? FEM3 : null;
@@ -82,7 +87,7 @@ var FEMBG = (function () {
     /* the first message brings the compiled core (or its bytes); the scripts then load exactly as they do on the page */
     return 'self.onmessageerror=function(){self.postMessage({t:"bytes"});};\n' +
       'self.onmessage=function(e){if(!e.data||!e.data.core){self.postMessage({t:"bytes"});return;}self.onmessage=null;var FEMCORE_MOD=e.data.core;try{\n' +
-      parts.join('\n;\n') + '\n;(' + workerSide.toString() + ')(self,FEMW,typeof FEM!=="undefined"?FEM:null,typeof FEM3!=="undefined"?FEM3:null,typeof FEMS!=="undefined"?FEMS:null);\n' +
+      parts.join('\n;\n') + '\n;(' + workerSide.toString() + ')(self,FEMW,typeof FEM!=="undefined"?FEM:null,typeof FEM3!=="undefined"?FEM3:null,typeof FEMS!=="undefined"?FEMS:null,typeof FEMDyn!=="undefined"?FEMDyn:null);\n' +
       '}catch(x){self.postMessage({t:"fail",msg:String((x&&x.message)||x)});}};';
   }
   function drop() {

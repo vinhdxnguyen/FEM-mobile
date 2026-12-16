@@ -696,9 +696,19 @@ var FEMSX = (function (F) {
       solid: function (node, comp) { return rec.nodal[node * 6 + comp]; },
       nearIndex: function (list, axis, val) { var best = 0; for (var k = 1; k < list.length; k++) if (abs(ex.model.X[3 * list[k] + axis] - val) < abs(ex.model.X[3 * list[best] + axis] - val)) best = k; return best; }
     };
-    res.checks = ex.checks ? ex.checks(cfg, res, pick) : [];
+    res.checks = ex.checks && !bc.plain ? ex.checks(cfg, res, pick) : [];   // a state from a run in time has no textbook value
     res.checks.forEach(function (c) { c.diff = c.ref ? (c.fe - c.ref) / abs(c.ref) : 0; });
     return res;
+  }
+  /* The result for the movements U at one instant of a run in time, on the resting result `base` of the same model:
+     stresses and all. The supports' forces are what the structure passes to them at that instant, less the share lf (1 when left out)
+     of the load that sits on the held points themselves; what the moving mass adds is left out. */
+  function state(ex, cfg, base, U, lf) {
+    var res = {}, k, KU = F.internal(ex.model, U), R = new Float64Array(KU.length), f = lf === undefined ? 1 : lf;
+    for (k in base) res[k] = base[k];
+    for (k = 0; k < R.length; k++) if (base.fix[k]) R[k] = KU[k] - f * base.F[k];
+    res.U = U; res.R = R;
+    return finish(ex, cfg, { nd: base.nd, fix: base.fix, F: base.F, total: base.load, gross: base.gross, plain: true }, res, null);
   }
   function runModes(ex, cfg, want) {
     var bc = conditions(ex, cfg), t0 = Date.now(), res = F.modes(ex.model, bc.fix, want || 10);
@@ -733,6 +743,18 @@ var FEMSX = (function (F) {
       done(null, res, x);
     }, prog);
   }
+  /* The response in time on the second thread, from the resting result `base` (see m3sStream in dyn.js). opt: { how, p, len, zeta }.
+     prog(message) brings the kept states and the progress as they come; done(err, closing message). */
+  function timeBg(ex, cfg, base, opt, bg, done, prog) {
+    return bg.run(function (gen) {
+      var fix = base.fix.slice(), Fv = base.F.slice(), o = { U: base.U.slice() }, k;   // copies go across: the resting result keeps its own
+      for (k in opt) o[k] = opt[k];
+      return { m: { kind: 'timeS', model: modelFor(ex, cfg, gen), mat: cfg.mats, kd: ex.model.kd, fix: fix, F: Fv, opt: o }, tr: [fix.buffer, Fv.buffer, o.U.buffer] };
+    }, function (err, r, x) {
+      if (err) { sent.gen = -1; done(err); return; }
+      done(null, r, x);
+    }, prog);
+  }
   function modesBg(ex, cfg, want, bg, done, prog) {
     var nd = 0;
     return bg.run(function (gen) {
@@ -756,6 +778,6 @@ var FEMSX = (function (F) {
     return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
   }
 
-  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, runBg: runBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

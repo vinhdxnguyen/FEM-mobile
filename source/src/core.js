@@ -4,6 +4,8 @@
 var FEM = (function () {
   'use strict';
   var WA = typeof FEMW !== 'undefined' ? FEMW : require('./femcore.js');
+  var SEA = typeof FEMSea !== 'undefined' ? FEMSea : require('./sea.js');
+  var DYN = typeof FEMDyn !== 'undefined' ? FEMDyn : require('./dyn.js');
   var hyp = Math.hypot, PI = Math.PI;
 
   function dist(a, b) { return hyp(a[0] - b[0], a[1] - b[1]); }
@@ -519,9 +521,10 @@ var FEM = (function () {
   /* Global 6x6 mass of a frame element (no rotary inertia of the section), row-major array of 36.
      Across the member it is the consistent matrix of the cubic shape. Along the member it is the mean of the consistent and the lumped matrix:
      that takes the leading error out of the two-node bar, so its frequencies are off by (kh)^4/480 where the consistent one is off by (kh)^2/24.
-     The price: the values no longer come down on the exact ones from above only. */
-  function elemM(el, rhoA) {
-    var L = el.L, c = el.c, s = el.s, m = rhoA * L, k = m / 420, ml = new Float64Array(36), T = new Float64Array(36), tmp = new Float64Array(36), out = new Float64Array(36), i, j, q, acc;
+     The price: the values no longer come down on the exact ones from above only.
+     ma: water that moves with the member when it moves across itself, kg/m (none along it). */
+  function elemM(el, rhoA, ma) {
+    var L = el.L, c = el.c, s = el.s, m = rhoA * L, k = (ma ? m + ma * L : m) / 420, ml = new Float64Array(36), T = new Float64Array(36), tmp = new Float64Array(36), out = new Float64Array(36), i, j, q, acc;
     function set(r, cc, v) { ml[r * 6 + cc] = v; ml[cc * 6 + r] = v; }
     set(0, 0, 5 * m / 12); set(3, 3, 5 * m / 12); set(0, 3, m / 12);
     set(1, 1, 156 * k); set(1, 2, 22 * L * k); set(1, 4, 54 * k); set(1, 5, -13 * L * k);
@@ -534,7 +537,7 @@ var FEM = (function () {
   }
 
   /* Numbers the free movements and builds the banded matrices (lower band, row-major): stiffness always, mass when rhoA is given. */
-  function assemble(mesh, fix, E, A, I, rhoA) {
+  function assemble(mesh, fix, E, A, I, rhoA, ma) {
     var elems = mesh.elems, N = mesh.nodes.length, ND = 3 * N, i, j, k, el, a2, b2;
     var order = rcmOrder(N, elems), eq = new Int32Array(ND).fill(-1), neq = 0;
     for (i = 0; i < N; i++) { var nd = order[i]; for (k = 0; k < 3; k++) if (!fix[3 * nd + k]) eq[3 * nd + k] = neq++; }
@@ -548,7 +551,7 @@ var FEM = (function () {
     var W = bw + 1, K = new Float64Array(neq * W), M = rhoA ? new Float64Array(neq * W) : null;
     for (j = 0; j < elems.length; j++) {
       el = elems[j]; if (el.dup) continue; dofsOf(el, dof);
-      var ke = elemK(el, E, A, I), me = M ? elemM(el, rhoA) : null;
+      var ke = elemK(el, E, A, I), me = M ? elemM(el, rhoA, ma ? ma[j] : 0) : null;
       for (a2 = 0; a2 < 6; a2++) {
         var I1 = eq[dof[a2]]; if (I1 < 0) continue;
         for (b2 = 0; b2 < 6; b2++) {
@@ -622,16 +625,13 @@ var FEM = (function () {
       p1: Math.max(0, top, low, ax / 2 + r), p3: Math.min(0, top, low, ax / 2 - r) };
   }
 
-  /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m), E (Pa), A (m²), I (m⁴)} */
-  function solve(model) {
-    if (!model.prims.length) return fail('empty');
-    var mesh = buildMesh(model), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, i, j, k, el;
-    if (!elems.length) return fail('empty');
-    var E = model.E, A = model.A, I = model.I, ND = 3 * N;
-
-    var H = holds(model, mesh), fix = H.fix, sup = H.sup, lost = H.lost;
-    if (!H.nfix) return fail('nosupport');
-
+  var SEA_DIV = 24, TIME_DIV = 32;
+  /* The loads of a model as forces on the nodes of a mesh (three per node), in N and N·m. The loads along members are also left on the
+     elements (p along, q across, N/m), where the inner forces need them; elements are cleared of earlier loads first.
+     seaQ: loads across the elements from the water (N/m), or null. */
+  function loadVec(model, mesh, seaQ) {
+    var nodes = mesh.nodes, elems = mesh.elems, ND = 3 * nodes.length, lost = 0, i, j, el;
+    for (j = 0; j < elems.length; j++) { elems[j].p = 0; elems[j].q = 0; }
     var F = new Float64Array(ND), any = false, sumFx = 0, sumFy = 0;
     for (i = 0; i < model.ploads.length; i++) {
       var pl = model.ploads[i], pn = mesh.find(pl.x, pl.y);
@@ -657,6 +657,7 @@ var FEM = (function () {
         any = true;
       }
     }
+    if (seaQ) for (j = 0; j < elems.length; j++) if (seaQ[j]) { elems[j].q += seaQ[j]; any = true; }
     for (j = 0; j < elems.length; j++) {
       el = elems[j]; if (!el.p && !el.q) continue;
       var L = el.L, fa = el.p * L / 2, ft = el.q * L / 2, fm = el.q * L * L / 12;
@@ -665,7 +666,30 @@ var FEM = (function () {
       F[3 * el.b] += gx; F[3 * el.b + 1] += gy; F[3 * el.b + 2] -= fm;
       sumFx += 2 * gx; sumFy += 2 * gy;
     }
-    if (!any) return fail('noload');
+    return { F: F, any: any, sumFx: sumFx, sumFy: sumFy, lost: lost };
+  }
+
+  /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m), E (Pa), A (m²), I (m⁴), sea (optional: water, see sea.js; phase in degrees, or 'max'
+     for the phase at which the wave pushes hardest along x)} */
+  function solve(model) {
+    if (!model.prims.length) return fail('empty');
+    var mesh = buildMesh(model, model.sea && model.sea.on ? SEA_DIV : 0), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, i, j, k, el;   // under water the load changes along a member, so the pieces are shorter
+    if (!elems.length) return fail('empty');
+    var E = model.E, A = model.A, I = model.I, ND = 3 * N;
+
+    var H = holds(model, mesh), fix = H.fix, sup = H.sup, lost = H.lost;
+    if (!H.nfix) return fail('nosupport');
+
+    var sea = model.sea && model.sea.on ? model.sea : null, seaQ = null, seaOut = null;
+    if (sea) {
+      var so = SEA.prep(sea), tau = sea.phase === undefined || sea.phase === null || sea.phase === 'max' ? SEA.worstPhase(mesh, sea, 36, so) : sea.phase * PI / 180;
+      seaQ = SEA.elemLoads(mesh, sea, tau, so);
+      var st = SEA.total(mesh, seaQ, so, 0);
+      seaOut = { phase: tau * 180 / PI, fx: st[0] / 1e3, fy: st[1] / 1e3, m: st[2] / 1e3, len: so.len, depth: so.h };
+    }
+    var LV = loadVec(model, mesh, seaQ), F = LV.F, sumFx = LV.sumFx, sumFy = LV.sumFy;
+    lost += LV.lost;
+    if (!LV.any) return fail('noload');
 
     var loose = looseness(mesh, fix);
     if (loose.bad) return fail(loose.bad.code, loose.bad.at);
@@ -705,8 +729,141 @@ var FEM = (function () {
     return {
       ok: true, nodes: nodes, elems: elems, U: U, maxDisp: maxDisp, maxAt: maxAt, maxVec: maxVec, reactions: reactions,
       sums: { fx: sumFx / 1e3, fy: sumFy / 1e3, rx: sumRx / 1e3, ry: sumRy / 1e3 }, diag: mesh.diag, nNodes: N,
-      nElems: elems.filter(function (e2) { return !e2.dup; }).length, lost: lost
+      nElems: elems.filter(function (e2) { return !e2.dup; }).length, lost: lost, sea: seaOut
     };
+  }
+
+  /* Loads across the elements (N/m, evened out over each) as forces on the nodes, three per node. */
+  function acrossToNodes(mesh, q) {
+    var F = new Float64Array(3 * mesh.nodes.length), elems = mesh.elems, j;
+    for (j = 0; j < elems.length; j++) {
+      if (!q[j]) continue;
+      var el = elems[j], L = el.L, ft = q[j] * L / 2, fm = q[j] * L * L / 12, gx = -el.s * ft, gy = el.c * ft;
+      F[3 * el.a] += gx; F[3 * el.a + 1] += gy; F[3 * el.a + 2] += fm;
+      F[3 * el.b] += gx; F[3 * el.b + 1] += gy; F[3 * el.b + 2] -= fm;
+    }
+    return F;
+  }
+  /* Response in time of a 2D frame: how it moves while its loads change, with its own mass and damping at work.
+     model: as for solve, plus rho (kg/m³). o: {
+       how   what the drawn loads do in time: 'steady' (there all along), 'sudden' (put on at once), 'ramp', 'pulse' or 'harmonic' (see dyn.js),
+       p     the seconds that go with ramp, pulse and harmonic,
+       len   seconds to follow (a sensible length when left out), zeta: damping ratio (0.02 when left out),
+       cap   most steps, maxFrames: most states kept for the pictures, planOnly: only work out the own period and the plan }
+     With water on (model.sea.on) a wave runs through the structure in time, let in smoothly over its first period, and the water that
+     moves with the wet members adds to their mass. Its load is followed up to the sixth multiple of the wave frequency.
+     Damping is Rayleigh damping set to zeta at the first own frequency and at five times that.
+     Gives { ok: false, ... } as solve does, or a run:
+       T1 own first period (s), dt, steps, every, len, alpha, beta, n (unknowns), still (largest movement at rest under the same loads, for comparison),
+       go(k)        take k more steps; false when a step failed
+       done         true at the end
+       T, G, PX, PY times, the largest movement of any node, and the movement of the watched node (at: where it is) along x and y, step by step
+       state()      numbers of the run so far: peak (largest movement), peakStep, frames
+       picture(i)   kept state i as a result that draws like one from solve (no reactions); frames are every `every` steps
+       peakPicture() the state when the movement was largest
+       free()       give the memory back */
+  function timeRun(model, o) {
+    o = o || {};
+    if (!model.prims || !model.prims.length) return fail('empty');
+    if (!(model.E > 0 && model.A > 0 && model.I > 0 && model.rho > 0 && isFinite(model.E * model.A * model.I * model.rho))) return fail('illcond');
+    var mesh = buildMesh(model, TIME_DIV), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, ND = 3 * N, i, j, k;
+    if (!elems.length) return fail('empty');
+    var E = model.E, A = model.A, I = model.I, rhoA = model.rho * A;
+    var H = holds(model, mesh), fix = H.fix, used = new Uint8Array(N);
+    if (!H.nfix) return fail('nosupport');
+    for (j = 0; j < elems.length; j++) if (!elems[j].dup) { used[elems[j].a] = 1; used[elems[j].b] = 1; }
+    for (i = 0; i < N; i++) if (!used[i]) { fix[3 * i] = 1; fix[3 * i + 1] = 1; fix[3 * i + 2] = 1; }
+    var loose = looseness(mesh, fix);
+    if (loose.bad) return fail(loose.bad.code, loose.bad.at);
+    var sea = model.sea && model.sea.on ? model.sea : null, so = sea ? SEA.prep(sea) : null;
+    var ma = sea && sea.mass !== false ? SEA.addedMass(mesh, sea, so) : null;
+    var S = assemble(mesh, fix, E, A, I, rhoA, ma), eq = S.eq, neq = S.neq, bw = S.bw, W = bw + 1;
+    if (!neq) return fail('nomove');
+    function toEq(F) { var x = new Float64Array(neq); for (var z = 0; z < ND; z++) if (eq[z] >= 0) x[eq[z]] = F[z]; return x; }
+    var LV = loadVec(model, mesh, null), Fs = toEq(LV.F), how;
+    var ser = sea && (so.k > 0 || so.cur) ? SEA.series(mesh, sea, 48, 6, so) : null;
+    if (ser) { var anyW = false; for (j = 0; j < ser.mean.length && !anyW; j++) anyW = ser.mean[j] !== 0 || (ser.cos.length && (ser.cos[0][j] !== 0 || ser.sin[0][j] !== 0)); if (!anyW) ser = null; }
+    if (!LV.any && !ser) return fail('noload');
+    how = o.how || (ser ? 'steady' : 'sudden');   // with water at work the drawn loads stay on and the wave passes
+
+    /* the resting shape under a load, the first own frequency, and a load that stands for the whole run (for the comparison at rest) */
+    var d0 = new Float64Array(neq);
+    for (i = 0; i < neq; i++) d0[i] = S.K[i * W + bw];
+    var KB = new Band(S.K, neq, bw), MB = new Band(S.M, neq, bw), bad = KB.chol(d0);
+    if (bad >= 0) { KB.free(); MB.free(); var bn = nodes[S.nodeOfEq[bad]]; return fail('illcond', [bn.x, bn.y]); }
+    var ref = Float64Array.from(Fs);
+    if (ser) { var qw = so.k > 0 ? SEA.elemLoads(mesh, sea, SEA.worstPhase(mesh, sea, 36, so), so) : ser.mean, fw = toEq(acrossToNodes(mesh, qw)); for (i = 0; i < neq; i++) ref[i] += fw[i]; }
+    var uref = Float64Array.from(ref); KB.solve(uref);
+    var still = 0, watch = 0;
+    for (i = 0; i < N; i++) { var e0 = eq[3 * i], e1 = eq[3 * i + 1], mg = hyp(e0 >= 0 ? uref[e0] : 0, e1 >= 0 ? uref[e1] : 0); if (mg > still) { still = mg; watch = i; } }
+    var x = Float64Array.from(uref), y = new Float64Array(neq), z = new Float64Array(neq), w = new Float64Array(neq), w2 = 0, last = 0;
+    for (k = 0; k < 60; k++) {
+      MB.mul(x, y); z.set(y); KB.solve(z); MB.mul(z, w);
+      var zy = 0, zw = 0; for (i = 0; i < neq; i++) { zy += z[i] * y[i]; zw += z[i] * w[i]; }
+      if (!(zw > 0)) break;
+      w2 = zy / zw; var sc = 1 / Math.sqrt(zw); for (i = 0; i < neq; i++) x[i] = z[i] * sc;
+      if (Math.abs(w2 - last) <= 1e-7 * w2) break;
+      last = w2;
+    }
+    var u0 = null;
+    if (how === 'steady' && LV.any) { u0 = Float64Array.from(Fs); KB.solve(u0); }
+    KB.free(); MB.free();
+    if (!(w2 > 0) || !isFinite(w2)) return fail('illcond');
+    var w1 = Math.sqrt(w2), T1 = 2 * PI / w1;
+
+    var Tw = ser && so.k > 0 ? so.T : 0, Tl = Tw ? Tw / 3 : how === 'harmonic' ? o.p : how === 'pulse' ? 2 * o.p : 0;   // the drag puts load at three times the wave frequency
+    var len = o.len > 0 ? o.len : Tw ? 6 * Tw : how === 'harmonic' ? Math.max(12 * o.p, 10 * T1) : how === 'pulse' ? o.p + 10 * T1 : how === 'ramp' ? o.p + 10 * T1 : 10 * T1;
+    var pl = DYN.plan(T1, Tl, len, o.cap || 4000, o.maxFrames || 240);
+    var zeta = o.zeta >= 0 ? o.zeta : 0.02, rd = DYN.rayleigh(zeta, w1, 5 * w1);
+    if (o.planOnly) return { ok: true, T1: T1, Tw: Tw, wave: !!ser, how: how, len: pl.steps * pl.dt, steps: pl.steps, dt: pl.dt, still: still, n: neq };
+    var loads = [];
+    if (LV.any) loads.push({ shape: Fs, f: DYN.timeFn(how, o.p) });
+    if (ser) {
+      var rise = DYN.easeIn(Tw || Math.min(len / 4, 2 * T1)), ww = ser.w;
+      loads.push({ shape: toEq(acrossToNodes(mesh, ser.mean)), f: rise });
+      ser.cos.forEach(function (c, h) {
+        var hw = (h + 1) * ww;
+        loads.push({ shape: toEq(acrossToNodes(mesh, c)), f: function (t) { return rise(t) * Math.cos(hw * t); } });
+        loads.push({ shape: toEq(acrossToNodes(mesh, ser.sin[h])), f: function (t) { return rise(t) * Math.sin(hw * t); } });
+      });
+    }
+    var groups = new Int32Array(2 * N);
+    for (i = 0; i < N; i++) { groups[2 * i] = eq[3 * i]; groups[2 * i + 1] = eq[3 * i + 1]; }
+    var probes = [], pmap = [-1, -1];
+    for (k = 0; k < 2; k++) if (eq[3 * watch + k] >= 0) { pmap[k] = probes.length; probes.push(eq[3 * watch + k]); }
+    var run = new DYN.Run({ kind: 'band', K: S.K, M: S.M, neq: neq, bw: bw, dt: pl.dt, alpha: rd.alpha, beta: rd.beta, loads: loads, u0: u0, probes: probes, groups: groups, gs: 2, every: pl.every, maxFrames: pl.frames });
+    S.K = S.M = null;
+    if (!run.ok) { var bn2 = run.at >= 0 && run.at < neq ? nodes[S.nodeOfEq[run.at]] : null; return fail('illcond', bn2 ? [bn2.x, bn2.y] : null); }
+    var nEl = elems.filter(function (e2) { return !e2.dup; }).length, dof = [0, 0, 0, 0, 0, 0], NS = 4;
+    function picture(ue, t) {
+      var U = new Float64Array(ND), els = [], maxDisp = 0, maxAt = [nodes[0].x, nodes[0].y], maxVec = [0, 0], q, c;
+      for (q = 0; q < ND; q++) if (eq[q] >= 0) U[q] = ue[eq[q]];
+      for (q = 0; q < elems.length; q++) {
+        var el = elems[q], e2 = { a: el.a, b: el.b, L: el.L, c: el.c, s: el.s, prim: el.prim, dup: el.dup, p: 0, q: 0, sp: el.sp };
+        els.push(e2); if (el.dup) continue; dofsOf(e2, dof);
+        var sm = sampleElem(e2, nodes, U, dof, E, A, I, NS);
+        for (c = 0; c <= NS; c++) if (sm[c][4] > maxDisp) { maxDisp = sm[c][4]; maxAt = [sm[c][0], sm[c][1]]; maxVec = [sm[c][2], sm[c][3]]; }
+        e2.sm = sm; e2.fs = forcesElem(e2, U, dof, E, A, I, NS);
+      }
+      return { ok: true, nodes: nodes, elems: els, U: U, maxDisp: maxDisp, maxAt: maxAt, maxVec: maxVec, reactions: [], sums: { fx: 0, fy: 0, rx: 0, ry: 0 }, diag: mesh.diag, nNodes: N, nElems: nEl, lost: LV.lost + H.lost, t: t,
+        seaTau: Tw ? 2 * PI * t / Tw : undefined, seaAmp: Tw ? rise(t) : undefined };
+    }
+    var R = {
+      ok: true, T1: T1, dt: pl.dt, steps: pl.steps, every: pl.every, len: pl.steps * pl.dt, alpha: rd.alpha, beta: rd.beta, zeta: zeta, n: neq, still: still, how: how, wave: !!ser, Tw: Tw,
+      at: [nodes[watch].x, nodes[watch].y], lost: LV.lost + H.lost, diag: mesh.diag, nNodes: N, nElems: nEl, done: false, failed: false,
+      T: run.T, G: run.G, PX: pmap[0] >= 0 ? run.P[pmap[0]] : null, PY: pmap[1] >= 0 ? run.P[pmap[1]] : null,
+      go: function (cnt) {
+        cnt = Math.min(cnt, pl.steps - run.step);
+        if (cnt > 0 && !run.steps(cnt)) { R.failed = true; R.done = true; return false; }
+        R.done = run.step >= pl.steps; return true;
+      },
+      step: function () { return run.step; },
+      state: function () { return run.state(); },
+      picture: function (fi) { return picture(run.frame(fi), fi * pl.every * pl.dt); },
+      peakPicture: function () { var st = run.state(); return picture(run.peak().u, st.peakStep * pl.dt); },
+      free: function () { run.free(); }
+    };
+    return R;
   }
 
   /* Symmetric dense eigenproblem by Jacobi rotations. A is n x n row-major and is overwritten. Returns values and vectors (columns of V). */
@@ -914,7 +1071,7 @@ var FEM = (function () {
 
   return {
     dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
-    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, primCum: primCum, primPos: primPos, inSpan: inSpan, elemK: elemK, elemM: elemM, solve: solve, beamStress: beamStress, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, primCum: primCum, primPos: primPos, inSpan: inSpan, elemK: elemK, elemM: elemM, solve: solve, timeRun: timeRun, beamStress: beamStress, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM;

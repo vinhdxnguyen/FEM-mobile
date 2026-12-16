@@ -82,7 +82,7 @@ var FEMRange = (function () {
   var hyp = Math.hypot, PI = Math.PI;
 
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
-  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
+  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true, sea: FEMSea.clean(null) }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
   var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down', pick: 'member', vec: [1, 1], sel: { on: 'point', way: 'tap', P: [], E: [] }, box: null, rm: { way: 'tap', what: 'both', items: null, src: '' },
     pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
@@ -121,9 +121,9 @@ var FEMRange = (function () {
   function palette() {
     var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     pal = dark ? { bg: '#0e1116', minor: '#171c24', major: '#232a35', axis: '#3a4454', member: '#e6e8ec', ghost: '#6b7482', text: '#9aa3b2',
-      accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', raw: 'rgba(91,141,255,.5)', bubble: 'rgba(30,35,44,.96)', bubbleText: '#e6e8ec' }
+      accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', raw: 'rgba(91,141,255,.5)', bubble: 'rgba(30,35,44,.96)', bubbleText: '#e6e8ec', water: 'rgba(91,141,255,.14)', surf: '#5b8dff', bed: '#b08968' }
       : { bg: '#f6f7f9', minor: '#eceef2', major: '#dde1e7', axis: '#c3c9d3', member: '#1f2937', ghost: '#9aa3b2', text: '#6b7280',
-        accent: '#2563eb', sup: '#0f766e', load: '#dc2626', raw: 'rgba(37,99,235,.42)', bubble: 'rgba(255,255,255,.97)', bubbleText: '#111827' };
+        accent: '#2563eb', sup: '#0f766e', load: '#dc2626', raw: 'rgba(37,99,235,.42)', bubble: 'rgba(255,255,255,.97)', bubbleText: '#111827', water: 'rgba(37,99,235,.09)', surf: '#2563eb', bed: '#8a6a45' };
   }
   function w2s(p) { return [view.ox + p[0] * view.s, view.oy - p[1] * view.s]; }
   function s2w(x, y) { return [(x - view.ox) / view.s, (view.oy - y) / view.s]; }
@@ -360,6 +360,7 @@ var FEMRange = (function () {
       var d = JSON.parse(localStorage.getItem('femmobile.v1') || 'null');
       if (d && d.S && Array.isArray(d.S.prims) && Array.isArray(d.S.supports) && Array.isArray(d.S.ploads) && Array.isArray(d.S.dloads)) S = d.S;
       if (d && d.cfg) ['E', 'A', 'I', 'grid'].forEach(function (k) { if (d.cfg[k] > 0) cfg[k] = +d.cfg[k]; });
+      if (d && d.cfg) cfg.sea = FEMSea.clean(d.cfg.sea);
       if (d && d.cfg && d.cfg.rho > 0) { cfg.rho = +d.cfg.rho; cfg.rhoSet = d.cfg.rhoSet !== false; }
       else if (d && d.cfg) {      // saved before density existed: take the preset's, and if no preset fits, say so the first time Modes is used
         cfg.rhoSet = false;
@@ -875,7 +876,7 @@ var FEMRange = (function () {
   function peakOf(r, f) { var P = r.peak[f.id]; return f.id === 'low' || f.id === 'p3' ? [P.lo, P.loAt] : f.id === 'ax' ? [P.v, P.vAt] : [P.hi, P.hiAt]; }
   /* The colour scale of a result: the range set by hand for it, or its full range, and the unit it is shown in. */
   function scaleOf(r, f) {
-    var P = r.peak[f.id], kd = FEMRange.kindOf(f.id), u = unitOf(kd), own = ui.ranges[f.id], d = [P.lo, P.hi];
+    var P = r.peak[f.id], kd = FEMRange.kindOf(f.id), u = unitOf(kd), own = ui.ranges[f.id], d = r.span && r.span[f.id] ? r.span[f.id] : [P.lo, P.hi];   // a state from a run in time keeps the range of the whole run
     return { kd: kd, u: u, k: FEMRange.factor(kd, u), d: d, R: own ? own.slice() : FEMRange.auto(f.signed, d[0], d[1]), own: !!own };
   }
   function unitOf(kd) { return kd === 'u' ? cfg.unitU : cfg.unitS; }
@@ -995,7 +996,7 @@ var FEMRange = (function () {
     if (!ctx || cw < 2 || ch < 2) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.setLineDash([]);
     ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, cw, ch);
-    drawGrid();
+    drawGrid(); drawSea();
     var res = ui.mode === 'result' ? ui.result : null, vib = ui.mode === 'modes' ? ui.modes : null;
     drawMembers(!!res || !!vib);
     if (!res && !vib) drawLabels();
@@ -1014,6 +1015,18 @@ var FEMRange = (function () {
       label('Draw a line or a circle with your finger', cw / 2, ch / 2 - 12, pal.text, 'center', 16);
       label('or open the menu at the top right for an example', cw / 2, ch / 2 + 14, pal.text, 'center', 13);
     }
+  }
+
+  /* The water of the offshore settings: the sea bed, and the surface with its wave as it stands in the result on show. */
+  function drawSea() {
+    var q = cfg.sea; if (!q || !q.on) return;
+    var o = FEMSea.prep(q), r = ui.mode === 'result' ? ui.result : null, tau = r && r.seaTau !== undefined ? r.seaTau : 0, amp = r && r.seaAmp !== undefined ? r.seaAmp : 1, x, yb = w2s([0, q.bed])[1];
+    ctx.beginPath();
+    for (x = 0; x <= cw + 6; x += 6) { var y = w2s([0, q.swl + amp * FEMSea.eta(o, s2w(x, 0)[0], tau)])[1]; if (x) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+    ctx.strokeStyle = pal.surf; ctx.lineWidth = 1.5; ctx.setLineDash([]); ctx.stroke();
+    ctx.lineTo(cw + 6, yb); ctx.lineTo(0, yb); ctx.closePath(); ctx.fillStyle = pal.water; ctx.fill();
+    ctx.strokeStyle = pal.bed; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, yb); ctx.lineTo(cw, yb); ctx.stroke();
+    if (ui.mode !== 'result' && ui.mode !== 'modes') { label('Still water y = ' + trim(q.swl, 2) + ' m', 8, w2s([0, q.swl])[1] - 8, pal.surf, 'left', 12); label('Sea bed y = ' + trim(q.bed, 2) + ' m', 8, yb + 14, pal.bed, 'left', 12); }
   }
 
   /* ---------- view ---------- */
@@ -1113,6 +1126,7 @@ var FEMRange = (function () {
   }
   function hideToast() { clearTimeout(toastTimer); $('toast').hidden = true; }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
+  var SEAIN = [['seaSwl', 'swl', 1], ['seaBed', 'bed', 1], ['seaH', 'H', 1], ['seaT', 'T', 1], ['seaCur', 'cur', 1], ['seaD', 'D', 1], ['seaMg', 'mg', 1000], ['seaCd', 'CD', 1], ['seaCm', 'CM', 1]];   // box, value, shown as so many of it
   function syncAll() {
     disarmClear();
     $('bUndo').disabled = !undo.length && !ui.pending; $('bRedo').disabled = !redo.length || !!ui.pending;
@@ -1153,6 +1167,12 @@ var FEMRange = (function () {
       $('bModePrev').disabled = nm < 2; $('bModeNext').disabled = nm < 2;
       $('modeAmp').textContent = 'size ×' + trim(ui.mAmp, 2); $('bPlay').textContent = ui.play ? 'Pause' : 'Play';
     }
+    var q = cfg.sea, act = document.activeElement;
+    $('swSea').checked = q.on; $('seaBox').hidden = !q.on; $('swStretch').checked = q.stretch; $('seaDir').value = String(q.dir);
+    SEAIN.forEach(function (d) { var el = $(d[0]); if (el !== act) el.value = String(+(q[d[1]] * d[2]).toPrecision(6)); });
+    if (q.on) { var so = FEMSea.prep(q), wl = so.len, steep = wl > 0 ? q.H / wl : 0, brk = wl > 0 && (steep > 0.142 * Math.tanh(so.kh) || q.H > 0.78 * so.h);
+      $('seaInfo').textContent = (wl > 0 ? 'The wave is ' + trim(wl, 1) + ' m long in ' + trim(so.h, 1) + ' m of water.' + (brk ? ' A wave this high would break there: linear wave theory no longer describes it.' : '') : 'No wave: the current alone loads the members.');
+      $('seaInfo').className = brk ? 'warn' : ''; }
     $('swAsk').checked = cfg.askFit; $('swSnap').checked = cfg.gridSnap; $('selGrid').value = String(cfg.grid);
     $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho; $('inH').value = cfg.h;
     var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho && p[6] === cfg.h) pi = i; });
@@ -1164,6 +1184,7 @@ var FEMRange = (function () {
   }
   function setMode(m) {
     if (m !== 'draw' && ui.pending) applyPending(ui.pending.guess);
+    if (m !== 'result' && window.FEMTime) window.FEMTime.left('2d');
     if (m !== 'result' && m !== 'modes') { ui.result = null; ui.modes = null; ui.readout = null; ui.lastEdit = m; }
     if (m !== ui.mode) { rmCancel(); ui.box = null; }
     ui.mode = m; syncAll(); resize(); draw();
@@ -1191,12 +1212,22 @@ var FEMRange = (function () {
     if (cfg.field !== 'u' && !cfg.hSet) depthNote();
     draw();
   }
+  /* The sketch as the core takes it. The water goes with it only while it is switched on. */
+  function modelNow() { return { prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho, sea: cfg.sea && cfg.sea.on ? cfg.sea : null }; }
+  /* A state from a run in time takes the place of the result on show. */
+  function showState(r) {
+    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; addStress(r); if (r.sea && r.seaTau === undefined) r.seaTau = r.sea.phase * PI / 180;
+    ui.result = r; ui.modes = null; ui.readout = null; ui.readAt = null; ui.anim = 1; ui.mode = 'result';
+    $('resMax').textContent = peakText(r); draw();
+  }
+  function seaChanged() { cfg.sea = FEMSea.clean(cfg.sea); save(); syncAll(); if (ui.mode === 'result') doSolve(); else draw(); }
   function doSolve() {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if (ui.pending) applyPending(ui.pending.guess);
     if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.h > 0)) { toast('Check the material and section values in the menu: they must be above zero.', null, null, 'warn', 6000); return; }
+    if (window.FEMTime) window.FEMTime.left('2d');
     var r;
-    try { r = FEM.solve({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8 }); }
+    try { r = FEM.solve(modelNow()); }
     catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
     if (!r.ok) {
       if (ui.mode === 'result') setMode(ui.lastEdit || 'draw');      // the result on screen no longer belongs to these values
@@ -1205,7 +1236,7 @@ var FEMRange = (function () {
       draw(); return;
     }
     hideToast();
-    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; addStress(r);
+    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; addStress(r); if (r.sea) r.seaTau = r.sea.phase * PI / 180;   // the wave is drawn at the instant it was solved for
     ui.result = r; ui.modes = null; ui.readout = null; ui.readAt = null;
     ui.scale = r.maxDisp > 0 ? niceNear(Math.max(1e-6, 0.13 * Math.max(r.diag, 1e-9) / r.maxDisp)) : 1;
     ui.mode = 'result'; syncAll(); resize(); details(r); animate();
@@ -1284,14 +1315,16 @@ var FEMRange = (function () {
   function details(r) {
     $('detTitle').textContent = 'Results';
     var su = cfg.unitS, sk = FEMRange.factor('s', su);
-    var h = '<p>Largest movement</p><div class="big">' + fmtU(r.maxDisp) + '</div>';
+    var h = (r.timeNote ? '<p class="warn">' + r.timeNote + '</p>' : '') + '<p>Largest movement</p><div class="big">' + fmtU(r.maxDisp) + '</div>';
     h += '<p>at x = ' + trim(r.maxAt[0], 2) + ' m, y = ' + trim(r.maxAt[1], 2) + ' m. The drawing shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
-    h += '<h3>Support reactions</h3><table><tr><th>Support at (x, y) m</th><th>Rx kN</th><th>Ry kN</th><th>M kN·m</th></tr>';
-    r.reactions.forEach(function (q) {
+    if (r.sea) h += '<h3>Wave and current load</h3><p>Sideways ' + f3(r.sea.fx) + ' kN and upward ' + f3(r.sea.fy) + ' kN on the wet members, turning ' + f3(r.sea.m) + ' kN·m about the sea bed at x = 0 (anticlockwise is plus). ' +
+      (r.sea.len > 0 ? 'The wave is ' + trim(r.sea.len, 1) + ' m long in ' + trim(r.sea.depth, 1) + ' m of water and stands at the instant of its largest sideways push (phase ' + trim(r.sea.phase, 0) + '°).' : 'No wave: the current alone.') + ' Morison loads with the values in the menu; the members&rsquo; own movement and the forces along a member are left out.</p>';
+    if (!r.timeNote) h += '<h3>Support reactions</h3><table><tr><th>Support at (x, y) m</th><th>Rx kN</th><th>Ry kN</th><th>M kN·m</th></tr>';
+    if (!r.timeNote) r.reactions.forEach(function (q) {
       h += '<tr><td>' + SUPN[q.type] + ' (' + trim(q.x, 2) + ', ' + trim(q.y, 2) + ')</td><td>' + f3(q.rx) + '</td><td>' + f3(q.ry) + '</td><td>' + (q.type === 'clamp' ? f3(q.m) : '&ndash;') + '</td></tr>';
     });
-    h += '<tr><th>Sum of reactions</th><th>' + f3(r.sums.rx) + '</th><th>' + f3(r.sums.ry) + '</th><th></th></tr>';
-    h += '<tr><th>Sum of loads</th><th>' + f3(r.sums.fx) + '</th><th>' + f3(r.sums.fy) + '</th><th></th></tr></table>';
+    if (!r.timeNote) h += '<tr><th>Sum of reactions</th><th>' + f3(r.sums.rx) + '</th><th>' + f3(r.sums.ry) + '</th><th></th></tr>';
+    if (!r.timeNote) h += '<tr><th>Sum of loads</th><th>' + f3(r.sums.fx) + '</th><th>' + f3(r.sums.fy) + '</th><th></th></tr></table>';
     h += '<h3>Stresses</h3><table><tr><th>Result</th><th>' + su + '</th><th>at (x, y) m</th></tr>';
     LIVE.forEach(function (f) {
       if (f.id === 'u') return;
@@ -1316,14 +1349,21 @@ var FEMRange = (function () {
     portal: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [0, 3]], closed: false }, { id: 2, kind: 'line', pts: [[0, 3], [5, 3]], closed: false }, { id: 3, kind: 'line', pts: [[5, 3], [5, 0]], closed: false }],
       supports: [{ id: 4, x: 0, y: 0, type: 'pin' }, { id: 5, x: 5, y: 0, type: 'pin' }], ploads: [{ id: 6, x: 0, y: 3, fx: 10, fy: 0, m: 0 }], dloads: [{ id: 7, prim: 2, w: 5, dir: 'down' }], nextId: 8 },
     ring: { prims: [{ id: 1, kind: 'circle', pts: ringPts, closed: true, c: [0, 0], r: 1.5 }], supports: [{ id: 2, x: 0, y: -1.5, type: 'clamp' }],
-      ploads: [{ id: 3, x: 0, y: 1.5, fx: 0, fy: -20, m: 0 }], dloads: [], nextId: 4 }
+      ploads: [{ id: 3, x: 0, y: 1.5, fx: 0, fy: -20, m: 0 }], dloads: [], nextId: 4 },
+    /* offshore: a steel tube of 1 m across and 25 mm wall, fixed in the sea bed, standing 10 m out of 20 m of water */
+    pile: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [0, 30]], closed: false }], supports: [{ id: 2, x: 0, y: 0, type: 'clamp' }], ploads: [], dloads: [], nextId: 3,
+      cfg: { E: 210, A: 765.8, I: 910600, rho: 7850, h: 100 }, sea: { on: true, swl: 20, bed: 0, H: 4, T: 8, cur: 0.5, dir: 1, D: 1, mg: 0, CD: 0.65, CM: 1.6, stretch: true } }
   };
   function loadExample(name) {
     var ex = EX[name]; if (!ex) return;
     ui.pending = null; hideFit(); ui.ranges = {}; clearSel();
-    commit(function () { S = JSON.parse(JSON.stringify(ex)); });
+    commit(function () { S = JSON.parse(JSON.stringify(ex)); delete S.cfg; delete S.sea; });
+    if (ex.cfg) { Object.keys(ex.cfg).forEach(function (k) { cfg[k] = ex.cfg[k]; }); cfg.rhoSet = true; cfg.hSet = true; }
+    var q = FEMSea.clean(ex.sea || cfg.sea); if (!ex.sea) q.on = false;   // the other examples stand on dry land
+    cfg.sea = q; save(); syncAll();
     closeSheets(); setMode('draw'); zoomFit(); draw();
-    toast('Example loaded. Press Solve to see it deform, or Modes to see it vibrate.', 'Undo', doUndo);
+    if (ex.sea) toast('A steel pile in 20 m of water, with its own section. Solve shows the worst instant of the wave; In time lets the wave pass.', null, null, '', 8000);
+    else toast('Example loaded. Press Solve to see it deform, or Modes to see it vibrate.', 'Undo', doUndo);
   }
   function bind() {
     cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
@@ -1401,6 +1441,12 @@ var FEMRange = (function () {
     [['inE', 'E'], ['inA', 'A'], ['inI', 'I'], ['inRho', 'rho'], ['inH', 'h']].forEach(function (q) {
       $(q[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0 && isFinite(v)) { cfg[q[1]] = v; if (q[1] === 'rho') cfg.rhoSet = true; if (q[1] === 'h') cfg.hSet = true; save(); } syncAll(); if (v > 0 && isFinite(v)) again(q[1] === 'rho'); });
     });
+    $('swSea').addEventListener('change', function () { cfg.sea.on = this.checked; seaChanged(); });
+    $('swStretch').addEventListener('change', function () { cfg.sea.stretch = this.checked; seaChanged(); });
+    $('seaDir').addEventListener('change', function () { cfg.sea.dir = +this.value < 0 ? -1 : 1; seaChanged(); });
+    SEAIN.forEach(function (d) { $(d[0]).addEventListener('change', function () { var v = parseFloat(this.value), bad = d[1] === 'swl' && !(v > cfg.sea.bed) ? 'The water level must lie above the sea bed.' : d[1] === 'bed' && !(v < cfg.sea.swl) ? 'The sea bed must lie below the water level.' : '';
+      if (!isFinite(v) || bad) { syncAll(); if (bad && isFinite(v)) toast(bad, null, null, 'warn', 5000); return; }   // the box goes back, and nothing is solved again
+      cfg.sea[d[1]] = v / d[2]; seaChanged(); }); });
     $('swAsk').addEventListener('change', function () { cfg.askFit = this.checked; save(); });
     $('swSnap').addEventListener('change', function () { setSnap(this.checked); });
     $('selGrid').addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0) { cfg.grid = v; save(); syncAll(); draw(); } });
@@ -1434,7 +1480,9 @@ var FEMRange = (function () {
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
-  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS, draw: draw };
+  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS, draw: draw,
+    x: { model: modelNow, show: showState, addStress: addStress, live: function () { return LIVE.map(function (f) { return f.id; }); }, toast: toast, hideToast: hideToast, fmtU: fmtU, fmtF: function (v, id) { return fmtF(v, fieldOf(id)); }, solve: doSolve, sync: syncAll,
+         scaleTo: function (top, diag) { if (top > 0) { ui.scale = niceNear(Math.max(1e-6, 0.13 * Math.max(diag, 1e-9) / top)); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); } } } };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');
     if (ob) ob.hidden = false;

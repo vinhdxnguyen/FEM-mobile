@@ -10,4 +10,5 @@ pub mod spchol;
 pub mod model3s;
 pub mod frame3d;
 pub mod band;
+pub mod transient;
 pub mod abi;

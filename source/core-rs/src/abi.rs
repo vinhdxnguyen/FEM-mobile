@@ -22,8 +22,11 @@ fn clear_out() { OUT.with(|o| o.borrow_mut().iter_mut().for_each(|v| *v = Vec::n
 
 unsafe fn sl<'a, T>(p: *const T, n: usize) -> &'a [T] { if n == 0 { &[] } else { std::slice::from_raw_parts(p, n) } }
 
+#[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
 extern "C" { fn progress(stage: i32, value: f64) -> i32; }
+#[cfg(not(target_arch = "wasm32"))]
+unsafe fn progress(_stage: i32, _value: f64) -> i32 { 1 }
 fn report(stage: i32, v: f64) -> bool { unsafe { progress(stage, v) != 0 } }
 
 /* ---------- single elements ---------- */
@@ -185,3 +188,57 @@ thread_local! { static BANDS: RefCell<Vec<Option<crate::band::Band>>> = RefCell:
 #[no_mangle] pub unsafe extern "C" fn band_mul(h: usize, x: *const f64, y: *mut f64) {
     BANDS.with(|s| { let s = s.borrow(); let b = s[h].as_ref().unwrap(); b.mul(sl(x, b.neq), std::slice::from_raw_parts_mut(y, b.neq)) })
 }
+
+/* ---------- response in time (Newmark steps), on any of the three kinds of matrices ---------- */
+use crate::transient::{BandOp, Consts, DenseOp, M3sOp, Newmark};
+thread_local! { static RUNS: RefCell<Vec<Option<Box<Newmark>>>> = RefCell::new(Vec::new()); }
+fn keep_run(r: Newmark) -> i64 { RUNS.with(|s| { let mut s = s.borrow_mut(); let b = Some(Box::new(r)); if let Some(i) = s.iter().position(|x| x.is_none()) { s[i] = b; i as i64 } else { s.push(b); s.len() as i64 - 1 } }) }
+fn with_run<R>(h: usize, f: impl FnOnce(&mut Newmark) -> R) -> R { RUNS.with(|s| f(s.borrow_mut()[h].as_mut().unwrap())) }
+/// A run on banded K and M (lower bands, neq rows of bw + 1) with step dt and damping C = alpha M + beta K.
+/// Returns its handle, or -1 - row when K + s M is not safely positive at that row.
+#[no_mangle] pub unsafe extern "C" fn tr_band(neq: usize, bw: usize, k: *const f64, m: *const f64, dt: f64, alpha: f64, beta: f64) -> i64 {
+    let c = Consts::new(dt, alpha, beta); let len = neq * (bw + 1);
+    match BandOp::new(neq, bw, sl(k, len), sl(m, len).to_vec(), c.s()) { Ok(op) => keep_run(Newmark::new(Box::new(op), c)), Err(bad) => -1 - bad }
+}
+/// The same on full symmetric n x n matrices.
+#[no_mangle] pub unsafe extern "C" fn tr_dense(n: usize, k: *const f64, m: *const f64, dt: f64, alpha: f64, beta: f64) -> i64 {
+    let c = Consts::new(dt, alpha, beta);
+    match DenseOp::new(n, sl(k, n * n), sl(m, n * n).to_vec(), c.s()) { Ok(op) => keep_run(Newmark::new(Box::new(op), c)), Err(bad) => -1 - bad }
+}
+/// The same on a plate, shell or solid model; the vectors run over all its unknowns, held ones zero.
+/// Returns the handle, or -code (the codes of m3s_solve). Slot 2: [unknowns, method, bytes] or on failure [at, value].
+#[no_mangle] pub unsafe extern "C" fn tr_m3s(h: usize, fix: *const u8, dt: f64, alpha: f64, beta: f64, method: i32, mem: f64, rtol: f64) -> i64 {
+    clear_out(); with_m(h, |m| {
+        let nt = m.nn() * m.nd(); let c = Consts::new(dt, alpha, beta);
+        match M3sOp::new(m, sl(fix, nt), c.s(), method, if mem > 0.0 { mem } else { 1.5e9 }, rtol, &mut |s, v| report(s, v)) {
+            Ok(op) => { use crate::transient::Op; put(2, vec![nt as f64, op.method() as f64, op.bytes()]); keep_run(Newmark::new(Box::new(op), c)) }
+            Err((code, at, x)) => { put(2, vec![at as f64, x]); -(code as i64) }
+        }
+    })
+}
+#[no_mangle] pub extern "C" fn tr_free(t: usize) { RUNS.with(|s| { let mut s = s.borrow_mut(); if t < s.len() { s[t] = None; } while let Some(None) = s.last() { s.pop(); } }); }
+#[no_mangle] pub extern "C" fn tr_n(t: usize) -> usize { with_run(t, |r| r.n) }
+/// Load shapes: np vectors over the unknowns. The load at a step is their sum with that step's np factors.
+#[no_mangle] pub unsafe extern "C" fn tr_loads(t: usize, np: usize, pats: *const f64) { with_run(t, |r| { let n = r.n; r.set_loads(np, sl(pats, np * n).to_vec()) }) }
+/// What to keep: unknowns to list at every step, groups of gs unknowns (-1 for none) whose joint size is the movement of a point,
+/// and every `every`-th state up to max_frames of them.
+#[no_mangle] pub unsafe extern "C" fn tr_watch(t: usize, probes: *const u32, nprobe: usize, groups: *const i32, ngroups: usize, gs: usize, every: usize, max_frames: usize) {
+    with_run(t, |r| r.watch(sl(probes, nprobe).to_vec(), sl(groups, ngroups * gs).to_vec(), gs, every, max_frames))
+}
+/// The state at the start; a null pointer stands for zeros. Call after tr_watch.
+#[no_mangle] pub unsafe extern "C" fn tr_start(t: usize, u: *const f64, v: *const f64, a: *const f64) {
+    with_run(t, |r| { let n = r.n; let f = |p: *const f64| if p.is_null() { None } else { Some(sl(p, n)) }; r.start(f(u), f(v), f(a)) })
+}
+/// nsteps steps with their load factors (np each). Slot 0: per step the probes, the largest movement and its group. Returns 0, or 6 when a solve failed.
+#[no_mangle] pub unsafe extern "C" fn tr_run(t: usize, nsteps: usize, tab: *const f64) -> i32 {
+    clear_out(); with_run(t, |r| { let np = r.np(); match r.run(nsteps, sl(tab, nsteps * np)) { Ok(h) => { put(0, h); 0 } Err(()) => 6 } })
+}
+/// Slot 0 u, 1 v, 2 a, 3 [step, peak, peak step, peak group, frames kept, iterations, bytes, method].
+#[no_mangle] pub extern "C" fn tr_state(t: usize) {
+    clear_out(); with_run(t, |r| { put(0, r.u.clone()); put(1, r.v.clone()); put(2, r.a.clone());
+        put(3, vec![r.step as f64, r.peak, r.peak_step as f64, r.peak_group as f64, r.nframes() as f64, r.op.iterations() as f64, r.op.bytes(), r.op.method() as f64]); })
+}
+/// Slot 0: the state at the step of the largest movement. Slot 1: the largest movement of every group over the run.
+#[no_mangle] pub extern "C" fn tr_peak(t: usize) { clear_out(); with_run(t, |r| { put(0, r.u_peak.clone()); put(1, r.env.iter().map(|&x| x as f64).collect()); }) }
+/// Slot 0: kept state number i.
+#[no_mangle] pub extern "C" fn tr_frame(t: usize, i: usize) { clear_out(); with_run(t, |r| { let n = r.n; if i < r.nframes() { put(0, r.frames[i * n..i * n + n].iter().map(|&x| x as f64).collect()); } }) }

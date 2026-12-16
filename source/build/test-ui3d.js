@@ -19,7 +19,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A the 2D app starts as before', !!t.win.FEMSketch && !t.doc.getElementById('app').classList.contains('m3d'));
   ok('A 3D button in the header', t.shown('#b3Open') && !t.shown('#tools3') && !t.shown('#opts3') && !t.shown('#b3Back'));
   ok('A 3D floater in the menu examples', !!t.doc.querySelector('#menu .btnrow #b3Ex'));
-  ok('A the floater sheet offers the three 2D examples', t.doc.querySelectorAll('#model3 #ex3List [data-ex2]').length === 3 && t.doc.querySelector('#model3 #ex3List .cur').textContent === '3D floater');
+  ok('A the floater sheet offers the four 2D examples', t.doc.querySelectorAll('#model3 #ex3List [data-ex2]').length === 4 && t.doc.querySelector('#model3 #ex3List .cur').textContent === '3D floater');
   t.click('#b3Open'); await t.wait(120);
   ok('A 3D screen is open', t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools3') && t.shown('#opts3') && t.shown('#cv3'));
   ok('A 2D controls are hidden', !t.shown('#tools') && !t.shown('#opts') && !t.shown('#bUndo') && !t.shown('#b3Open'));

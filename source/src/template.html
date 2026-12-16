@@ -117,6 +117,7 @@
     <button class="btn" data-ex="cantilever">Cantilever</button>
     <button class="btn" data-ex="portal">Portal frame</button>
     <button class="btn" data-ex="ring">Ring</button>
+    <button class="btn" data-ex="pile">Pile in waves</button>
   </div>
   <h3>Material and section (all members)</h3>
   <label class="field"><span>Preset</span><select id="preset"></select></label>
@@ -125,6 +126,23 @@
   <label class="field"><span>Second moment I</span><input id="inI" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm&#8308;</span></label>
   <label class="field"><span>Section depth h (for stresses)</span><input id="inH" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm</span></label>
   <label class="field"><span>Density (for Modes)</span><input id="inRho" type="number" inputmode="decimal" step="any" min="0"><span class="u">kg/m&sup3;</span></label>
+  <h3>Water and waves (offshore)</h3>
+  <label class="switch"><span>Members stand in water</span><input id="swSea" type="checkbox"></label>
+  <div id="seaBox" hidden>
+    <p>The sketch is a side view, with the wave running along x. Solve takes the instant of the largest sideways push. In time, beside the result, lets the wave pass.</p>
+    <label class="field"><span>Still water level, y</span><input id="seaSwl" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>
+    <label class="field"><span>Sea bed, y</span><input id="seaBed" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>
+    <label class="field"><span>Wave height H</span><input id="seaH" type="number" inputmode="decimal" step="any" min="0"><span class="u">m</span></label>
+    <label class="field"><span>Wave period T</span><input id="seaT" type="number" inputmode="decimal" step="any" min="1"><span class="u">s</span></label>
+    <label class="field"><span>Current, with the wave</span><input id="seaCur" type="number" inputmode="decimal" step="any"><span class="u">m/s</span></label>
+    <label class="field"><span>The wave runs</span><select id="seaDir"><option value="1">to the right</option><option value="-1">to the left</option></select></label>
+    <label class="field"><span>Member diameter D</span><input id="seaD" type="number" inputmode="decimal" step="any" min="0"><span class="u">m</span></label>
+    <label class="field"><span>Marine growth, thickness</span><input id="seaMg" type="number" inputmode="decimal" step="any" min="0"><span class="u">mm</span></label>
+    <label class="field"><span>Drag coefficient Cd</span><input id="seaCd" type="number" inputmode="decimal" step="any" min="0"><span class="u"></span></label>
+    <label class="field"><span>Inertia coefficient Cm</span><input id="seaCm" type="number" inputmode="decimal" step="any" min="0"><span class="u"></span></label>
+    <label class="switch"><span>Load up to the moving surface (Wheeler stretching)</span><input id="swStretch" type="checkbox"></label>
+    <p id="seaInfo"></p>
+  </div>
   <h3>Drawing</h3>
   <label class="switch"><span>Ask before straightening a shape</span><input id="swAsk" type="checkbox"></label>
   <label class="switch"><span>Snap to grid</span><input id="swSnap" type="checkbox"></label>

@@ -25,7 +25,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(!t.doc.getElementById('app').classList.contains('m3s'), 'no m3s class at the start');
   ok(t.shown('#tools') && !t.shown('#toolsS') && !t.shown('#optsS') && !t.shown('#bSBack'), 'the 2D tools show and the new ones do not');
   ok(sel(t, '#menu [data-exo]').length === 8, 'eight example buttons in the menu');
-  ok(sel(t, '#menu [data-ex]').length === 3, 'the three 2D examples are still there');
+  ok(sel(t, '#menu [data-ex]').length === 4, 'the four 2D examples are still there');
   ok(/Plates, shells and solids/.test(t.doc.getElementById('menu').textContent), 'the menu has the heading');
   const brand0 = t.doc.querySelector('#top .brand').textContent;
   t.click('#bMenu'); ok(!t.hidden('menu'), 'menu opens');
@@ -317,7 +317,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t.click('#bSMenu');
   ok(!t.hidden('modelS') && !t.hidden('backdrop'), 'the example sheet opens');
   ok(sel(t, '#exSList [data-exs]').length === 8 && sel(t, '#exSList .cur').length === 1 && sel(t, '#exSList .cur')[0].textContent === 'Square plate', 'eight examples, the present one marked');
-  ok(sel(t, '#exS2 [data-ex2]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring' && sel(t, '#exS2 [data-exs="floater"]').length === 1, 'the sheet also offers the three 2D examples and the floater');
+  ok(sel(t, '#exS2 [data-ex2]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring|Pile in waves' && sel(t, '#exS2 [data-exs="floater"]').length === 1, 'the sheet also offers the four 2D examples and the floater');
   ok(/256 shell elements with 4 nodes, 289 nodes, [\d,]+ unknowns\./.test(t.text('meshSInfo')), t.text('meshSInfo'));
   ok(sel(t, '[data-lv="1"]')[0].classList.contains('on') && t.doc.getElementById('bSReset').disabled, 'Normal mesh, and nothing to put back yet');
   ok(sel(t, '#matS input').length === 4 && t.doc.querySelector('[data-mat="t0"]').value === '20' && t.doc.querySelector('[data-mat="E"]').value === '210', 'thickness and material can be typed');
@@ -351,7 +351,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#roof' }); await t.wait(10);
   t.click('#bSMenu'); t.click('#exS2 [data-exs="floater"]');
   ok(!t.ui().on && t.win.FEMSketch3D.ui.on && t.hidden('modelS') && t.shown('#tools3') && !t.shown('#toolsS'), 'the floater opens from the example sheet');
-  ok(sel(t, '#model3 [data-exo]').length === 8 && sel(t, '#model3 [data-ex2]').length === 3, 'the floater sheet lists the eight examples and the 2D ones');
+  ok(sel(t, '#model3 [data-exo]').length === 8 && sel(t, '#model3 [data-ex2]').length === 4, 'the floater sheet lists the eight examples and the 2D ones');
   t.click('#b3Menu'); t.click('#model3 [data-exo="roof"]');
   ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'and an example picked there opens');
   ok(t.doc.querySelector('#top .brand').textContent === 'Barrel roof', 'with its title');
@@ -361,7 +361,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   // every menu offers the same full list of examples, and each one opens on its own screen
   const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
   const allEx = labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]');
-  ok(allEx.split('|').length === 12 && /^Cantilever\|Portal frame\|Ring\|3D floater\|Square plate\|/.test(allEx), 'the 2D menu lists all twelve examples: ' + allEx);
+  ok(allEx.split('|').length === 13 && /^Cantilever\|Portal frame\|Ring\|Pile in waves\|3D floater\|Square plate\|/.test(allEx), 'the 2D menu lists all thirteen examples: ' + allEx);
   ok(labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]') === allEx, 'the floater menu lists the same twelve: ' + labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]'));
   t.click('#bMenu'); t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');
   ok(labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]') === allEx, 'the plates, shells and solids menu lists the same twelve: ' + labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]'));

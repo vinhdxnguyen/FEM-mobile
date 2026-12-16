@@ -1,0 +1,15 @@
+/* The bar that follows a run in time, and its chart. */
+#timeBar{padding-top:2px}
+#timeBar input[type=range]{flex:1 1 110px;min-width:90px;height:40px;margin:0;accent-color:var(--accent)}
+#timeBar .resmax{flex:0 1 auto;font-variant-numeric:tabular-nums}
+.tchart{display:block;width:100%;height:auto;margin:8px 0 2px;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.tchart .ax{stroke:var(--line);stroke-width:1}
+.tchart .rest{stroke:var(--muted);stroke-width:1;stroke-dasharray:5 4}
+.tchart .curve{fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linejoin:round}
+.tchart .pk{fill:var(--danger)}
+.tchart .tl{fill:var(--muted);font-size:9px}
+.sheet p.tkey{font-size:13px}
+.tkey .k1,.tkey .k2{display:inline-block;width:18px;height:0;border-top:2px solid var(--accent);vertical-align:middle;margin:0 6px 0 0}
+.tkey .k2{border-top:1px dashed var(--muted);margin-left:14px}
+#tmHow{display:flex;flex-wrap:wrap}
+#tmInfo{min-height:38px}
