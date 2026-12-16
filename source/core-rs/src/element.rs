@@ -1,0 +1,59 @@
+//! Elements. Each element type is one struct that implements `Element`; a model holds one boxed element type
+//! and asks it for stiffness, mass and stresses. To add an element: implement the trait and register it in `by_kind`.
+use crate::elem3s;
+
+/// Material of a plate, shell or solid: Young's modulus, Poisson's ratio, thickness (shells), density.
+#[derive(Clone, Copy, Debug)]
+pub struct Mat { pub e: f64, pub nu: f64, pub t: f64, pub rho: f64 }
+
+/// What an element gives the assembler.
+pub struct ElemOut {
+    pub k: Vec<f64>,   // ned x ned stiffness, global axes
+    pub mm: Vec<f64>,  // nen x nen consistent mass table (integral of Ni Nj)
+    pub mt: f64,       // mass per unit area or volume on the movements
+    pub mr: f64,       // mass per unit area on the turns (shells)
+    pub nz: [f64; 3],  // element normal (shells)
+    pub size: f64,     // area or volume
+    pub warp: f64,     // largest distance of a corner from the element's plane
+    pub ok: bool,
+}
+
+pub trait Element {
+    /// nodes per element
+    fn nen(&self) -> usize;
+    /// unknowns per node
+    fn nd(&self) -> usize;
+    fn compute(&self, x: &[f64], m: &Mat, kd: f64) -> ElemOut;
+    /// Six values at the element centre: shells Nx Ny Nxy Mx My Mxy in element axes, solids the six stresses in global axes.
+    fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6];
+}
+
+pub struct ShellQ4;
+impl Element for ShellQ4 {
+    fn nen(&self) -> usize { 4 }
+    fn nd(&self) -> usize { 6 }
+    fn compute(&self, x: &[f64], m: &Mat, kd: f64) -> ElemOut {
+        let s = elem3s::shell_k(x, m.e, m.nu, m.t, kd);
+        ElemOut { k: s.k, mm: s.mm.to_vec(), mt: m.rho * m.t, mr: m.rho * m.t * m.t * m.t / 12.0, nz: [s.f.r[6], s.f.r[7], s.f.r[8]], size: s.area, warp: s.f.warp, ok: s.ok }
+    }
+    fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] {
+        let (n, mo, _, _) = elem3s::shell_centre(x, ue, m.e, m.nu, m.t);
+        [n[0], n[1], n[2], mo[0], mo[1], mo[2]]
+    }
+}
+
+pub struct Brick8;
+impl Element for Brick8 {
+    fn nen(&self) -> usize { 8 }
+    fn nd(&self) -> usize { 3 }
+    fn compute(&self, x: &[f64], m: &Mat, _kd: f64) -> ElemOut {
+        let b = elem3s::solid_k(x, m.e, m.nu);
+        ElemOut { k: b.k, mm: b.mm.to_vec(), mt: m.rho, mr: 0.0, nz: [0.0; 3], size: b.vol, warp: 0.0, ok: b.ok }
+    }
+    fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] { elem3s::solid_centre(x, ue, m.e, m.nu) }
+}
+
+/// The element registry: kind 0 is the flat shell, 1 the brick.
+pub fn by_kind(kind: i32) -> Box<dyn Element> {
+    match kind { 0 => Box::new(ShellQ4), _ => Box::new(Brick8) }
+}

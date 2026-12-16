@@ -1,0 +1,13 @@
+//! FEM core compiled to WebAssembly. The JavaScript side copies inputs into memory it gets from `walloc`,
+//! calls one of the exported functions, and reads the results back from the output slots (`out_ptr`, `out_len`).
+pub mod dense;
+pub mod elem3s;
+pub mod element;
+pub mod order;
+pub mod skyline;
+pub mod bcsr;
+pub mod spchol;
+pub mod model3s;
+pub mod frame3d;
+pub mod band;
+pub mod abi;

@@ -1,0 +1,134 @@
+# FEM Mobile
+
+A touch app for simple finite element analysis of 2D frames. Sketch members with a finger, add supports and loads, press Solve, and see the original shape together with the deformed one, coloured by movement or by stress. Press Modes to see the natural frequencies and watch each vibration mode. A ready-made 3D model of a floating wind turbine platform can be turned, loaded and solved in the same way. Eight 3D examples of plates, shells and solids can be opened from the menu.
+
+This version keeps the screens and features of FEM Sketch and moves the number crunching into a WebAssembly core written in Rust, so the same models solve several times faster and much larger meshes fit in a phone's memory. It is one web page with no server behind it. Sketches are kept on the device that drew them and are sent nowhere.
+
+## Open the app
+
+`https://vinhdxnguyen.github.io/FEM-mobile/`
+
+That link runs the app in any phone or computer browser. This repository page shows only the files, not the running app.
+
+Anyone who has the link can open the app. Each person's sketches stay on their own phone. Nobody sees anyone else's.
+
+## Save it on a phone and use it offline
+
+- **iPhone or iPad:** open the link in Safari, tap **Share**, then **Add to Home Screen**. Open the app once from its new icon while you still have a connection.
+- **Android:** open the link in Chrome, open the menu, then **Install app** or **Add to Home screen**.
+
+In the app, the menu has a box called **Use it offline** that says whether a copy has been saved on that device.
+
+Status: the saving logic was checked in an automated test, but the app has not yet been opened on a real phone, so treat offline use as untested until you have tried it once in flight mode.
+
+## How to use it
+
+1. **Draw:** drag a finger to draw a member. The app offers to straighten a rough line, fit a rough circle or arc, or square up a shape with straight sides. Ends snap to the grid and to nearby ends and members. Two fingers zoom and move the view.
+2. **Support:** pick a type, then tap a point on the structure. *Fixed (pin)* holds the point but lets it rotate. *Clamp* also stops rotation. *Roller* holds it vertically only, *Side roller* horizontally only.
+3. **Load:** tap a point for a point load (kN) or a moment (kN·m). Choose *Surface*, then tap a member, for a load spread evenly along it (kN/m). Tap the same member again to flip a load that acts square to it.
+4. **Solve:** shows the original shape in grey and the deformed shape in colour, the largest displacement, and the support reactions under **Details**. The list at the left of the result row picks what the colour shows: **Movement**, or a stress in each member's own axes (x along it, y across it): **von Mises**, **σxx** at the highest and lowest fibre of a section and its **axial** N/A and **bending** M/W parts, the **shear τxy** V/A, and the **principal stresses σ1** and **σ3**, all in MPa. **σyy**, **σzz**, **τyz** and **τzx** are in the list too; they are zero in a 2D frame, and picking one says why instead of showing an empty picture. Results that can be negative are coloured from blue (compression) through 0 to red (tension). Tap the deformed shape to read the value at that point; for a stress the bubble also gives the axial force, shear force and bending moment there. **Details** lists the largest value of every stress and where it is. **Range** opens a row to choose the unit (mm or m for movement; MPa, kPa or Pa for stress) and the values at the two ends of the colour bar, to look closely at one part of the results. Type the two values and press **Apply**, or the Go key on the keyboard. Values beyond an end take that end's colour, and the legend marks the end with ≤ or ≥. **Full range** goes back to the whole spread. The unit also applies to the tap readout and **Details**, and is kept for the next visit.
+5. **Modes:** shows up to 20 of the lowest natural frequencies (fewer for a large sketch, and the app says so) and each vibration mode moving over the original shape. The arrows step through the modes, **size** makes the movement larger or smaller, **Pause** holds it at full swing, and **All modes** lists frequency, period, peak and modal mass. The color bar runs from 0 to the peak: the largest movement of the shape once it is scaled to unit modal mass, in 1/√kg. Modal mass is 1/peak², given as a share of the total mass. It needs supports only if you want them: a sketch with no supports gives the modes of the structure floating free. Loads are ignored. A frequency marked ≈ could not be worked out exactly, and the app says why.
+
+**Select** comes before Support and Load, and is optional. It works on the 2D sketch, on the plates and solids, and on the 3D floater. Pick what to select: Point, Member or Span on the sketch; Node, Edge or Face on plates and solids; Point, Member or Hull face on the floater. Then tap items one by one, or choose **Box** and drag a box round them. A box takes only what lies fully inside it, and a second tap drops an item. Press **Put on** in Support or Load to place the chosen support or load on all of them. On faces, **Pressure** pushes square to each face (p × area), and **Wind** pushes only on the faces that look into the wind, p · max(0, −n·d), with a wind speed box that sets p = ½ · 1.225 · V².
+
+**Erase** removes one line, circle, support or load at each tap. To empty the whole sketch, tap **Clear all** on the Erase row, then tap again to confirm. **Undo** brings it back. The menu has the same button under **Start again**.
+
+To remove many loads and supports at once, choose **Box** on the Erase row and drag a box round them, or press **On the selection** to take what sits on the points, members, spans, edges or faces picked with Select. Pick **Loads**, **Supports** or **Both**: the button then shows how many will go, such as **Remove 12 loads and 3 supports**, and nothing is removed until you press it. **Undo** in the message brings them back. This works the same on the 2D sketch, the plates, shells and solids, and the 3D floater. On the floater, a single tap in Erase and **Remove all** can now be taken back with **Undo** as well.
+
+Undo, redo, three examples and the material settings are in the top bar and the menu.
+
+## The 3D floater
+
+The app also holds a ready-made 3D model: a coarse beam model of the UMaine VolturnUS-S semi-submersible, the reference floater for the IEA 15 MW wind turbine. Tap **3D** in the top bar, or open the link with `#floater` at its end. **2D sketch** goes back to the sketch, which is kept as it was.
+
+- **View:** drag with one finger to turn the model. Two fingers move and zoom it. **Beam model** shows the lines and joints that the calculation uses. **Section** cuts the model open with a plane across X, Y or Z. A slider moves the plane and **Flip** shows the other half; the minus and plus buttons move it 0.25 m. The section stays on in results and modes. There the cut edge moves with the deformed hull, while the dashed frame marks where the plane sits.
+- **Support** and **Load:** pick a type, then tap a joint on the model. The supports are *Fixed (pin)*, *Clamp*, *Roller*, *Sideways hold* and *Water spring*. The loads are a force (MN), a moment (MN·m) and a line load along a member (kN/m), each along X, Y or Z, and the own weight of the structure.
+- **Solve:** shows the original shape in grey and the deformed shape in colour. The list above the picture colours the hull by movement or by the stress in the member walls: von Mises, σxx along the member (from the axial force and bending), the shear τ round the wall (from shear force and twisting), and the principal stresses σ1 and σ3. σyy, σzz and τyz are zero in beam theory, so picking one shows a short note why. **Details** lists the member forces and stresses, the support reactions and how far the hull moved as a whole. **Bending only** takes out that whole movement, fitted over the columns and pontoons with each point counted by the length of hull it stands for. The struts are left out of that fit since Dec 13, 2026, so the figure no longer depends on how they are modelled. For the ready-made thrust case the largest bending of the columns and pontoons is now about 31 mm, where earlier versions showed 27.4 mm. **Range** sets the unit and the colour range the same way as in 2D.
+- **Modes:** shows the 20 lowest vibration modes of the hull structure hanging free in air, with no water around it. The color scale runs to the same peak value as in 2D, and the list can be tapped to pick a mode.
+- **Cases and values:** three ready-made cases (rotor thrust while afloat, dry on keel blocks, and no supports or loads) and the values of the members. For the centre column, the outer columns, the pontoons and the struts you can set the wall thickness and the material: steel, aluminium or your own values. Columns and pontoons also take stiffeners along the wall (how many, and the area of each) and bulkheads across (how many, and how thick). The struts can work as beams, work as bars with pinned ends, or be left out. A list says which values are published and which are assumed.
+
+The model is four columns, three pontoons and three struts, each a line of beam elements with bending, shear, axial and twisting stiffness. Inside a column, the ends of the pontoons and struts are tied to the column axis by rigid links. The outer shape comes from the published definition of the floater (NREL report TP-5000-76773). That report gives no plate thicknesses and no internal structure, so the 50 mm hull wall and the 25 mm strut wall are assumed values, and both can be changed in the app.
+
+At the start the hull is empty inside, and the 50 mm wall stands for plates and stiffeners together. Stiffeners that you add count in the area and the bending stiffness of a member as if spread evenly round its wall, but not in its twisting or shear stiffness. Bulkheads add mass only. The inside is drawn as a sketch. **Example stiffeners and bulkheads** fills in a made-up layout: a 30 mm wall, 24 stiffeners of 200 cm² and 4 bulkheads of 24 mm in every column and pontoon. It was chosen so that the mass comes close to the published hull steel mass of 3,914 t. It is not the real layout of the floater, and its members bend about a sixth more easily and twist about 40% more easily than with the plain 50 mm wall. Switch on **Section** to look at it.
+
+It shows how the hull works as a frame: which members carry a load, how the forces split between pontoons and struts, and how much the whole hull bends. It cannot show plate stresses, the local work of stiffeners and bulkheads, joint details, buckling of plates, wave loads, ballast or motions in waves, and the tilt on the water springs is rough.
+
+## Plates, shells and solids
+
+Eight more 3D examples are in the menu under **Plates, shells and solids (3D)**. The menu at the top right of every screen (2D sketch, 3D floater, and plates, shells and solids) lists all twelve examples; a 2D example picked from a 3D screen opens on the 2D sketch and replaces the sketch there, and **Undo** brings that sketch back. Each also opens from a link ending in `#plate`, `#panel`, `#roof`, `#tank`, `#box`, `#beam`, `#hole` or `#pipe`. **Erase** on this screen removes the load or the support of the named edge or face you tap, and **Clear all** on its row, tapped twice, removes every support and load and the own weight while the mesh, thickness and material stay. The message that follows has an **Undo**; **Back to the starting set-up** in the menu brings the textbook case back.
+
+- **Plates and shells:** a square plate, a stiffened panel, a barrel roof under its own weight, a water tank, and a box girder.
+- **Solids:** a solid cantilever, a plate with a hole pulled along its length, and a thick pipe with pressure inside.
+
+Turn and zoom them as the floater. **Support** and **Load** work on named edges and faces: tap one, then choose how it is held or type the size of the load. The menu (**Examples and values**) sets the thickness and the material. **Solve** shows the deformed shape colored by movement or by stress, picked from a list: **von Mises**, the six components **σxx**, **σyy**, **σzz**, **τxy**, **τyz** and **τzx** in the x, y and z axes of the picture, or the largest and smallest **principal stresses σ1** and **σ3**. For a plate or shell the components are read on its top or outer face, its middle or its bottom or inner face, picked beside the list. A component that cannot arise, such as σzz in a flat plate in x-y (a thin plate carries no stress square to its faces), says why instead of showing an empty picture. **Details** lists the lowest and highest value of every component, and compares the result with the textbook answer where one exists. **Range** sets the unit and the colour range the same way as in 2D. **Modes** shows 10 vibration modes, or 20 after **Work out 20 modes** in its list, with the same color bar peak and modal mass as in 2D and the floater.
+
+The plates and shells use a flat four-node element that bends, shears and stretches (MITC4). The solids use an eight-node brick with extra bending shapes, so one layer of bricks can bend. The meshes in the examples are the same as in FEM Sketch; the WebAssembly core solves them three to four times faster. All eight agree with textbook answers to within about 1 to 3%. The results are linear and elastic: no buckling, yielding, large sag or fatigue. Stresses are smoothed from the element centres, so a sharp peak at a corner or a built-in edge is rounded off. The Section button cuts these examples with a plane too, as in the floater: a cut solid shows its cut faces in the result colours, and a shell is opened so you can see inside.
+
+## The WebAssembly core
+
+All the heavy arithmetic runs in one small WebAssembly module (about 210 KB) built from the Rust code in `source/core-rs/`. It has no outside libraries. The screens stay in JavaScript and call the core through a thin loader (`source/src/femcore.js`), so the app is still one page that works offline.
+
+- **Same answers:** for every model the old app could solve, the core does the same arithmetic in the same order, so the displacements, stresses and frequencies agree with FEM Sketch to the last digit. This was checked on all 2D examples and sketches, the eight plate, shell and solid examples at every mesh level, and the floater set-ups.
+- **2D frames** (`band.rs`): the banded stiffness and mass matrices live in the core, which factors them and runs the mode search.
+- **3D floater** (`frame3d.rs`): the dense factorisation, the eigen solver and the subspace iteration for the modes.
+- **Plates, shells and solids** (`element.rs`, `elem3s.rs`, `model3s.rs`): element stiffness and mass, assembly, the solve and the modes. The solver is picked by size:
+  - small and medium models use the profile (skyline) factor of FEM Sketch, so they give exactly its answers;
+  - larger shells use a sparse factor kept in single precision, ordered by minimum degree or nested dissection (whichever needs less work), as a preconditioner for conjugate gradients. It needs about a third of the memory of the full profile and converges in three or four steps;
+  - larger solids use conjugate gradients with a block Jacobi preconditioner, which needs little more memory than the matrix itself;
+  - a model that would need more than about 1.2 GB is refused with a message instead of stalling the phone.
+
+### Speed and memory
+
+Measured in Node on a laptop; a recent phone is roughly two to four times slower.
+
+| Model | Unknowns | FEM Sketch (JavaScript) | FEM Mobile | Memory |
+|---|---|---|---|---|
+| Plate with a hole, finest mesh | 9,936 | 1.4 s | 0.43 s | same as before |
+| Water tank, finest mesh | 10,656 | 1.1 s | 0.29 s | same as before |
+| Square plate, 96 × 96 shells | 54,150 | 20 s, 248 MB | 1.0 s | 73 MB |
+| Square plate, 150 × 150 shells | 133,206 | too large | 3.8 s | 198 MB |
+| Solid cube, 20 × 20 × 20 bricks | 26,460 | 49 s | 1.3 s | 19 MB |
+| Solid cube, 30 × 30 × 30 bricks | 86,490 | too large | 8.6 s | 62 MB |
+| Floater, 20 modes | 294 | 0.19 s | 0.04 s | small |
+
+The mesh levels in the app are those of FEM Sketch for now. Finer levels, and running the solver in the background so the screen stays live during a long solve, are the next steps.
+
+### Adding to the core
+
+The core is written so that new parts slot in beside the old ones:
+
+- **A new element:** implement the `Element` trait in `element.rs` (stiffness, mass, stresses at a point) and register it in `by_kind`; assembly, solvers and modes then work for it unchanged.
+- **A new solver or preconditioner:** a preconditioner implements the `Precond` trait in `bcsr.rs` and plugs into the same conjugate gradient routine; a new direct solver adds a method number in `model3s.rs` next to profile, sparse, CG and mixed.
+- **A new ordering:** add it in `order.rs`; `model3s.rs` already compares orderings by their predicted work and keeps the cheaper one.
+- **A new call from the page:** add an `extern "C"` function in `abi.rs` and call it through `FEMW` in `femcore.js`.
+
+## Build it from source
+
+Everything used is free and open source.
+
+1. Install Rust (`https://rustup.rs`) and the WebAssembly target: `rustup target add wasm32-unknown-unknown`.
+2. Install Node.js.
+3. In `source/build/`, run `node wasm.js` to build the core into `source/src/femcore-wasm.js`, then `node build.js` to build the app into `source/build/dist/`. Copy the files in `dist/pwa/` to the top of the repository to publish them.
+4. The screen tests use jsdom and @napi-rs/canvas: run `npm install` in `source/build/` once, then `node test-ui.js` and the other `test-*.js` files.
+
+## What the 2D model assumes
+
+- Every line, arc and circle is a beam that can stretch and bend (a 2D frame). Curves are made of short straight pieces. Pieces are joined rigidly wherever they touch or cross.
+- One material and one cross-section for all members. The default is steel, E = 210 GPa, with a section like an IPE 200 (A = 28.5 cm², I = 1943 cm⁴, depth 20 cm). The menu has a few other presets and takes your own values. Density is 7850 kg/m³ for steel and is used only by Modes. The section depth is used only by the stresses.
+- Stresses are beam stresses. The section is taken as the same above and below its centre, so its outer fibres are half the depth h from the centre and its section modulus is W = 2I/h. σxx is the axial force over the area plus or minus the bending moment over W; highest and lowest are its two outer-fibre values, plus in tension. The shear τxy is the shear force spread evenly over the whole area, so the real peak in an I-beam web is higher. Von Mises combines the larger outer-fibre σxx with that shear stress as √(σxx² + 3τxy²); the two peak at different heights in a real section, so this errs on the high side. Beam theory has no stress across the member, so the principal stresses are σxx and 0 at an outer fibre, where the shear is zero, and come from the axial stress and the shear at the centre line; σ1 and σ3 are the largest and smallest of these. Peaks at joints, holes and load points are not shown. The inner forces come from the end forces of each element and the loads along it, so for these elements they are exact.
+- Lengths in metres, loads in kN, kN/m and kN·m, displacements in mm.
+- Small displacements and elastic material. Shear deformation, buckling and self-weight are not included.
+- The deformed shape is drawn enlarged so it can be seen. The scale is shown and can be changed.
+- Vibration modes count only the members' own mass (density times area), spread along each member. They move in the plane of the sketch only. Slender-beam theory is used, with no shear deformation or rotary inertia, so short, deep members and the higher modes come out too high; the list marks such modes with * (likely more than 3 % too high) or ** (more than 20 %). A mode has no size of its own: the drawn swing is for looking at its shape, and the peak on the color bar belongs to unit modal mass and is not a deflection.
+
+It is a sketching and learning tool. Check anything that matters with your usual design software.
+
+## Files
+
+- `index.html`: the whole app.
+- `sw.js`, `manifest.webmanifest`, `fem-sketch-180.png`, `fem-sketch-192.png`, `fem-sketch-512.png`, `fem-sketch-icon.svg`, `fem-sketch-32.png`: let a phone save the app and open it with no connection.
+- `source/src/`: the screens and the loader of the WebAssembly core.
+- `source/core-rs/`: the Rust code of the WebAssembly core.
+- `source/build/`: the build script and the automated tests. The 2D inner forces and stresses are checked against hand formulas for a cantilever, a simply supported beam, a bar, a load along a member and the portal frame (`test-core.js`), and the result picker on the screen in `test-ui-stress.js`. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), including the stress in a tube and a box wall from bending, shear, twisting and pull, and its screen in `test-ui3d.js`. The plate, shell and solid elements are checked against textbook results and a separately written reference (`test-core3s.js`, `oracle-elems.json`), and their screen in `test-ui3s.js`. The stress components are checked there too: turned into x, y and z they give back the von Mises stress at every point, and they match the textbook plate, the Lamé pipe and the stress at the hole. `test-results-all.js` solves every example, a set of drawn 2D sketches, every support choice of the plate, shell and solid examples and eight floater set-ups, and checks that every result in the picker gives finite values or a short reason why it cannot arise, and that the colour range and the unit work for each: every unit in the readout, the boxes and Details, a range set by hand with Apply and with the keyboard's Go key, its end marks, a wrong-way range or a box without a number refused, and Full range. `test-solvers.js` checks that the profile, sparse, mixed and conjugate gradient solvers give the same answers, that the right one is picked for each size, that a model too large is refused and that a solve can be stopped. `test-ui-range.js` checks that values beyond a range take the end colours, that a tap reads in the chosen unit, and that the units are kept for the next visit.
+
+The six files of the app stay together at the top level of the repository, because GitHub Pages serves the site from there. A change pushed to the `main` branch is published again by GitHub, which can take a few minutes. A phone that has saved the app loads the new version the next time it is opened with a connection.

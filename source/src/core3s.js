@@ -1,0 +1,285 @@
+/* FEM Sketch shells and solids core: a flat four-node shell element (MITC4 bending and shear, a membrane with incompatible modes,
+   a small drilling stiffness), an eight-node brick with incompatible modes, solvers (profile, sparse direct with minimum degree,
+   conjugate gradients), loads, stresses at element centres, and vibration modes. The numbers are worked out in the WebAssembly
+   core (core-rs/, loaded by femcore.js); this file keeps the same functions as before and passes the work on. No DOM.
+   Units inside: metres, newtons, pascals, kilograms. */
+var FEMS = (function () {
+  'use strict';
+  var W = typeof FEMW !== 'undefined' ? FEMW : require('./femcore.js');
+  var sqrt = Math.sqrt, abs = Math.abs, GP = 1 / sqrt(3);
+  var KD = 0.02;      // drilling stiffness as a share of G*t: results move by well under 1 % between 0.002 and 0.2
+  var CAP = 1.2e9;    // largest profile factorisation; larger models go to the sparse direct solver (shells) or conjugate gradients (solids)
+  var MEM = 1.2e9;    // largest working memory a solve may take, in bytes
+  var XI = [-1, 1, 1, -1], ET = [-1, -1, 1, 1];
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function unit(a) { var n = sqrt(dot(a, a)); return [a[0] / n, a[1] / n, a[2] / n]; }
+
+  /* ---------- small dense helpers (in the core) ---------- */
+  function chol(A, n) { var p = W.put(A, 'f64'), ok = W.x.dense_chol(p, n) === 1; W.write(p, null, A); W.done(); return ok; }
+  function cholSolve(A, n, x, o, st) { o = o || 0; st = st || 1; var pa = W.put(A, 'f64'), px = W.put(x, 'f64'); W.x.dense_chol_solve(pa, n, px, o, st, x.length); W.write(px, null, x); W.done(); }
+  /* Eigenvalues and vectors of a small symmetric matrix (cyclic Jacobi). Vectors are the columns of V. A is changed as before. */
+  function jacobi(A, n) { var p = W.put(A, 'f64'); W.x.dense_jacobi(p, n, 1e-28, 60); W.write(p, null, A); W.done(); return { w: Array.from(W.out(0)), V: W.out(1) }; }
+
+  /* ---------- the shell element ---------- */
+  function frame4(X) {
+    var n = unit(cross([X[6] - X[0], X[7] - X[1], X[8] - X[2]], [X[9] - X[3], X[10] - X[4], X[11] - X[5]]));
+    var e1 = [X[3] + X[6] - X[0] - X[9], X[4] + X[7] - X[1] - X[10], X[5] + X[8] - X[2] - X[11]], dp = dot(e1, n);
+    e1 = unit([e1[0] - dp * n[0], e1[1] - dp * n[1], e1[2] - dp * n[2]]);
+    var e2 = cross(n, e1), c = [(X[0] + X[3] + X[6] + X[9]) / 4, (X[1] + X[4] + X[7] + X[10]) / 4, (X[2] + X[5] + X[8] + X[11]) / 4], x = [], y = [], warp = 0;
+    for (var i = 0; i < 4; i++) {
+      var r = [X[3 * i] - c[0], X[3 * i + 1] - c[1], X[3 * i + 2] - c[2]];
+      x.push(dot(r, e1)); y.push(dot(r, e2)); warp = Math.max(warp, abs(dot(r, n)));
+    }
+    return { R: [e1[0], e1[1], e1[2], e2[0], e2[1], e2[2], n[0], n[1], n[2]], x: x, y: y, c: c, warp: warp };
+  }
+  /* Shape functions and their derivatives at (xi, et) of a flat quad with corner coordinates x, y. */
+  function sh4(xi, et, x, y) {
+    var N = [], dx = [], de = [], i, a = 0, b = 0, c = 0, d = 0;
+    for (i = 0; i < 4; i++) {
+      N.push(0.25 * (1 + XI[i] * xi) * (1 + ET[i] * et)); dx.push(0.25 * XI[i] * (1 + ET[i] * et)); de.push(0.25 * ET[i] * (1 + XI[i] * xi));
+      a += dx[i] * x[i]; b += dx[i] * y[i]; c += de[i] * x[i]; d += de[i] * y[i];
+    }
+    var det = a * d - b * c, Nx = [], Ny = [];
+    for (i = 0; i < 4; i++) { Nx.push((d * dx[i] - b * de[i]) / det); Ny.push((-c * dx[i] + a * de[i]) / det); }
+    return { N: N, dx: dx, de: de, J: [a, b, c, d], det: det, Nx: Nx, Ny: Ny };
+  }
+  function bad() { throw new Error('element is badly shaped'); }
+  function shellK(X, E, nu, t, kd) {
+    if (kd === undefined) kd = KD;
+    var p = W.put(X, 'f64'); W.x.shell_k(p, E, nu, t, kd); W.done();
+    var m = W.out(2); if (m[2] !== 1) bad();
+    return { K: W.out(0), mm: W.out(1), area: m[0], f: { R: Array.from(m.subarray(3, 12)), x: Array.from(m.subarray(12, 16)), y: Array.from(m.subarray(16, 20)), c: Array.from(m.subarray(20, 23)), warp: m[1] } };
+  }
+  /* Membrane forces N (N/m), moments M (N) and shear forces Q (N/m) at the centre of a shell element, in its local axes, for global nodal values ue (24). */
+  function shellCentre(X, ue, E, nu, t) {
+    var p = W.put(X, 'f64'), q = W.put(ue, 'f64'); W.x.shell_centre(p, q, E, nu, t); W.done();
+    var v = W.out(0); return { N: Array.from(v.subarray(0, 3)), M: Array.from(v.subarray(3, 6)), Q: Array.from(v.subarray(6, 8)), R: Array.from(v.subarray(8, 17)) };
+  }
+
+  /* ---------- the brick element ---------- */
+  function solidK(X, E, nu) {
+    var p = W.put(X, 'f64'); W.x.solid_k(p, E, nu); W.done();
+    var m = W.out(2); if (m[2] !== 1) bad();
+    return { K: W.out(0), mm: W.out(1), vol: m[0] };
+  }
+  /* Stress (xx, yy, zz, xy, yz, zx) at the centre of a brick for nodal values ue (24). The incompatible modes add nothing there. */
+  function solidCentre(X, ue, E, nu) { var p = W.put(X, 'f64'), q = W.put(ue, 'f64'); W.x.solid_centre(p, q, E, nu); W.done(); return Array.from(W.out(0)); }
+
+  /* ---------- the model ----------
+     model: { kind: 'shell' | 'solid', X: Float64Array(3*nn), conn: Int32Array(nen*ne), mat: [{E, nu, rho, t}], emat: Uint8Array(ne) }
+     A shell node has six unknowns (three movements, three rotations), a brick node three. The core keeps a copy of the
+     last model it was given; it is made again whenever the nodes, elements or materials change. */
+  function dims(model) { var nen = model.kind === 'shell' ? 4 : 8; return { nen: nen, nd: model.kind === 'shell' ? 6 : 3, nn: model.X.length / 3, ne: model.conn.length / nen }; }
+  function elemX(model, e, nen) {
+    var X = new Float64Array(3 * nen), c = model.conn, P = model.X;
+    for (var i = 0; i < nen; i++) { var n = c[e * nen + i]; X[3 * i] = P[3 * n]; X[3 * i + 1] = P[3 * n + 1]; X[3 * i + 2] = P[3 * n + 2]; }
+    return X;
+  }
+  var last = null;
+  function signature(model) {
+    var s = model.kind + '|' + model.kd + '|', i, h = 0, X = model.X, c = model.conn;
+    for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
+    for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
+    if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
+    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';');
+  }
+  function makeModel(model) {
+    var D = dims(model), mats = [];
+    model.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), Number(m.t), Number(m.rho)); });
+    var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
+    var h = W.x.m3s_new(model.kind === 'shell' ? 0 : 1, D.nn, D.ne, px, pc, pe, model.mat.length, pm, model.kd === undefined ? KD : Number(model.kd));
+    W.done();
+    return h;
+  }
+  /* The core's copy of this model (made again only when something changed). */
+  function handle(model) {
+    if (last && last.model === model && last.sig === signature(model)) return last.h;
+    if (last) W.x.m3s_free(last.h);
+    last = { model: model, sig: signature(model), h: makeModel(model) };
+    return last.h;
+  }
+  function checked(h) { if (W.x.m3s_bad(h)) bad(); }
+  function massTable(model, e) { var nen = dims(model).nen, p = W.put(elemX(model, e, nen), 'f64'); W.x.elem_mm(nen === 4 ? 0 : 1, p); W.done(); return W.out(0); }
+  function elemK(model, e) {
+    var h = handle(model); W.x.m3s_elem(h, e); checked(h);
+    var m = W.out(2);
+    return { K: W.out(0), mm: W.out(1), mt: m[0], mr: m[1], nz: model.kind === 'shell' ? [m[2], m[3], m[4]] : null, size: m[5], warp: m[6] };
+  }
+
+  /* ---------- numbering and the profile ---------- */
+  function numOut() {
+    var eq = Int32Array.from(W.out(0)), first = Int32Array.from(W.out(1)), ptr = W.out(2), s = W.out(3);
+    return { eq: eq, n: s[0], first: first, ptr: ptr, size: s[1], work: s[2] };
+  }
+  /* Equation numbers for the unknowns that are not held, following a node order, and the profile of the matrix. */
+  function number(model, fix, order) { var h = handle(model), pf = W.put(fix, 'u8'), po = order ? W.put(order, 'u32') : 0; W.x.m3s_number(h, pf, po, 0); W.done(); return numOut(); }
+  /* The cheaper of the model's own node order and the Cuthill-McKee order. */
+  function numbering(model, fix) { var h = handle(model), pf = W.put(fix, 'u8'); W.x.m3s_number(h, pf, 0, 1); W.done(); return numOut(); }
+  /* Profile storage: row i holds columns first[i] .. i. */
+  function assemble(model, num, shift) {
+    var h = handle(model), pe = W.put(num.eq, 'f64'), pf = W.put(num.first, 'f64'), pp = W.put(num.ptr, 'f64');
+    W.x.m3s_assemble(h, pe, pf, pp, num.n, shift || 0, shift === undefined ? 0 : 1); W.done(); checked(h);
+    return { val: W.out(0), mass: shift === undefined ? null : [], warp: W.out(1)[0] };
+  }
+  /* L D L' in place. Returns -1, or the equation whose pivot is not safely positive. */
+  function factor(val, num) {
+    var pv = W.put(val, 'f64'), pf = W.put(num.first, 'f64'), pp = W.put(num.ptr, 'f64'), r = W.x.sky_factor(pv, pf, pp, num.n);
+    W.write(pv, null, val); W.done(); return Number(r);
+  }
+  function backsolve(val, num, x, o) {   // x[o .. o+n-1] in place
+    o = o || 0; var sub = x.subarray ? x.subarray(o, o + num.n) : x.slice(o, o + num.n);
+    var pv = W.put(val, 'f64'), pf = W.put(num.first, 'f64'), pp = W.put(num.ptr, 'f64'), px = W.put(sub, 'f64');
+    W.x.sky_backsolve(pv, pf, pp, num.n, px);
+    var r = W.read(px, num.n); W.done();
+    for (var i = 0; i < num.n; i++) x[o + i] = r[i];
+  }
+
+  var MSG = {
+    empty: 'There is no model to solve.',
+    nosupport: 'Add at least one support: choose Support, then tap an edge or a face.',
+    noload: 'Add a load: choose Load, then tap a named edge or face, or switch on Own weight.',
+    held: 'The load sits only where the structure is held, so nothing moves. Free that edge or face, or put the load somewhere else.',
+    unstable: 'The model can still slide or turn as a whole, so it has no single answer. Hold it in every direction.',
+    illcond: 'The answer cannot be trusted: the supports may not hold the structure firmly, or the values are extreme. Hold more edges or faces, then check the thickness and the material.',
+    toobig: 'This mesh is too fine to solve on a phone. Choose a coarser mesh.'
+  };
+  function fail(code, extra) { var r = { ok: false, error: code, msg: MSG[code] }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
+  var CODE = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped'];
+  MSG.stopped = 'The calculation was stopped.';
+  var METHOD = [null, 'profile', 'sparse', 'cg', 'mixed'];
+
+  /* Forces in the nodes that go with nodal values U (K times U), element by element. */
+  function internal(model, U) { var h = handle(model), p = W.put(U, 'f64'); W.x.m3s_internal(h, p); W.done(); checked(h); return W.out(0); }
+  /* Solve K U = F with the unknowns marked in `fix` held at zero. fix: Uint8Array, F: Float64Array, both over all unknowns.
+     opt: { cap (largest profile work, else refused), method ('profile' | 'sparse' | 'cg'), mem (bytes) } */
+  function solve(model, fix, F, opt) {
+    opt = opt || {};
+    var D = dims(model);
+    if (!D.nn || !D.ne) return fail('empty');
+    var h = handle(model), pf = W.put(fix, 'u8'), pF = W.put(F, 'f64');
+    var code = W.x.m3s_solve(h, pf, pF, opt.cap || 0, METHOD.indexOf(opt.method || null) > 0 ? METHOD.indexOf(opt.method) : 0, opt.mem || MEM, opt.rtol || 0);
+    W.done(); checked(h);
+    var s = W.out(2);
+    if (code) {
+      var c = CODE[code];
+      if (c === 'toobig') return fail(c, { work: s[1], n: s[0] });
+      if (c === 'unstable') return fail(c, s[0] >= 0 ? { at: s[0] } : { at: -1 });
+      if (c === 'illcond') return s[1] > 0 ? fail(c, { residual: s[1] }) : fail(c);
+      return fail(c);
+    }
+    return { ok: true, U: W.out(0), R: W.out(1), residual: s[0], n: s[1], work: s[2], size: s[3], nNodes: D.nn, nElems: D.ne, warp: s[4], solver: METHOD[s[5]], iterations: s[6], bytes: s[7] };
+  }
+
+  /* ---------- loads ---------- */
+  /* Pressure on shell elements: p(x, y, z) in Pa, acting along the element's own normal (its local z). 2x2 points, so a pressure that varies is taken properly. */
+  function shellPressure(model, elems, p, F) {
+    for (var q = 0; q < elems.length; q++) {
+      var e = elems[q], X = elemX(model, e, 4), f = frame4(X), n = [f.R[6], f.R[7], f.R[8]], g, i;
+      for (g = 0; g < 4; g++) {
+        var s = sh4(XI[g] * GP, ET[g] * GP, f.x, f.y), pt = [0, 0, 0];
+        for (i = 0; i < 4; i++) { pt[0] += s.N[i] * X[3 * i]; pt[1] += s.N[i] * X[3 * i + 1]; pt[2] += s.N[i] * X[3 * i + 2]; }
+        var pv = (typeof p === 'function' ? p(pt[0], pt[1], pt[2]) : p) * s.det;
+        for (i = 0; i < 4; i++) { var nd = model.conn[e * 4 + i] * 6; F[nd] += s.N[i] * pv * n[0]; F[nd + 1] += s.N[i] * pv * n[1]; F[nd + 2] += s.N[i] * pv * n[2]; }
+      }
+    }
+  }
+  /* A force per unit area with a fixed direction on shell elements (for example the weight of a roof per square metre): w = [wx, wy, wz] in Pa. */
+  function shellArea(model, elems, w, F) {
+    for (var q = 0; q < elems.length; q++) {
+      var e = elems[q], mm = massTable(model, e), i, j;   // the integrals of Ni*Nj
+      for (i = 0; i < 4; i++) { var s = 0; for (j = 0; j < 4; j++) s += mm[i * 4 + j]; var nd = model.conn[e * 4 + i] * 6; F[nd] += s * w[0]; F[nd + 1] += s * w[1]; F[nd + 2] += s * w[2]; }
+    }
+  }
+  /* The four corner nodes of face f (0..5) of a brick, in an order that turns anticlockwise seen from outside. */
+  var FACE = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
+  /* Load on brick faces. faces: [[element, face], ...]. kind 'p': pressure p (Pa, or a function of x, y, z) pushing into the solid; kind 't': a force per unit area [tx, ty, tz]. Returns the area. */
+  function solidFace(model, faces, kind, val, F) {
+    var area = 0;
+    for (var q = 0; q < faces.length; q++) {
+      var e = faces[q][0], fc = FACE[faces[q][1]], n = [], P = [], g, i, k;
+      for (i = 0; i < 4; i++) { n.push(model.conn[e * 8 + fc[i]]); P.push([model.X[3 * n[i]], model.X[3 * n[i] + 1], model.X[3 * n[i] + 2]]); }
+      for (g = 0; g < 4; g++) {
+        var xi = XI[g] * GP, et = ET[g] * GP, N = [], a = [0, 0, 0], b = [0, 0, 0], pt = [0, 0, 0];
+        for (i = 0; i < 4; i++) {
+          N.push(0.25 * (1 + XI[i] * xi) * (1 + ET[i] * et));
+          for (k = 0; k < 3; k++) { a[k] += 0.25 * XI[i] * (1 + ET[i] * et) * P[i][k]; b[k] += 0.25 * ET[i] * (1 + XI[i] * xi) * P[i][k]; pt[k] += N[i] * P[i][k]; }
+        }
+        var c = cross(a, b), dA = sqrt(dot(c, c)), t;
+        if (kind === 'p') { var pv = typeof val === 'function' ? val(pt[0], pt[1], pt[2]) : val; t = [-pv * c[0], -pv * c[1], -pv * c[2]]; } else t = [val[0] * dA, val[1] * dA, val[2] * dA];
+        for (i = 0; i < 4; i++) for (k = 0; k < 3; k++) F[n[i] * 3 + k] += N[i] * t[k];
+        area += dA;
+      }
+    }
+    return area;
+  }
+  /* A force spread evenly along a chain of nodes (an edge): total [fx, fy, fz] in N. Works for shells (6 unknowns per node) and bricks (3). */
+  function edgeForce(model, chain, total, F) {
+    var nd = dims(model).nd, X = model.X, L = 0, i, k, len = [];
+    for (i = 0; i < chain.length - 1; i++) { var a = chain[i], b = chain[i + 1], l = Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]); len.push(l); L += l; }
+    if (!(L > 0)) { if (chain.length) for (k = 0; k < 3; k++) F[chain[0] * nd + k] += total[k]; return 0; }
+    for (i = 0; i < len.length; i++) for (k = 0; k < 3; k++) { var h = total[k] * len[i] / L / 2; F[chain[i] * nd + k] += h; F[chain[i + 1] * nd + k] += h; }
+    return L;
+  }
+  /* Weight: the mass of every element times g = [gx, gy, gz] (m/s2). */
+  function weight(model, g, F) {
+    var h = handle(model); W.x.m3s_weight(h, g[0], g[1], g[2]);
+    var f = W.out(0), mass = W.out(1)[0];
+    for (var i = 0; i < f.length; i++) F[i] += f[i];
+    return mass;
+  }
+  /* ---------- values at element centres ---------- */
+  /* Shell: six numbers per element (Nx, Ny, Nxy, Mx, My, Mxy in the element's axes). Brick: the six stresses in global axes. */
+  function centres(model, U) { var h = handle(model), p = W.put(U, 'f64'); W.x.m3s_centres(h, p); W.done(); checked(h); return W.out(0); }
+  function vonMises3(s) { return sqrt(0.5 * ((s[0] - s[1]) * (s[0] - s[1]) + (s[1] - s[2]) * (s[1] - s[2]) + (s[2] - s[0]) * (s[2] - s[0])) + 3 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5])); }
+  function vonMises2(sx, sy, txy) { return sqrt(sx * sx - sx * sy + sy * sy + 3 * txy * txy); }
+
+  /* ---------- vibration modes ----------
+     Subspace iteration on K + shift*M (the small shift lets a model that is not held be solved too).
+     modesBegin sets it up, modesRound does one round and says whether it is finished, modesEnd gives the result,
+     so a screen can stay alive between rounds. modes() runs them in one go. The state lives in the core. */
+  function modesBegin(model, fix, want, opt) {
+    var D = dims(model);
+    if (!D.nn || !D.ne) return fail('empty');
+    opt = opt || {};
+    var h = makeModel(model), pf = W.put(fix, 'u8');
+    var code = W.x.m3s_modes_begin(h, pf, want || 10, opt.cap || 0, METHOD.indexOf(opt.method || null) > 0 ? METHOD.indexOf(opt.method) : 0, opt.mem || MEM, opt.tol || 1e-6, opt.maxIt || 40);
+    W.done();
+    if (W.x.m3s_bad(h)) { W.x.m3s_free(h); bad(); }
+    var s = W.out(2);
+    if (code) { W.x.m3s_free(h); var c = CODE[code]; if (c === 'toobig') return fail(c, { work: s[1], n: s[0] }); return fail(c); }
+    return { ok: true, h: h, D: D, n: s[0], work: s[1], sig: s[2], total: s[3], want: s[4], q: s[5], it: 0, conv: false };
+  }
+  /* One round. Returns true when the wanted modes have settled (or the rounds are used up), 'illcond' if the numbers broke down. */
+  function modesRound(st) {
+    var r = W.x.m3s_modes_round(st.h);
+    if (r !== 0 && r !== 1) { W.x.m3s_free(st.h); st.h = -1; return 'illcond'; }
+    st.it++;
+    return r === 1;
+  }
+  function modesEnd(st) {
+    W.x.m3s_modes_end(st.h);
+    var mu = W.out(0), sh = W.out(1), s = W.out(2), nd = st.D.nd, nt = st.D.nn * nd, out = [], i, j;
+    W.x.m3s_free(st.h); st.h = -1; st.it = s[0]; st.conv = s[1] === 1;
+    for (j = 0; j < st.want; j++) {
+      var lam = mu[j] - st.sig, shp = sh.slice(j * nt, (j + 1) * nt), mx = 0;
+      for (i = 0; i < st.D.nn; i++) mx = Math.max(mx, Math.hypot(shp[nd * i], shp[nd * i + 1], shp[nd * i + 2]));
+      if (mx > 0) for (i = 0; i < nt; i++) shp[i] /= mx;
+      /* the vectors have unit modal mass: with the largest movement set to 1 the modal mass becomes 1 / mx^2 */
+      out.push({ f: sqrt(Math.max(0, lam)) / (2 * Math.PI), lam: lam, shape: shp, rigid: lam < 1e-4 * st.sig, mgen: mx > 0 ? 1 / (mx * mx) : 0, peak: mx });   // peak: the largest movement at unit modal mass, in 1/sqrt(kg)
+    }
+    return { ok: true, modes: out, mass: st.total, iterations: st.it, converged: st.conv, n: st.n, work: st.work, shift: st.sig };
+  }
+  function modes(model, fix, want, opt) {
+    var st = modesBegin(model, fix, want, opt), r;
+    if (!st.ok) return st;
+    do { r = modesRound(st); if (r === 'illcond') return fail('illcond'); } while (!r);
+    return modesEnd(st);
+  }
+
+  return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
+    dims: dims, elemX: elemX, elemK: elemK, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
+    centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = FEMS;

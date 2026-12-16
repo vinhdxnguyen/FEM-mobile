@@ -1,0 +1,1709 @@
+/* FEM Sketch: ready-made plates, shells and solids, on a screen of their own beside the 2D sketch and the 3D floater.
+   Needs FEMS (core3s.js) and FEMSX (models3s.js). Turn it, tap a named edge or face to hold it or load it, Solve, Modes. */
+(function () {
+  'use strict';
+  if (typeof window === 'undefined' || typeof FEMS === 'undefined' || typeof FEMSX === 'undefined') return;
+  var PI = Math.PI, AX = ['X', 'Y', 'Z'];
+  function $(id) { return document.getElementById(id); }
+  function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
+  function trim(v, d) { return (+v.toFixed(d)).toString(); }
+  function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures, as in the floater
+  function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; if (a >= 1e4 && a < 1e15) return grp(v); return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toExponential(1); }
+  function n3(v) { var a = Math.abs(v); return a >= 1000 ? String(Math.round(v)) : a < 1e-9 ? '0' : String(+v.toPrecision(3)); }   // a typed value, as short as it can be
+  function grp(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function clock() { return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+  var KIND = { p: 'Pressure', f: 'Force', w: 'Dead load', h: 'Water', q: 'Torque' };
+  var SEA = 1025 * 9.81, YIELD = 355e6, VMAX = 1e6, HMAX = 1e4;   // the largest value the load box takes, in its own unit; the highest water level in m
+  var STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+  var AMPS = [0.25, 0.5, 1, 2, 4];
+  var RAMP = [[44, 123, 182], [0, 166, 202], [72, 190, 120], [245, 200, 70], [215, 25, 28]], LUT = new Uint8Array(768);
+  (function () {
+    for (var i = 0; i < 256; i++) { var x = i / 255 * (RAMP.length - 1), k = Math.min(RAMP.length - 2, Math.floor(x)), f = x - k; for (var c = 0; c < 3; c++) LUT[3 * i + c] = Math.round(RAMP[k][c] + (RAMP[k + 1][c] - RAMP[k][c]) * f); }
+  })();
+  function rampCss(t) { var i = Math.round(clamp(t, 0, 1) * 255); return 'rgb(' + LUT[3 * i] + ',' + LUT[3 * i + 1] + ',' + LUT[3 * i + 2] + ')'; }
+
+  var KEY = 'femmobile3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
+  var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
+  function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', open: false, az: AZ0, el: EL0, cfg: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
+  var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
+  var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
+  var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
+  var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
+  var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
+  var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, hits = [];
+  var ghost = null, ghostKey = '', insL = 0, insR = 0;
+  var C = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
+  var ptrs = {}, gest = null, placed = [], camSaved = false, undoCfg = null;
+
+  /* ---------- saved state ---------- */
+  function num(v, lo, hi, dflt) { v = +v; return isFinite(v) && v >= lo && v <= hi ? v : dflt; }
+  /* what a result can be coloured by; the six components are in x y z, the principal stresses in the surface of a shell */
+  var FS = [{ id: 'u', menu: 'Movement' }, { id: 'vm', menu: 'Stress: von Mises' },
+    { id: 'xx', menu: 'σxx', name: 'σxx', signed: true }, { id: 'yy', menu: 'σyy', name: 'σyy', signed: true }, { id: 'zz', menu: 'σzz', name: 'σzz', signed: true },
+    { id: 'xy', menu: 'τxy', name: 'τxy', signed: true }, { id: 'yz', menu: 'τyz', name: 'τyz', signed: true }, { id: 'zx', menu: 'τzx', name: 'τzx', signed: true },
+    { id: 'p1', menu: 'Principal stress, largest σ1', name: 'σ1', signed: true }, { id: 'p3', menu: 'Principal stress, smallest σ3', name: 'σ3', signed: true }];
+  var FACES = [[1, 'Top or outer'], [0, 'Middle'], [-1, 'Bottom or inner']];
+  function fieldOf(id) { for (var i = 0; i < FS.length; i++) if (FS[i].id === id) return FS[i]; return FS[1]; }
+  function faceName() { for (var i = 0; i < FACES.length; i++) if (FACES[i][0] === S.face) return FACES[i][1].toLowerCase() + ' face'; return ''; }
+  function curField() { var f = fieldOf(S.field); return f.signed ? ui.result.field.get(f.id, S.face) : null; }
+  function resUnit(kd) { return kd === 'u' ? S.unitU : S.unitS; }
+  function fmtR(v, kd) { var u = resUnit(kd); return FEMRange.num(v * FEMRange.factor(kd, u)) + ' ' + u; }
+  /* the lowest and highest of the result on show, in m or Pa */
+  function dataOf(f) {
+    var r = ui.result, lo = Infinity, hi = -Infinity, i, v;
+    if (f.id === 'u') { for (i = 0; i < nn; i++) { v = Math.hypot(r.U[i * ND], r.U[i * ND + 1], r.U[i * ND + 2]); if (v < lo) lo = v; if (v > hi) hi = v; } }
+    else if (f.id === 'vm') { for (i = 0; i < 4 * nF; i++) { v = r.vm[FV[i]]; if (v < lo) lo = v; if (v > hi) hi = v; } }
+    else { var c = curField(); lo = c.lo; hi = c.hi; }
+    return isFinite(lo) ? [lo, hi] : [0, 0];
+  }
+  /* the colour scale: the range set by hand for this result, or its full range, and the unit */
+  function scaleOf(f) {
+    var kd = FEMRange.kindOf(f.id), u = resUnit(kd), d = dataOf(f), own = ui.ranges[f.id];
+    return { kd: kd, u: u, k: FEMRange.factor(kd, u), d: d, R: own ? own.slice() : FEMRange.auto(f.signed, d[0], d[1]), own: !!own };
+  }
+  function save() { try { S.az = cam.az; S.el = cam.el; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage may be off */ } }
+  function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+  function load() {
+    try {
+      var d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!d || d.v !== 1) return;
+      if (FEMSX.LIST.some(function (x) { return x.id === d.id; })) S.id = d.id;
+      S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = fieldOf(d.field === 's' ? 'vm' : d.field).id; S.face = d.face === -1 || d.face === 0 ? d.face : 1; S.open = !!d.open;
+      S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS);
+      S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
+      if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
+      var c = d.clip || {};
+      S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, f: num(c.f, 0, 1, 0.5), sgn: c.sgn === -1 ? -1 : 1 };
+    } catch (e) { /* start fresh */ }
+  }
+  /* The settings of an example, from what was saved: anything that does not fit the example is dropped. */
+  function clean(ex, q) {
+    var c = FEMSX.defaults(ex); if (!q || typeof q !== 'object') return c;
+    try {
+      if (q.sup && typeof q.sup === 'object') { c.sup = {}; ex.regions.forEach(function (r) { var k = q.sup[r.name]; if (typeof k === 'string' && FEMSX.supportOf(r, k)) c.sup[r.name] = k; }); }
+      if (Array.isArray(q.loads)) {
+        c.loads = []; var seen = {};
+        q.loads.forEach(function (l) {
+          var r = l && ex.byName[l.r]; if (!r || seen[l.r] || r.loads.indexOf(l.k) < 0 || !isFinite(+l.v) || Math.abs(+l.v) > VMAX * 1e6 || (+l.v < 0 && l.k !== 'q')) return;
+          var o = { r: l.r, k: l.k, v: l.k === 'h' ? SEA : +l.v };
+          if (l.k === 'f') { var d = Array.isArray(l.d) ? l.d.map(Number) : [0, 0, -1], dl = Math.hypot(d[0], d[1], d[2]); o.d = dl > 0 && isFinite(dl) ? [d[0] / dl, d[1] / dl, d[2] / dl] : [0, 0, -1]; if (vecOk(l.dv)) { o.dv = l.dv.map(Number); o.d = unitV(o.dv); } }
+          if (l.k === 'h') o.top = num(l.top, -HMAX, HMAX, topOf(ex, r));
+          seen[l.r] = 1; c.loads.push(o);
+        });
+      }
+      c.g = q.g ? 1 : 0;
+      c.pts = []; var keys = {};
+      if (Array.isArray(q.pts)) q.pts.forEach(function (p) {
+        var o = cleanPick(ex, p); if (!o) { if (p && (p.t === 'e' || p.t === 'f') && p.lv !== ex.level) ui.dropped++; return; }
+        var e = FEMSX.pickEnt(ex, o); if (!e || keys[e.key]) return; keys[e.key] = 1; c.pts.push(o);
+      });
+      c.psup = []; var sk = {};
+      if (Array.isArray(q.psup)) q.psup.forEach(function (s) {
+        var o = cleanSup(ex, s); if (!o) { if (s && (s.t === 'e' || s.t === 'f') && SUPK[s.k] && s.lv !== ex.level) ui.dropped++; return; }
+        var e = FEMSX.pickEnt(ex, o); if (!e || sk[e.key]) return; sk[e.key] = 1; c.psup.push(o);
+      });
+      if (Array.isArray(q.mats)) c.mats.forEach(function (m, i) {
+        var s = q.mats[i] || {}; m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
+      });
+    } catch (e) { return FEMSX.defaults(ex); }
+    return c;
+  }
+  /* A load placed on one node, element edge or element face, from what was saved. On another mesh a point force moves to the nearest node;
+     a load on an element edge or face is dropped, since that edge or face is not there any more. */
+  function placeAt(ex, p) {
+    if (!p || typeof p !== 'object' || ['n', 'e', 'f'].indexOf(p.t) < 0 || !Array.isArray(p.at) || p.at.length !== 3) return null;
+    var at = p.at.map(Number); if (!at.every(isFinite)) return null;
+    if (p.lv !== ex.level) {
+      if (p.t !== 'n') return null;
+      var n = FEMSX.nearestNode(ex, at), X = ex.model.X; if (n < 0) return null;
+      at = [X[3 * n], X[3 * n + 1], X[3 * n + 2]];
+    }
+    return FEMSX.pickEnt(ex, { t: p.t, at: at }) ? at : null;
+  }
+  function cleanPick(ex, p) {
+    if (!p || typeof p !== 'object') return null;
+    var v = +p.v;
+    if (!isFinite(v) || !(v > 0) || v > VMAX * 1e6) return null;
+    var o = { t: p.t, v: v, d: p.t === 'f' && p.d === 'n' ? 'n' : p.t === 'f' && p.d === 'w' && vecOk(p.wd) ? 'w' : vecOk(p.d) ? p.d.map(Number) : null, lv: ex.level };
+    if (!o.d) return null;
+    if (o.d === 'w') o.wd = p.wd.map(Number);
+    if (o.d === 'n' && ex.kind === 'shell') o.s = p.s === -1 ? -1 : 1;
+    var at = placeAt(ex, p); if (!at) return null;
+    o.at = at; return o;
+  }
+  /* a support placed on a picked node, edge or face, from what was saved; the same rules as for a placed load */
+  var SUPK = { fix: 'Fixed', pin: 'Pinned', x: 'Hold X', y: 'Hold Y', z: 'Hold Z' };
+  function cleanSup(ex, s) {
+    if (!s || typeof s !== 'object' || !SUPK[s.k] || (s.k === 'pin' && ex.kind !== 'shell')) return null;
+    var at = placeAt(ex, s); return at ? { t: s.t, at: at, k: s.k, lv: ex.level } : null;
+  }
+  function vecOk(d) { return Array.isArray(d) && d.length === 3 && d.every(function (v) { return isFinite(+v) && Math.abs(+v) <= 1e6; }) && Math.hypot(+d[0], +d[1], +d[2]) > 1e-9; }
+  function unitV(d) { var l = Math.hypot(d[0], d[1], d[2]); return [d[0] / l, d[1] / l, d[2] / l]; }
+  function vtxt(d) { return '(' + d.map(function (v) { return trim(+v, 3); }).join(', ') + ')'; }
+  function compText(d, v, unit) { var e = unitV(d); return AX.map(function (a, i) { return a + ' ' + f3(v * e[i]); }).join(', ') + ' ' + unit; }
+  function pts() { return CFG.pts || (CFG.pts = []); }
+  function psups() { return CFG.psup || (CFG.psup = []); }
+  /* the thickest a shell may be made here: beyond about a fifth of the span it is a solid, not a shell */
+  function tMax(ex) {
+    if (!ex.tMax) { var X = ex.model.X, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (var i = 0; i < X.length; i++) { var k = i % 3; if (X[i] < lo[k]) lo[k] = X[i]; if (X[i] > hi[k]) hi[k] = X[i]; } ex.tMax = Math.min(5, +(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 8).toPrecision(2)); }
+    return ex.tMax;
+  }
+  /* the water level a surface starts with: the example's own, or else the top of the surface */
+  function topOf(ex, r) {
+    var t; ex.def.loads.forEach(function (l) { if (l.r === r.name && l.k === 'h' && l.top !== undefined) t = l.top; });
+    if (t === undefined) { t = -Infinity; r.nodes.forEach(function (p) { t = Math.max(t, ex.model.X[3 * p + 2]); }); t = +t.toFixed(3); }
+    return t;
+  }
+  function sameAsStart() {
+    var d = FEMSX.defaults(EX);
+    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; })]); }
+    return key(d) === key(CFG);
+  }
+
+  /* ---------- the example and what is drawn of it ---------- */
+  function region(name) { return name && EX ? EX.byName[name] || null : null; }
+  function loadOn(name) { for (var i = 0; i < CFG.loads.length; i++) if (CFG.loads[i].r === name) return CFG.loads[i]; return null; }
+  /* what the Erase tool can take away: a support, or a load with a value */
+  function loaded(r) { var l = loadOn(r.name); return !!(l && l.v); }
+  function carries(r) { return !!CFG.sup[r.name] || loaded(r); }
+  function nCarried() { return Object.keys(CFG.sup).length + CFG.loads.filter(function (l) { return !!l.v; }).length + pts().length + psups().length + (CFG.g ? 1 : 0); }
+  /* the named edges and faces that the tool in hand lets you tap */
+  function offer(r) { return ui.mode === 'support' ? ui.pk === 'part' && r.sup.length > 0 : ui.mode === 'load' ? ui.pk === 'part' && r.loads.length > 0 : ui.mode === 'erase' ? carries(r) : false; }
+  function lower(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
+  function remodel() {
+    EX = FEMSX.build(S.id, S.level) || FEMSX.build((S.id = 'plate'), S.level);
+    CFG = S.cfg[S.id] = clean(EX, S.cfg[S.id]);
+    var m = EX.model, X = m.X, c = m.conn, i, k, e, f;
+    SHELL = EX.kind === 'shell'; ND = SHELL ? 6 : 3; nn = X.length / 3;
+    W0 = new Float32Array(X); W1 = new Float32Array(3 * nn);
+    X0 = new Float32Array(nn); Y0 = new Float32Array(nn); Z0 = new Float32Array(nn); X1 = new Float32Array(nn); Y1 = new Float32Array(nn); Z1 = new Float32Array(nn);
+    XS = X0; YS = Y0; ZS = Z0;
+    var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (i = 0; i < nn; i++) for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], X[3 * i + k]); hi[k] = Math.max(hi[k], X[3 * i + k]); }
+    size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
+    BX = [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]; C = new Float32Array(nn); NT = new Float32Array(nn); TM = 0; CEPS = 1e-6 * size;
+    if (SHELL) {
+      nF = c.length / 4; FN = new Int32Array(c); FV = new Int32Array(4 * nF); FR = new Int16Array(nF).fill(-1); FID = new Int16Array(nF);
+      for (i = 0; i < 4 * nF; i++) FV[i] = i;
+      EX.blocks.forEach(function (b, bi) { for (var q = 0; q < b.ne; q++) FID[b.e0 + q] = bi + 1; });
+      EX.regions.forEach(function (r, ri) { if (r.elems) r.elems.forEach(function (el) { FR[el] = ri; }); });
+    } else {
+      var skin = EX.skin || FEMSX.outside(m), of = {};
+      EX.regions.forEach(function (r, ri) { if (r.faces) r.faces.forEach(function (q) { of[q[0] * 6 + q[1]] = ri; }); });
+      nF = skin.length; FN = new Int32Array(4 * nF); FV = new Int32Array(4 * nF); FR = new Int16Array(nF); FID = new Int16Array(nF);
+      for (i = 0; i < nF; i++) {
+        e = skin[i][0]; f = skin[i][1]; var fc = FEMS.FACE[f], n = [0, 0, 0, 0], cx = [0, 0, 0], fx = [0, 0, 0];
+        for (k = 0; k < 4; k++) n[k] = c[8 * e + fc[k]];
+        for (k = 0; k < 8; k++) { var p = c[8 * e + k]; cx[0] += X[3 * p] / 8; cx[1] += X[3 * p + 1] / 8; cx[2] += X[3 * p + 2] / 8; }
+        for (k = 0; k < 4; k++) { fx[0] += X[3 * n[k]] / 4; fx[1] += X[3 * n[k] + 1] / 4; fx[2] += X[3 * n[k] + 2] / 4; }
+        var ux = X[3 * n[2]] - X[3 * n[0]], uy = X[3 * n[2] + 1] - X[3 * n[0] + 1], uz = X[3 * n[2] + 2] - X[3 * n[0] + 2], vx = X[3 * n[3]] - X[3 * n[1]], vy = X[3 * n[3] + 1] - X[3 * n[1] + 1], vz = X[3 * n[3] + 2] - X[3 * n[1] + 2];
+        var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, out = nx * (fx[0] - cx[0]) + ny * (fx[1] - cx[1]) + nz * (fx[2] - cx[2]) >= 0;
+        for (k = 0; k < 4; k++) { var s = out ? k : 3 - k; FN[4 * i + k] = n[s]; FV[4 * i + k] = 8 * e + fc[s]; }
+        if (!out) { nx = -nx; ny = -ny; nz = -nz; }
+        FR[i] = of[e * 6 + f] === undefined ? -1 : of[e * 6 + f];
+        /* an outline is drawn where this number changes: a named face, or else the side of the body the face looks to */
+        var ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
+        FID[i] = FR[i] >= 0 ? FR[i] + 1 : 100 + (ax >= ay && ax >= az ? (nx > 0 ? 0 : 1) : ay >= az ? (ny > 0 ? 2 : 3) : (nz > 0 ? 4 : 5));
+      }
+    }
+    FT = new Float32Array(4 * nF);
+    RF = EX.regions.map(function () { return []; });
+    for (i = 0; i < nF; i++) if (FR[i] >= 0) RF[FR[i]].push(i);
+    var seen = {}, list = [];
+    for (i = 0; i < nF; i++) for (k = 0; k < 4; k++) { var a = FN[4 * i + k], b = FN[4 * i + (k + 1) % 4], key = a < b ? a * nn + b : b * nn + a; if (!seen[key]) { seen[key] = 1; list.push(a, b); } }
+    EL = new Int32Array(list);
+    setClip();
+    refreshLoads();
+  }
+
+  /* ---------- the section plane ----------
+     What lies on its far side is not drawn. It cuts the material, so the cut moves with the structure when it deforms.
+     A solid is closed at the cut by faces made from the bricks the plane passes through. */
+  function clipStep(a) { var r = (BX[a][1] - BX[a][0]) / 40, e = Math.pow(10, Math.floor(Math.log(r) / Math.LN10)), m = r / e; return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * e || 0.01; }
+  function clipPos() { var c = S.clip, a = c.axis; return BX[a][0] + c.f * (BX[a][1] - BX[a][0]); }
+  function clipText() { var a = S.clip.axis; return 'Section at ' + AX[a] + ' = ' + trim(clipPos(), Math.max(0, Math.min(4, -Math.floor(Math.log(clipStep(a)) / Math.LN10) + 1))) + ' m'; }
+  function setClip() {
+    var c = S.clip, a = c.axis, p, i;
+    if (!(BX[a][1] - BX[a][0] > CEPS)) c.axis = a = BX[1][1] - BX[1][0] > CEPS ? 1 : 0;   // a flat model has nothing to cut across its thickness
+    p = clipPos(); CL = !!c.on && !!C; CAPS = [];
+    if (!CL) return;
+    for (i = 0; i < nn; i++) { var v = c.sgn * (W0[3 * i + a] - p); C[i] = v > -CEPS && v < CEPS ? -CEPS : v; }   // a node on the plane is kept, so an edge or end face lying in it can still be seen and tapped
+    if (SHELL) return;
+    var cn = EX.model.conn, ne = cn.length / 8, E12 = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7], u = (a + 1) % 3, w = (a + 2) % 3, e, k;
+    for (e = 0; e < ne; e++) {
+      var pos = 0, neg = 0;
+      for (k = 0; k < 8; k++) { if (C[cn[8 * e + k]] > 0) pos++; else neg++; }
+      if (!pos || !neg) continue;
+      var pts = [], mu = 0, mw = 0;
+      for (k = 0; k < 24; k += 2) {
+        var la = E12[k], lb = E12[k + 1], na = cn[8 * e + la], nb = cn[8 * e + lb], da = C[na], db = C[nb];
+        if ((da > 0) === (db > 0)) continue;
+        var t = da / (da - db), pu = W0[3 * na + u] + t * (W0[3 * nb + u] - W0[3 * na + u]), pw = W0[3 * na + w] + t * (W0[3 * nb + w] - W0[3 * na + w]);
+        pts.push({ a: na, b: nb, la: 8 * e + la, lb: 8 * e + lb, t: t, u: pu, w: pw }); mu += pu; mw += pw;
+      }
+      if (pts.length < 3) continue;
+      mu /= pts.length; mw /= pts.length;
+      pts.forEach(function (q) { q.ang = Math.atan2(q.w - mw, q.u - mu); });
+      pts.sort(function (x, y) { return x.ang - y.ang; });
+      CAPS.push(pts);
+    }
+  }
+  /* the colour value at a point of a cut face, 0 to 1, as the faces of the skin have it */
+  function capT(q) {
+    if (TM === 2) { var cv = ui.cv; return ui.cmap(cv[q.la] + q.t * (cv[q.lb] - cv[q.la])); }
+    return TM === 1 ? NT[q.a] + q.t * (NT[q.b] - NT[q.a]) : 0;
+  }
+  function caps(X, Y, Z, B, style) {
+    var col = style === 1 ? pal.ghost : pal.cap, sh = style === 1 ? 0.92 : 0.94, n = B.d[S.clip.axis] * S.clip.sgn;
+    if (style === 0) sh = 0.78 + 0.2 * Math.abs(n);
+    for (var i = 0; i < CAPS.length; i++) {
+      var P = CAPS[i], m = P.length, xs = [], ys = [], zs = [], ts = [], k;
+      for (k = 0; k < m; k++) { var q = P[k], a = q.a, b = q.b, t = q.t; xs.push(X[a] + t * (X[b] - X[a])); ys.push(Y[a] + t * (Y[b] - Y[a])); zs.push(Z[a] + t * (Z[b] - Z[a])); ts.push(style === 2 ? capT(q) : 0); }
+      for (k = 1; k < m - 1; k++) tri(xs[0], ys[0], zs[0], ts[0], xs[k], ys[k], zs[k], ts[k], xs[k + 1], ys[k + 1], zs[k + 1], ts[k + 1], col[0] * sh, col[1] * sh, col[2] * sh, CAPID, style === 2, sh, -1, -1, -1);
+    }
+  }
+  /* the edges of the bricks on the cut faces */
+  function capLines(X, Y, Z) {
+    for (var i = 0; i < CAPS.length; i++) {
+      var P = CAPS[i], m = P.length;
+      for (var k = 0; k < m; k++) {
+        var p = P[k], q = P[(k + 1) % m];
+        markLine(X[p.a] + p.t * (X[p.b] - X[p.a]), Y[p.a] + p.t * (Y[p.b] - Y[p.a]), Z[p.a] + p.t * (Z[p.b] - Z[p.a]), X[q.a] + q.t * (X[q.b] - X[q.a]), Y[q.a] + q.t * (Y[q.b] - Y[q.a]), Z[q.a] + q.t * (Z[q.b] - Z[q.a]), -1, -1);
+      }
+    }
+  }
+  /* The nodal forces of each load by itself, for the arrows. */
+  function refreshLoads() {
+    LV = [];
+    CFG.loads.forEach(function (l) {
+      var r = EX.byName[l.r]; if (!r || !l.v) return;
+      var q = { l: l, r: r, F: null, mag: null, top: 0 };
+      if (l.k !== 'q') {
+        q.F = FEMSX.conditions(EX, { sup: {}, loads: [l], g: 0, mats: CFG.mats }).F; q.mag = new Float32Array(nn);
+        for (var i = 0; i < nn; i++) { q.mag[i] = Math.hypot(q.F[i * ND], q.F[i * ND + 1], q.F[i * ND + 2]); if (q.mag[i] > q.top) q.top = q.mag[i]; }
+      }
+      LV.push(q);
+    });
+  }
+  function unknowns() { var bc = FEMSX.conditions(EX, CFG), n = 0; for (var i = 0; i < bc.fix.length; i++) if (!bc.fix[i]) n++; return n; }
+  /* 1 a load changed, 2 a support or a value of the model changed: the result goes, and with 2 the vibration modes too */
+  /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
+  function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; hideToast(); }
+  function changed(what) {
+    rmCancel();
+    if (undoCfg) hideToast();   // the Undo on show was for the set-up before this change
+    ui.result = null; D = null; ui.probe = -1; cancelJob(what === 1);
+    if (what !== 1) ui.modes = null;
+    if (ui.mode === 'result' || (ui.mode === 'modes' && !ui.modes)) ui.mode = 'view';
+    if (ui.mode === 'modes') setModeShape();
+    refreshLoads(); save(); sync(); draw();
+  }
+
+  /* ---------- camera ---------- */
+  function basis() {
+    var ca = Math.cos(cam.az), sa = Math.sin(cam.az), ce = Math.cos(cam.el), se = Math.sin(cam.el);
+    return { r: [-sa, ca, 0], u: [-se * ca, -se * sa, ce], d: [ce * ca, ce * sa, se] };
+  }
+  function fitView() {
+    if (!cw || !nn) return;
+    var B = basis(), x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, i;
+    for (i = 0; i < nn; i++) {
+      var x = W0[3 * i] * B.r[0] + W0[3 * i + 1] * B.r[1], y = W0[3 * i] * B.u[0] + W0[3 * i + 1] * B.u[1] + W0[3 * i + 2] * B.u[2];
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    var mx = Math.min(64, 0.17 * cw), my = Math.min(96, 0.3 * ch);   // room for the labels, less of it on a small or a wide and low screen
+    cam.s = Math.max(1e-6, Math.min((cw - mx) / Math.max(1e-9, x1 - x0), (ch - my) / Math.max(1e-9, y1 - y0)));
+    cam.ox = cw / 2 - cam.s * (x0 + x1) / 2; cam.oy = ch / 2 + cam.s * (y0 + y1) / 2; cam.fitted = true; cam.auto = true;
+  }
+  function zoomAt(x, y, k) {
+    var base = Math.min(cw, ch) / size, s = clamp(cam.s * k, base * 0.15, base * 60); k = s / cam.s; cam.s = s; cam.auto = false;
+    cam.ox = x - (x - cam.ox) * k; cam.oy = y - (y - cam.oy) * k;
+  }
+  function project(W, B, X, Y, Z) {
+    var s = cam.s * rs, ox = cam.ox * rs, oy = cam.oy * rs, r = B.r, u = B.u, d = B.d;
+    for (var i = 0, j = 0; i < nn; i++, j += 3) {
+      var x = W[j], y = W[j + 1], z = W[j + 2];
+      X[i] = ox + s * (x * r[0] + y * r[1]); Y[i] = oy - s * (x * u[0] + y * u[1] + z * u[2]); Z[i] = x * d[0] + y * d[1] + z * d[2];
+    }
+  }
+
+  /* ---------- drawing: a small depth-buffer renderer, then labels and symbols on top ---------- */
+  function palette() {
+    var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113], cap: [150, 128, 104] }
+      : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38], cap: [196, 172, 140] };
+  }
+  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, id, useT, shade, ka, kb, kc) {
+    var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    if (!(area > 1e-9 || area < -1e-9)) return;
+    var minx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxx = Math.min(bw - 1, Math.ceil(Math.max(ax, bx, cx)));
+    var miny = Math.max(0, Math.floor(Math.min(ay, by, cy))), maxy = Math.min(bh - 1, Math.ceil(Math.max(ay, by, cy)));
+    if (minx > maxx || miny > maxy) return;
+    if (minx < rx0) rx0 = minx; if (maxx > rx1) rx1 = maxx; if (miny < ry0) ry0 = miny; if (maxy > ry1) ry1 = maxy;
+    var inv = 1 / area, d0 = -(cy - by) * inv, d1 = -(ay - cy) * inv, d2 = -d0 - d1, data = img.data, px = minx + 0.5, E = -1e-5;
+    for (var y = miny; y <= maxy; y++) {
+      var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1, o = y * bw + minx;
+      for (var x = minx; x <= maxx; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
+        if (w0 < E || w1 < E || w2 < E) continue;
+        if (CL && w0 * ka + w1 * kb + w2 * kc > 0) continue;   // beyond the section plane
+        var z = w0 * az + w1 * bz + w2 * cz;
+        if (z <= zb[o]) continue;
+        zb[o] = z; idb[o] = id;
+        var q = o << 2;
+        if (useT) { var t = w0 * at + w1 * bt + w2 * ct, k = 3 * (t <= 0 ? 0 : t >= 1 ? 255 : (t * 255) | 0); data[q] = LUT[k] * shade; data[q + 1] = LUT[k + 1] * shade; data[q + 2] = LUT[k + 2] * shade; }
+        else { data[q] = r; data[q + 1] = g; data[q + 2] = b; }
+        data[q + 3] = 255;
+      }
+    }
+  }
+  /* the colour of each named face in the plain picture: picked, held, loaded, or offered for a tap */
+  function tints() {
+    var out = [pal.dry], pick = (ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part';
+    function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+    EX.regions.forEach(function (r) {
+      var c = pal.dry;
+      if (r.type === 'face') {
+        var l = loadOn(r.name), offered = offer(r);
+        if (CFG.sup[r.name]) c = mix(c, pal.sup3, 0.42);
+        if (l && l.v) c = mix(c, pal.load3, 0.26);
+        if (offered) c = mix(c, pal.acc3, 0.12);
+        if (pick && ui.sel === r.name) c = mix(pal.dry, pal.acc3, 0.5);
+      }
+      out.push(c);
+    });
+    return out;
+  }
+  /* style: 0 plain, 1 ghost of the original shape, 2 coloured by the result */
+  function raster(W, X, Y, Z, B, style) {
+    var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
+    var RC = style === 0 ? tints() : null, i;
+    for (i = 0; i < nF; i++) {
+      var o = 4 * i, a = FN[o], b = FN[o + 1], c = FN[o + 2], e = FN[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
+      var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
+      var face = nx * d[0] + ny * d[1] + nz * d[2], back = face <= 0;
+      if (back) { if (!SHELL && !CL) continue; nx = -nx; ny = -ny; nz = -nz; }   // a shell is seen from both sides; a cut solid shows the inside of its skin round the cut
+      var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : style === 0 ? RC[FR[i] + 1] : pal.dry;
+      if (style === 1) sh = 0.86 + 0.14 * sh; else if (style === 2) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;   // result colours are shaded only lightly, so they still match the scale
+      var r = col[0] * sh, g = col[1] * sh, bl = col[2] * sh, id = FID[i], t = style === 2;
+      if (CL && C[a] > 0 && C[b] > 0 && C[c] > 0 && C[e] > 0) continue;   // all of it cut away
+      tri(X[a], Y[a], Z[a], FT[o], X[b], Y[b], Z[b], FT[o + 1], X[c], Y[c], Z[c], FT[o + 2], r, g, bl, id, t, sh, C[a], C[b], C[c]);
+      tri(X[a], Y[a], Z[a], FT[o], X[c], Y[c], Z[c], FT[o + 2], X[e], Y[e], Z[e], FT[o + 3], r, g, bl, id, t, sh, C[a], C[c], C[e]);
+    }
+    if (CL && !SHELL) caps(X, Y, Z, B, style);
+  }
+  /* the element edges, kept only where they lie on what is in front */
+  function meshLines(X, Y, Z) {
+    for (var q = 0; q < EL.length; q += 2) { var a = EL[q], b = EL[q + 1]; if (CL && C[a] > 0 && C[b] > 0) continue; markLine(X[a], Y[a], Z[a], X[b], Y[b], Z[b], CL ? C[a] : -1, CL ? C[b] : -1); }
+    if (CL && !SHELL) capLines(X, Y, Z);
+  }
+  function markLine(x0, y0, z0, x1, y1, z1, k0, k1) {
+    var dx = x1 - x0, dy = y1 - y0, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
+    if (n < 1) n = 1; if (n > 6000) return;
+    var sx1 = dx / n, sy1 = dy / n, sz1 = (z1 - z0) / n;
+    for (var i = 0; i <= n; i++) {
+      if (k0 + (k1 - k0) * i / n > 0) continue;   // beyond the section plane
+      var x = (x0 + sx1 * i) | 0, y = (y0 + sy1 * i) | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) continue;
+      var o = y * bw + x; if (idb[o] && z0 + sz1 * i >= zb[o] - zeps) em[o] |= 1;
+    }
+  }
+  function outline() {
+    var x, y, o, id, xa = Math.max(1, rx0), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(1, ry0), yb = Math.min(bh - 1, ry1 + 1);
+    if (xa > xb || ya > yb) return;
+    for (y = ya; y <= yb; y++) {
+      o = y * bw + xa;
+      for (x = xa; x <= xb; x++, o++) { id = idb[o]; if (id !== idb[o - 1]) em[id ? o : o - 1] |= 2; if (id !== idb[o - bw]) em[id ? o : o - bw] |= 2; }
+    }
+  }
+  /* darken the marked pixels: 1 an element edge, 2 an outline */
+  function marks(kMesh, kOut) {
+    var data = img.data, x, y, o, xa = Math.max(0, rx0 - 1), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(0, ry0 - 1), yb = Math.min(bh - 1, ry1 + 1);
+    for (y = ya; y <= yb; y++) {
+      o = y * bw + xa;
+      for (x = xa; x <= xb; x++, o++) if (em[o]) { var k = em[o] & 2 ? kOut : kMesh, q = o << 2; em[o] = 0; data[q] *= k; data[q + 1] *= k; data[q + 2] *= k; if (data[q + 3] < 200) data[q + 3] = 200; }
+    }
+  }
+  function box0() { rx0 = bw; ry0 = bh; rx1 = -1; ry1 = -1; }
+  function showing() { return !!D && ((ui.mode === 'result' && !!ui.result) || (ui.mode === 'modes' && !!ui.modes)); }
+  function draw() { if (raf < 0) stopRaf(); if (raf || !ui.on) return; if (window.requestAnimationFrame) raf = window.requestAnimationFrame(frame); else raf = setTimeout(frame, 16); }
+  function stopRaf() { if (raf < 0) clearTimeout(-raf); else if (raf) { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); else clearTimeout(raf); } raf = 0; }
+  function drawNow() { stopRaf(); frame(clock()); }
+  function frame(now) {
+    raf = 0; if (!ui.on || !img || !EX) return;
+    now = now || clock();
+    var B = basis(), def = showing(), i, f = 1, more = false, t0 = clock();
+    if (def) {
+      if (ui.mode === 'modes') { if (!calm && ui.play) { f = Math.sin(2 * PI * (now - animT0) / 1700); more = true; } }
+      else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = ui.anim < 1; }
+    }
+    zeps = 2.5 / (cam.s * rs) + 1e-6 * size;
+    project(W0, B, X0, Y0, Z0);
+    if (def) {
+      /* the grey original does not change while the shape moves over it, so its picture is kept until the view changes */
+      var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0], CL, S.clip.axis, S.clip.f, S.clip.sgn].join(',');
+      if (ghost && ghostKey === key && ghost.length === img.data.length) img.data.set(ghost);
+      else {
+        img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0();
+        raster(W0, X0, Y0, Z0, B, 1); outline(); marks(1, 0.8);
+        if (!ghost || ghost.length !== img.data.length) ghost = new Uint8ClampedArray(img.data.length);
+        ghost.set(img.data); ghostKey = key;
+      }
+      zb.fill(-Infinity); idb.fill(0); box0();
+      var k = f * (ui.mode === 'modes' ? size * 0.05 * ui.amp : ui.scale);
+      for (i = 0; i < 3 * nn; i++) W1[i] = W0[i] + k * D[i];
+      project(W1, B, X1, Y1, Z1);
+      raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); outline(); marks(0.8, 0.55);
+      XS = X1; YS = Y1; ZS = Z1;
+    } else { img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0(); raster(W0, X0, Y0, Z0, B, 0); if (S.mesh) meshLines(X0, Y0, Z0); outline(); marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
+    rctx.putImageData(img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
+    ctx.setTransform(os, 0, 0, os, 0, 0);
+    overlays(B, def);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    /* a moving picture is drawn about 30 times a second at most, which is smooth enough and keeps the phone cool */
+    if (more && !paused) { var wait = 33 - (clock() - t0); if (wait > 4 && window.requestAnimationFrame) { if (!raf) raf = -setTimeout(function () { raf = 0; draw(); }, wait - 4); } else draw(); }
+  }
+  function sx(v) { return XS[v] / rs; }
+  function sy(v) { return YS[v] / rs; }
+  /* is this node in front in the picture as it is drawn now */
+  function vis(n) { if (CL && C[n] > 0) return false; var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false; return ZS[n] >= zb[y * bw + x] - 2 * zeps; }
+  function font(px, bold) { ctx.font = (bold ? '600 ' : '') + px + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'; }
+  function label(txt, x, y, col, align, plain) {
+    font(12, !plain); ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = pal.halo; ctx.lineWidth = 3.5; ctx.strokeText(txt, x, y); ctx.fillStyle = col; ctx.fillText(txt, x, y);
+  }
+  /* a name with a second line under it, kept on the screen; r makes it a place to tap */
+  function tag(a, b, x, y, col, r) {
+    font(12, true); var w = ctx.measureText(a).width; if (b) { font(12, false); w = Math.max(w, ctx.measureText(b).width); }
+    var h = b ? 30 : 16, x0, y0, j, k, free;
+    x = clamp(x, 6 + w / 2, cw - 6 - w / 2);
+    /* move it down or up by its own height until it is clear of the labels already there */
+    for (k = 0; k < 7; k++) {
+      y0 = clamp(y + (k % 2 ? 1 : -1) * ((k + 1) >> 1) * (h + 2), 12, ch - (b ? 26 : 12)); x0 = x - w / 2; free = true;
+      for (j = 0; j < placed.length; j++) { var q = placed[j]; if (x0 < q[2] && x0 + w > q[0] && y0 - 8 < q[3] && y0 - 8 + h > q[1]) { free = false; break; } }
+      if (free) break;
+    }
+    if (!free) {   // no room above or below: try beside it, which a wide and low screen has
+      for (k = 1; k < 7 && !free; k++) {
+        var xs = clamp(x + (k % 2 ? 1 : -1) * ((k + 1) >> 1) * (w * 0.6 + 14), 6 + w / 2, cw - 6 - w / 2); y0 = clamp(y, 12, ch - (b ? 26 : 12)); x0 = xs - w / 2; free = true;
+        for (j = 0; j < placed.length; j++) { var q2 = placed[j]; if (x0 < q2[2] && x0 + w > q2[0] && y0 - 8 < q2[3] && y0 - 8 + h > q2[1]) { free = false; break; } }
+        if (free) x = xs;
+      }
+      if (!free) y0 = clamp(y, 12, ch - (b ? 26 : 12));
+    }
+    y = y0; placed.push([x - w / 2, y - 8, x + w / 2, y - 8 + h]);
+    label(a, x, y, col); if (b) label(b, x, y + 14, col, 'center', true);
+    if (r) hits.push({ x0: x - w / 2 - 8, x1: x + w / 2 + 8, y0: y - 12, y1: y + (b ? 26 : 12), r: r });
+  }
+  function arrow(x0, y0, x1, y1, col, dbl, w) {
+    var dx = x1 - x0, dy = y1 - y0, l = Math.sqrt(dx * dx + dy * dy); if (!(l > 0.5)) return; dx /= l; dy /= l;
+    function head(x, y, sz) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - dx * sz - dy * sz * 0.5, y - dy * sz + dx * sz * 0.5); ctx.lineTo(x - dx * sz + dy * sz * 0.5, y - dy * sz - dx * sz * 0.5); ctx.closePath(); ctx.fill(); }
+    var hs = Math.min(9, l * 0.6);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = pal.halo; ctx.lineWidth = (w || 2.2) + 2.4; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - dx * hs * 0.6, y1 - dy * hs * 0.6); ctx.stroke();
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = w || 2.2; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1 - dx * hs * 0.6, y1 - dy * hs * 0.6); ctx.stroke();
+    head(x1, y1, hs); if (dbl) head(x1 - dx * hs * 0.8, y1 - dy * hs * 0.8, hs);
+  }
+  /* a direction in the model as it looks on the screen: [right, down, towards the eye] */
+  function onScreen(B, v) { return [v[0] * B.r[0] + v[1] * B.r[1] + v[2] * B.r[2], -(v[0] * B.u[0] + v[1] * B.u[1] + v[2] * B.u[2]), v[0] * B.d[0] + v[1] * B.d[1] + v[2] * B.d[2]]; }
+  /* the visible node nearest the middle of what can be seen of a region, or -1 */
+  function anchor(r, ok) {
+    var nodes = r.nodes, step = Math.max(1, (nodes.length / 300) | 0), mx = 0, my = 0, c = 0, i, n, best = -1, bd = Infinity;
+    for (i = 0; i < nodes.length; i += step) { n = nodes[i]; if ((ok && !ok(n)) || !vis(n)) continue; mx += XS[n]; my += YS[n]; c++; }
+    if (!c) return -1; mx /= c; my /= c;
+    for (i = 0; i < nodes.length; i += step) { n = nodes[i]; if ((ok && !ok(n)) || !vis(n)) continue; var q = (XS[n] - mx) * (XS[n] - mx) + (YS[n] - my) * (YS[n] - my); if (q < bd) { bd = q; best = n; } }
+    return best;
+  }
+  /* where a named edge or face is in the picture: the middle of what can be seen of it. A face that is turned away or covered is given at its rim, marked as behind. */
+  function spot(r) {
+    if (!r) return null;
+    if (r.type === 'face') {
+      var list = RF[EX.regions.indexOf(r)] || [], step = Math.max(1, (list.length / 400) | 0), pts = [], mx = 0, my = 0, i, k, best = 0, bd = Infinity;
+      for (i = 0; i < list.length; i += step) {
+        var o = 4 * list[i], x = 0, y = 0, z = 0;
+        for (k = 0; k < 4; k++) { x += XS[FN[o + k]] / 4; y += YS[FN[o + k]] / 4; z += ZS[FN[o + k]] / 4; }
+        var px = x | 0, py = y | 0; if (px < 0 || py < 0 || px >= bw || py >= bh) continue;
+        var q = py * bw + px; if (idb[q] !== FID[list[i]] || z < zb[q] - 2 * zeps) continue;
+        pts.push(x, y); mx += x; my += y;
+      }
+      if (pts.length) {
+        mx /= pts.length / 2; my /= pts.length / 2;
+        for (i = 0; i < pts.length; i += 2) { var d = (pts[i] - mx) * (pts[i] - mx) + (pts[i + 1] - my) * (pts[i + 1] - my); if (d < bd) { bd = d; best = i; } }
+        return { x: pts[best] / rs, y: pts[best + 1] / rs, behind: false };
+      }
+    }
+    var a = anchor(r); return a < 0 ? null : { x: sx(a), y: sy(a), behind: r.type === 'face' };
+  }
+  /* the part of an edge that is in front, as one path; false when none of it is */
+  function edgePath(r) {
+    var s = r.segs, any = false; ctx.beginPath();
+    for (var i = 0; i < s.length; i += 2) if (vis(s[i]) && vis(s[i + 1])) { ctx.moveTo(sx(s[i]), sy(s[i])); ctx.lineTo(sx(s[i + 1]), sy(s[i + 1])); any = true; }
+    return any;
+  }
+  function unitOf(k) { return k === 'p' ? (SHELL ? 'kPa' : 'MPa') : k === 'f' ? 'kN' : k === 'w' ? 'kPa' : k === 'h' ? 'm' : 'kN·m'; }
+  function factor(k) { return k === 'p' ? (SHELL ? 1e3 : 1e6) : k === 'h' ? 1 : 1e3; }
+  function shown(l) { return l.k === 'h' ? l.top : l.v / factor(l.k); }
+  function loadText(l) { var v = n3(Math.abs(shown(l))); return l.k === 'h' ? 'Sea water to ' + n3(l.top) + ' m' : l.k === 'w' ? v + ' kPa weight' : v + ' ' + unitOf(l.k); }
+  function supText(r) { var s = FEMSX.supportOf(r, CFG.sup[r.name]); return s ? s.label : 'Free'; }
+  function drawLoads(B) {
+    LV.forEach(function (q) {
+      var l = q.l, r = q.r, col = pal.load, i, n;
+      if (l.k === 'q') {   // a torque: a double arrow along the axis of the ring, from its middle
+        if (CL && r.nodes.every(function (p) { return C[p] > 0; })) return;   // its ring is cut away
+        var c = [0, 0, 0]; r.nodes.forEach(function (p) { c[0] += W0[3 * p] / r.nodes.length; c[1] += W0[3 * p + 1] / r.nodes.length; c[2] += W0[3 * p + 2] / r.nodes.length; });
+        var e = [0, 0, 0]; e[r.axis || 0] = l.v < 0 ? -1 : 1; var sd = onScreen(B, e), o = onScreen(B, c), x = cam.ox + cam.s * o[0], y = cam.oy + cam.s * o[1], len = Math.hypot(sd[0], sd[1]);
+        if (len > 0.18) { arrow(x, y, x + sd[0] / len * 46, y + sd[1] / len * 46, col, true); tag(loadText(l), '', x + sd[0] / len * 56, y + sd[1] / len * 56 - 12, col); } else tag(loadText(l) + ' about ' + AX[r.axis || 0], '', x, y, col);
+        return;
+      }
+      function loaded(p) { return q.mag[p] > 1e-9 * q.top; }
+      var a = anchor(r, loaded); if (a < 0) return;
+      var picks = [a];
+      if (l.k !== 'f') {   // a spread load: a few arrows, well apart
+        var step = Math.max(1, (r.nodes.length / 300) | 0), cand = [], gap = 52 * rs;
+        for (i = 0; i < r.nodes.length; i += step) { n = r.nodes[i]; if (loaded(n) && vis(n)) cand.push(n); }
+        while (picks.length < 6) {
+          var best = -1, bd = gap * gap;
+          for (i = 0; i < cand.length; i++) { n = cand[i]; var m = Infinity; for (var j = 0; j < picks.length; j++) { var p = picks[j], dd = (XS[n] - XS[p]) * (XS[n] - XS[p]) + (YS[n] - YS[p]) * (YS[n] - YS[p]); if (dd < m) m = dd; } if (m > bd) { bd = m; best = n; } }
+          if (best < 0) break; picks.push(best);
+        }
+      }
+      var zlo = Infinity; if (l.k === 'h') r.nodes.forEach(function (p) { zlo = Math.min(zlo, W0[3 * p + 2]); });
+      picks.forEach(function (p, ix) {
+        var F = q.F, sd = onScreen(B, [F[p * ND], F[p * ND + 1], F[p * ND + 2]]), fl = Math.hypot(sd[0], sd[1], sd[2]), x = sx(p), y = sy(p), l2 = Math.hypot(sd[0], sd[1]) / fl;
+        var len = l.k === 'f' ? 46 : 28; if (l.k === 'h') len = 10 + 26 * clamp((l.top - W0[3 * p + 2]) / Math.max(1e-9, l.top - zlo), 0, 1);
+        var txt = ix === 0 && ui.mode !== 'support' ? loadText(l) : '';
+        if (l2 < 0.2) {   // towards the eye or away from it
+          ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * PI); ctx.stroke();
+          ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * PI); ctx.stroke();
+          if (sd[2] > 0) { ctx.beginPath(); ctx.arc(x, y, 2.2, 0, 2 * PI); ctx.fill(); } else { ctx.beginPath(); ctx.moveTo(x - 4, y - 4); ctx.lineTo(x + 4, y + 4); ctx.moveTo(x + 4, y - 4); ctx.lineTo(x - 4, y + 4); ctx.stroke(); }
+          if (txt) tag(txt, '', x, y - 18, col);
+        } else {
+          var ux = sd[0] / fl / l2, uy = sd[1] / fl / l2;
+          arrow(x - ux * len, y - uy * len, x, y, col, false, l.k === 'f' ? 2.6 : 1.8);
+          if (txt) tag(txt, '', x - ux * (len + 10) + (ux < -0.3 ? 24 : ux > 0.3 ? -24 : 0), y - uy * (len + 12), col);
+        }
+      });
+    });
+    drawPsup(B); drawSel(B); drawPicks(B);
+    if (CFG.g) { arrow(18 + insL, 14, 18 + insL, 36, pal.load, false, 2); label('Own weight', 30 + insL, 25, pal.load, 'left'); }
+  }
+  /* loads placed on one node, element edge or element face: the spot marked, an arrow along the force and its size */
+  /* a pressure shown with the unit that suits its size */
+  function presText(v) { var a = Math.abs(v); return a >= 1e6 ? n3(v / 1e6) + ' MPa' : a >= 1e3 ? n3(v / 1e3) + ' kPa' : n3(v) + ' Pa'; }
+  /* placed loads: each one drawn with its arrow; loads that are alike are named once, near the middle of the group, with how many there are */
+  function drawPicks(B) {
+    var groups = {}, NOUN = { n: ['node', 'nodes'], e: ['edge', 'edges'], f: ['face', 'faces'] };
+    function note(key, txt, t, x, y, col) { var g = groups[key] || (groups[key] = { txt: txt, t: t, col: col, xs: [] }); g.xs.push([x, y]); }
+    pts().forEach(function (p) {
+      var e = entOf(p); if (!e) return;
+      var col = pal.load, at = scr(B, p.at), k;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      var none = p.d === 'w' && !(FEMSX.windOn(EX, p, e).f > 1e-12);
+      if (p.t === 'e') {
+        var a = scr(B, nodeAt(e.a)), b = scr(B, nodeAt(e.b));
+        ctx.strokeStyle = pal.halo; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+        ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.stroke();
+      } else if (p.t === 'f') {
+        ctx.beginPath(); for (k = 0; k < 4; k++) { var q = scr(B, nodeAt(e.q[k])); if (k) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); } ctx.closePath();
+        if (none) { ctx.setLineDash([4, 4]); ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]); }
+        else { ctx.globalAlpha = 0.28; ctx.fillStyle = col; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke(); }
+      } else { ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(at[0], at[1], 5.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = col; ctx.beginPath(); ctx.arc(at[0], at[1], 3.5, 0, 2 * PI); ctx.fill(); }
+      if (none) { if (ui.mode === 'load') note('none', 'no wind', 'f', at[0], at[1], pal.dim || pal.strong); return; }
+      var u = FEMSX.pickDir(EX, p, e), sd = onScreen(B, u), l2 = Math.hypot(sd[0], sd[1]), txt = ui.mode === 'support' ? '' : pickText(p);
+      if (l2 < 0.2) {   // towards the eye or away from it
+        ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(at[0], at[1], 7, 0, 2 * PI); ctx.stroke();
+        if (txt) note(p.t + '|' + txt, txt, p.t, at[0], at[1] - 20, col);
+        return;
+      }
+      var ux = sd[0] / l2, uy = sd[1] / l2, len = p.t === 'n' ? 46 : 36;
+      arrow(at[0] - ux * len, at[1] - uy * len, at[0], at[1], col, false, p.t === 'n' ? 2.6 : 2);
+      if (txt) note(p.t + '|' + txt, txt, p.t, at[0] - ux * (len + 10) + (ux < -0.3 ? 24 : ux > 0.3 ? -24 : 0), at[1] - uy * (len + 12), col);
+    });
+    Object.keys(groups).forEach(function (key) {
+      var g = groups[key], n = g.xs.length, cx = 0, cy = 0, best = g.xs[0], bd = Infinity;
+      g.xs.forEach(function (q) { cx += q[0] / n; cy += q[1] / n; });
+      g.xs.forEach(function (q) { var d = Math.hypot(q[0] - cx, q[1] - cy); if (d < bd) { bd = d; best = q; } });
+      tag(n > 1 ? g.txt + ', ' + n + ' ' + NOUN[g.t][1] : g.txt, '', best[0], best[1] - (key === 'none' ? 14 : 0), g.col);
+    });
+  }
+  /* supports on picked nodes, edges and faces: their nodes marked, and what holds them in Support */
+  function drawPsup(B) {
+    var sg = {};
+    psups().forEach(function (s) {
+      var e = entOf(s); if (!e) return;
+      var ns = FEMSX.pickNodes(e), at = scr(B, s.at), k;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (s.t === 'e' || s.t === 'f') {
+        ctx.beginPath(); ns.forEach(function (n, j) { var q = scr(B, nodeAt(n)); if (j) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); if (s.t === 'f') ctx.closePath();
+        ctx.strokeStyle = pal.halo; ctx.lineWidth = 6.5; ctx.stroke(); ctx.strokeStyle = pal.sup; ctx.lineWidth = 3.4; ctx.stroke();
+      }
+      ns.forEach(function (n) { var q = scr(B, nodeAt(n)); ctx.fillStyle = pal.halo; ctx.fillRect(q[0] - 5.5, q[1] - 5.5, 11, 11); ctx.fillStyle = pal.sup; ctx.fillRect(q[0] - 3.5, q[1] - 3.5, 7, 7); });
+      if (ui.mode === 'support') { var g = sg[s.k] || (sg[s.k] = []); g.push([at[0], at[1] + 18]); }
+    });
+    Object.keys(sg).forEach(function (k) { var L = sg[k], n = L.length, cx = 0, cy = 0, best = L[0], bd = Infinity; L.forEach(function (q) { cx += q[0] / n; cy += q[1] / n; }); L.forEach(function (q) { var d = Math.hypot(q[0] - cx, q[1] - cy); if (d < bd) { bd = d; best = q; } }); tag(n > 1 ? SUPK[k] + ', ' + n : SUPK[k], '', best[0], best[1], pal.sup); });
+  }
+  /* what is selected, in the accent colour, and the box being dragged */
+  function drawSel(B) {
+    var showing = ui.mode === 'select' || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'sel');
+    if (showing) curSel().forEach(function (h) {
+      var e = entOf(h); if (!e) return;
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      if (h.t === 'n') { var q = scr(B, h.at); ctx.strokeStyle = pal.halo; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(q[0], q[1], 7, 0, 2 * PI); ctx.stroke(); ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.6; ctx.stroke(); return; }
+      ctx.beginPath(); FEMSX.pickNodes(e).forEach(function (n, j) { var q2 = scr(B, nodeAt(n)); if (j) ctx.lineTo(q2[0], q2[1]); else ctx.moveTo(q2[0], q2[1]); });
+      if (h.t === 'f') { ctx.closePath(); ctx.globalAlpha = 0.32; ctx.fillStyle = pal.accent; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.6; ctx.stroke(); }
+      else { ctx.strokeStyle = pal.halo; ctx.lineWidth = 8; ctx.stroke(); ctx.strokeStyle = pal.accent; ctx.lineWidth = 4.6; ctx.stroke(); }
+    });
+    if (ui.box) {
+      var b = ui.box; ctx.setLineDash([6, 5]); ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.6; ctx.globalAlpha = 0.12; ctx.fillStyle = pal.accent;
+      ctx.fillRect(Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1])); ctx.globalAlpha = 1;
+      ctx.strokeRect(Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1])); ctx.setLineDash([]);
+    }
+  }
+  function overlays(B, def) {
+    var i, pick = (ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part';
+    hits = []; placed = [];
+    if (!def) {
+      /* held edges, then the edges offered for a tap, then the picked one */
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
+      EX.regions.forEach(function (r) {
+        if (r.type !== 'edge') return;
+        var held = !!CFG.sup[r.name], offered = offer(r), sel = pick && ui.sel === r.name;
+        if (!held && !offered && !sel) return;
+        if (!edgePath(r)) return;
+        ctx.strokeStyle = pal.halo; ctx.lineWidth = sel ? 8 : 6.5; ctx.stroke();
+        if (sel) { ctx.strokeStyle = pal.accent; ctx.lineWidth = 5; ctx.stroke(); }
+        else if (held) { ctx.strokeStyle = pal.sup; ctx.lineWidth = 3.6; ctx.stroke(); }
+        else { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.4; ctx.setLineDash([5, 6]); ctx.stroke(); ctx.setLineDash([]); }
+      });
+      drawLoads(B);
+      if (ui.mode === 'erase') drawRm(B);
+      if (ui.mode === 'erase') EX.regions.forEach(function (r) {   // what can be erased is named, with what it carries
+        if (!carries(r)) return;
+        var p = spot(r); if (!p) return;
+        var held = !!CFG.sup[r.name], ld = loaded(r);
+        tag(r.name + (p.behind ? ' (behind)' : ''), ld && held ? 'load and support' : ld ? 'load' : supText(r), p.x, p.y + (r.type === 'edge' ? 16 : 0), held && !ld ? pal.sup : pal.strong, r);
+      });
+      if (pick) EX.regions.forEach(function (r) {
+        if (!(ui.mode === 'support' ? r.sup.length : r.loads.length)) return;
+        var p = spot(r); if (!p) return;
+        var sel = ui.sel === r.name, l = loadOn(r.name), second = ui.mode === 'support' ? supText(r) : (l && l.v ? '' : 'no load');
+        tag(r.name + (p.behind ? ' (behind)' : ''), second, p.x, p.y + (r.type === 'edge' ? 16 : 0), sel ? pal.accent : ui.mode === 'support' && CFG.sup[r.name] ? pal.sup : pal.strong, r);
+      });
+    }
+    /* a value read off with a tap */
+    if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
+      var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
+      ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
+      var pf = fieldOf(S.field), pc = pf.signed ? curField() : null;
+      tag(fmtR(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]), 'u'), (pc ? pf.name + ' ' + fmtR(pc.node[p], 's') : 'von Mises ' + fmtR(ui.nodeVm[p], 's')), x, y - 30, pal.strong);
+    }
+    /* the section plane: its outline round the model, and where it sits */
+    if (CL) {
+      var ca = S.clip.axis, c1 = (ca + 1) % 3, c2 = (ca + 2) % 3, pd = 0.04 * size;
+      ctx.strokeStyle = pal.accent; ctx.lineWidth = 1.4; ctx.setLineDash([6, 5]); ctx.globalAlpha = 0.7; ctx.beginPath();
+      [[BX[c1][0] - pd, BX[c2][0] - pd], [BX[c1][1] + pd, BX[c2][0] - pd], [BX[c1][1] + pd, BX[c2][1] + pd], [BX[c1][0] - pd, BX[c2][1] + pd]].forEach(function (q, k) {
+        var pp = [0, 0, 0]; pp[ca] = clipPos(); pp[c1] = q[0]; pp[c2] = q[1];
+        var x = cam.ox + cam.s * (pp[0] * B.r[0] + pp[1] * B.r[1]), y = cam.oy - cam.s * (pp[0] * B.u[0] + pp[1] * B.u[1] + pp[2] * B.u[2]);
+        if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      });
+      ctx.closePath(); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      label(clipText(), cw / 2, 14, pal.accent);
+    }
+    /* axes in the corner */
+    var cx = 30 + insL, cy = ch - 30, cols = ['#dc2626', '#16a34a', '#2563eb'];
+    for (i = 0; i < 3; i++) { var e = [0, 0, 0]; e[i] = 1; var a = onScreen(B, e); ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + a[0] * 20, cy + a[1] * 20); ctx.stroke(); label(AX[i], cx + a[0] * 28, cy + a[1] * 28, cols[i]); }
+    /* colour scale */
+    if (def) {
+      var w = 150, x0 = cw - w - 12 - insR, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0), modes = ui.mode === 'modes';
+      for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
+      ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
+      var lf = modes ? null : fieldOf(S.field);
+      if (lf && ui.sc) {   // a mark at an end says that some values lie beyond it and take its colour
+        var sc = ui.sc, E = FEMRange.ends(sc), hand = sc.own ? ', range set by hand' : '';
+        var hiT = E.hi + (lf.signed ? '' : ' ' + sc.u);
+        label(E.lo, x0, y0 - 9, pal.text, 'left'); label(hiT, x0 + w, y0 - 9, pal.text, 'right');
+        if (E.zero >= 0 && FEMRange.zeroFits(ctx, E.lo, hiT, x0, w, x0 + w * E.zero)) label('0', x0 + w * E.zero, y0 - 9, pal.text, 'center');
+        label(lf.signed ? lf.name + (SHELL ? ', ' + faceName() : '') + ', ' + sc.u + ', plus in tension' + hand : (S.field === 'u' ? 'Movement' : 'Stress (von Mises)') + hand, x0 + w, y0 - 25, pal.text, 'right', true);
+      } else {
+        label('0', x0, y0 - 9, pal.text, 'left');
+        label(fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg', x0 + w, y0 - 9, pal.text, 'right');
+        label('Peak at unit modal mass', x0 + w, y0 - 25, pal.text, 'right', true);
+      }
+    }
+  }
+
+  /* ---------- solving and results ---------- */
+  function nice(v) { for (var i = STEPS.length - 1; i >= 0; i--) if (STEPS[i] <= v) return STEPS[i]; return STEPS[0]; }
+  function setField(rescale) {
+    var r = ui.result; if (!r) return;
+    var U = r.U, i, k, mx = r.maxU, f = fieldOf(S.field), why = f.signed ? r.field.zero(f.id) : '';
+    if (why) { S.field = 'vm'; f = fieldOf('vm'); toast(why + ' The colours show von Mises instead.', 'warn', 7000); }   // kept from another example, but this one cannot have it
+    D = new Float32Array(3 * nn);
+    for (i = 0; i < nn; i++) { D[3 * i] = U[i * ND]; D[3 * i + 1] = U[i * ND + 1]; D[3 * i + 2] = U[i * ND + 2]; }
+    if (!ui.nodeVm || ui.nodeVm.length !== nn) ui.nodeVm = new Float32Array(nn); else ui.nodeVm.fill(0);
+    for (i = 0; i < 4 * nF; i++) { var v = r.vm[FV[i]]; if (v > ui.nodeVm[FN[i]]) ui.nodeVm[FN[i]] = v; }
+    var sc = ui.sc = scaleOf(f), R = sc.R;   // a signed stress has 0 in the middle of its full range; values beyond a range set by hand take the end colours
+    ui.maxShown = R[1];
+    if (f.id === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = FEMRange.t(Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]), R); } for (i = 0; i < nn; i++) NT[i] = FEMRange.t(Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]), R); TM = 1; }
+    else {
+      ui.cv = f.id === 'vm' ? r.vm : curField().v; ui.cmap = function (x) { return FEMRange.t(x, R); };
+      for (i = 0; i < 4 * nF; i++) FT[i] = ui.cmap(ui.cv[FV[i]]); TM = 2;
+    }
+    if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
+    return !!why;
+  }
+  function replay() { ui.anim = 0; animT0 = clock(); draw(); }
+  function warnings() {
+    var r = ui.result, w = [];
+    if (!r) return w;
+    if (r.maxU > 0.05 * size) w.push('The movement is large for the size of the structure, so this small-movement calculation is no longer accurate.');
+    else if (EX.flat && r.maxU > CFG.mats[0].t) w.push('The plate sags more than its own thickness. A real plate then also carries the load by stretching, so its true movement and bending stress are smaller than shown.');
+    if (r.maxVm > YIELD && CFG.mats[0].E > 150e9 && CFG.mats[0].E < 260e9) w.push('The largest stress is above 355 MPa, the yield stress of common structural steel. Steel would have yielded there, and this elastic result is not valid beyond that point.');
+    return w;
+  }
+  function blurVal() { var a = document.activeElement; if (a && (a.id === 'loadSVal' || a.id === 'pickSVal' || a.id === 'windV' || /^(vs|pv)[012]$/.test(a.id))) a.blur(); }
+  function solveNow() {
+    var r;
+    try { r = FEMSX.run(EX, CFG); }
+    catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
+    if (!r.ok) {
+      var water = r.error === 'noload' && CFG.loads.some(function (l) { return l.k === 'h' && l.v; });
+      toast(water ? 'The water level is at or below the lowest point of that surface, so the water presses on nothing. Raise the level.' : r.msg, 'warn', 6000); return false;
+    }
+    ui.result = r; ui.probe = -1;
+    var fell = setField(true); ui.mode = 'result'; sync(); resizeSoon(); replay();
+    var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000); else if (!fell) hideToast();
+    return true;
+  }
+  function solve() {
+    blurVal(); if (busy && busyKind === 'solve') return;
+    cancelJob();   // Solve pressed while the vibration modes are being worked out: the modes give way
+    busy = true; busyKind = 'solve'; var my = ++jobNo; toast('Solving ' + grp(unknowns()) + ' unknowns...', '', 20000);
+    setTimeout(function () { if (my !== jobNo) return; busy = false; busyKind = ''; solveNow(); }, 30);
+  }
+  function resizeSoon() { if (window.requestAnimationFrame) window.requestAnimationFrame(resize); else resize(); }
+  function setMode(m) {
+    if ((m === 'result' && !ui.result) || (m === 'modes' && !ui.modes)) m = 'view';
+    if (m === 'modes') { ui.result = null; setModeShape(); } else if (m === 'result') setField(false);
+    if ((m === 'support' || m === 'load') && curSel().length) ui.pk = 'sel';
+    if (m !== ui.mode) { rmCancel(); ui.box = null; }
+    ui.mode = m; if (m !== 'support' && m !== 'load') ui.sel = null; else if (ui.sel) { var r = region(ui.sel); if (!r || !(m === 'support' ? r.sup.length : r.loads.length)) ui.sel = null; }
+    sync(); draw(); resizeSoon();
+  }
+  function modesDone(r, from) {
+    var list = r.modes.filter(function (q) { return !q.rigid; });
+    if (!list.length) { toast('No vibration mode was found.', 'warn'); return false; }
+    ui.modes = { list: list, mass: r.mass, nRigid: r.modes.length - list.length, refs: r.refs, converged: r.converged, n: r.n }; ui.modeIx = 0; ui.amp = 1; ui.play = true;
+    /* show them at once, unless the user has gone on to something else in the meantime */
+    if (ui.on && (from === undefined || (ui.mode === from && $('backdrop').hidden))) { hideToast(); setMode('modes'); }
+    else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); } else if (!undoCfg) toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
+    return true;
+  }
+  /* how many modes to ask for: a body that is not held at all has six that are no vibration */
+  function askFor(want) { return (want || ui.want) + (Object.keys(CFG.sup).length || EX.hold.length ? 0 : 6); }
+  function modesNow(want) {
+    var r;
+    try { r = FEMSX.runModes(EX, CFG, askFor(want)); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
+    if (!r.ok) { toast(r.msg, 'warn', 6000); return false; }
+    return modesDone(r);
+  }
+  /* the same in short steps, so the screen stays alive and says how far it is */
+  function runModes(want) {
+    blurVal(); if (busy) return;
+    if (want) ui.want = want;
+    busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode;
+    toast('Working out the vibration modes...', '', 120000);
+    function fail(msg) { busy = false; busyKind = ''; toast(msg, 'warn', 6000); }
+    function step() {
+      if (my !== jobNo) return;
+      var done;
+      try {
+        if (!job) { job = FEMSX.modesSteps(EX, CFG, askFor()); if (!job.ok) { fail(job.msg); return; } }
+        done = job.round();
+        if (done === 'illcond') { fail(FEMS.MSG.illcond); return; }
+        if (!done) { if (!undoCfg) toast('Working out the vibration modes... round ' + job.st.it, '', 120000); setTimeout(step, 0); return; }   // an Undo on show is left alone
+        var r = job.end(); busy = false; busyKind = ''; modesDone(r, from);
+      } catch (err) { if (window.console) console.error(err); fail('The calculation stopped on an unexpected error.'); }
+    }
+    setTimeout(step, 30);
+  }
+  function setModeShape() {
+    var md = ui.modes.list[ui.modeIx], sh = md.shape, i, k;
+    D = new Float32Array(3 * nn);
+    for (i = 0; i < nn; i++) { D[3 * i] = sh[i * ND]; D[3 * i + 1] = sh[i * ND + 1]; D[3 * i + 2] = sh[i * ND + 2]; }
+    for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]); }
+    for (i = 0; i < nn; i++) NT[i] = Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]); TM = 1;
+    animT0 = clock() - 425;   // starts at the full swing, so a paused mode shows its shape
+  }
+
+  /* ---------- touch ---------- */
+  function pos(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  function nPtr() { return Object.keys(ptrs).length; }
+  function two() { var k = Object.keys(ptrs), a = ptrs[k[0]], b = ptrs[k[1]]; return { cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, d: Math.max(1, Math.hypot(a[0] - b[0], a[1] - b[1])) }; }
+  function anchor2() { var t = two(); ui.box = null; gest = { kind: 'two', cx: t.cx, cy: t.cy, d: t.d, moved: true }; }
+  function onDown(e) {
+    if (e.pointerType === 'mouse' && e.button > 2) return;
+    blurVal(); disarmS();
+    if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
+    try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
+    var p = pos(e); ptrs[e.pointerId] = p;
+    if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : (ui.mode === 'select' && ui.sw === 'box') || (ui.mode === 'erase' && ui.rm.way === 'box') ? 'box' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
+    else anchor2();
+    if (e.cancelable) e.preventDefault();
+  }
+  function onMove(e) {
+    if (!(e.pointerId in ptrs) || !gest) return;
+    var p = pos(e); ptrs[e.pointerId] = p;
+    if (gest.kind === 'wait') return;
+    if (gest.kind === 'two') {
+      if (nPtr() < 2) return;
+      var t = two(); cam.ox += t.cx - gest.cx; cam.oy += t.cy - gest.cy; zoomAt(t.cx, t.cy, t.d / gest.d); gest.cx = t.cx; gest.cy = t.cy; gest.d = t.d; draw(); return;
+    }
+    if (gest.kind === 'box') { if (!gest.moved && Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 8) return; gest.moved = true; ui.box = [gest.x0, gest.y0, p[0], p[1]]; draw(); return; }
+    if (!gest.moved) { if (Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 8) return; gest.moved = true; gest.x = p[0]; gest.y = p[1]; return; }
+    var dx = p[0] - gest.x, dy = p[1] - gest.y; gest.x = p[0]; gest.y = p[1];
+    if (gest.kind === 'pan') { cam.ox += dx; cam.oy += dy; cam.auto = false; } else { cam.az -= dx * 0.009; cam.el = clamp(cam.el + dy * 0.009, -1.5, 1.5); }
+    draw();
+  }
+  function onUp(e) {
+    if (!(e.pointerId in ptrs)) return;
+    delete ptrs[e.pointerId];
+    var n = nPtr();
+    if (gest && gest.kind === 'box' && gest.moved && n === 0) { var bx = ui.box; ui.box = null; if (bx && e.type !== 'pointercancel') { if (ui.mode === 'erase') rmBox(bx); else boxSelect(bx); } else draw(); }
+    if (gest && (gest.kind === 'turn' || gest.kind === 'pan' || gest.kind === 'box') && !gest.moved && !gest.btn && n === 0 && e.type !== 'pointercancel' && Date.now() - gest.t < 800) tap(gest.x0, gest.y0);
+    if (n === 0) { gest = null; saveSoon(); }
+    else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
+    else anchor2();
+  }
+  function onWheel(e) { var p = pos(e), dy = +e.deltaY; disarmS(); if (e.cancelable) e.preventDefault(); if (!isFinite(dy)) return; zoomAt(p[0], p[1], Math.exp(-clamp(dy, -200, 200) * 0.0022)); draw(); saveSoon(); }
+  /* the named edge or face at a point of the screen, among those the test accepts: a label first, then an edge close by, then the face under the finger */
+  function regionAt(x, y, ok) {
+    var i, best = null, bd = 24 * 24;
+    for (i = hits.length - 1; i >= 0; i--) { var h = hits[i]; if (x >= h.x0 && x <= h.x1 && y >= h.y0 && y <= h.y1 && ok(h.r)) return h.r; }
+    EX.regions.forEach(function (r) {
+      if (r.type !== 'edge' || !ok(r)) return;
+      for (var q = 0; q < r.segs.length; q += 2) {
+        var a = r.segs[q], b = r.segs[q + 1]; if (!vis(a) || !vis(b)) continue;
+        var ax = sx(a), ay = sy(a), bx = sx(b), by = sy(b), dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 > 0 ? clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1) : 0, d = (x - ax - t * dx) * (x - ax - t * dx) + (y - ay - t * dy) * (y - ay - t * dy);
+        if (d < bd) { bd = d; best = r; }
+      }
+    });
+    /* an edge right under the finger is taken; one that is only near gives way to a face that can be picked there */
+    var face = faceAt(x, y, ok);
+    if (best && (!face || bd < 8 * 8)) return best;
+    return face;
+  }
+  function faceAt(x, y, ok) {
+    var px = Math.floor(x * rs), py = Math.floor(y * rs), i; if (px < 0 || py < 0 || px >= bw || py >= bh) return null;
+    var id = idb[py * bw + px]; if (!id) return null;
+    if (SHELL) { for (i = 0; i < EX.regions.length; i++) { var r = EX.regions[i]; if (r.elems && ok(r) && EX.blocks[id - 1] && FR[EX.blocks[id - 1].e0] === i) return r; } return null; }
+    return id <= EX.regions.length && ok(EX.regions[id - 1]) ? EX.regions[id - 1] : null;
+  }
+  function nearNode(x, y) {
+    var best = -1, bd = 30 * 30;
+    for (var i = 0; i < nn; i++) { var d = (sx(i) - x) * (sx(i) - x) + (sy(i) - y) * (sy(i) - y); if (d < bd && vis(i)) { bd = d; best = i; } }
+    return best;
+  }
+  /* ---------- loads on single nodes, element edges and element faces ---------- */
+  var PK = { n: 'node', e: 'element edge', f: 'element face' };
+  function pickUnit(t) { return t === 'n' ? 'kN' : t === 'e' ? 'kN/m' : SHELL ? 'kPa' : 'MPa'; }
+  function pickFac(t) { return t === 'f' && !SHELL ? 1e6 : 1e3; }
+  function pickText(p) { return (p.t === 'f' ? presText(p.v) : n3(p.v / pickFac(p.t)) + ' ' + pickUnit(p.t)) + (p.d === 'w' ? ' wind' : ''); }
+  function pickKey(p) { var e = FEMSX.pickEnt(EX, p); return e ? e.key : ''; }
+  function nodeAt(n) { var X = EX.model.X; return [X[3 * n], X[3 * n + 1], X[3 * n + 2]]; }
+  /* where a point of the model is on the screen, in CSS pixels */
+  function scr(B, v) { return [cam.ox + cam.s * (v[0] * B.r[0] + v[1] * B.r[1] + v[2] * B.r[2]), cam.oy - cam.s * (v[0] * B.u[0] + v[1] * B.u[1] + v[2] * B.u[2])]; }
+  function edgeHit(x, y) {
+    var best = -1, bd = 22 * 22;
+    for (var q = 0; q < EL.length; q += 2) {
+      var a = EL[q], b = EL[q + 1]; if (!vis(a) && !vis(b)) continue;
+      var ax = sx(a), ay = sy(a), dx = sx(b) - ax, dy = sy(b) - ay, l2 = dx * dx + dy * dy, t = l2 > 0 ? clamp(((x - ax) * dx + (y - ay) * dy) / l2, 0, 1) : 0, ex = ax + t * dx - x, ey = ay + t * dy - y, d = ex * ex + ey * ey;
+      if (d < bd) { bd = d; best = q; }
+    }
+    if (best < 0) return null;
+    var A = nodeAt(EL[best]), Bq = nodeAt(EL[best + 1]);
+    return { t: 'e', at: [(A[0] + Bq[0]) / 2, (A[1] + Bq[1]) / 2, (A[2] + Bq[2]) / 2] };
+  }
+  /* the element face under the finger: the nearest one that is drawn there */
+  function faceHit(x, y) {
+    var B = basis(), d = B.d, px = x * rs, py = y * rs, best = -1, bz = -Infinity, i, k;
+    function inTri(a, b, c) {
+      var ax = XS[a], ay = YS[a], area = (XS[b] - ax) * (YS[c] - ay) - (YS[b] - ay) * (XS[c] - ax); if (!(Math.abs(area) > 1e-9)) return null;
+      var w1 = ((px - ax) * (YS[c] - ay) - (py - ay) * (XS[c] - ax)) / area, w2 = ((XS[b] - ax) * (py - ay) - (YS[b] - ay) * (px - ax)) / area, w0 = 1 - w1 - w2;
+      return w0 >= -1e-6 && w1 >= -1e-6 && w2 >= -1e-6 ? w0 * ZS[a] + w1 * ZS[b] + w2 * ZS[c] : null;
+    }
+    for (i = 0; i < nF; i++) {
+      var o = 4 * i, a = FN[o], b = FN[o + 1], c = FN[o + 2], e = FN[o + 3];
+      if (CL && C[a] > 0 && C[b] > 0 && C[c] > 0 && C[e] > 0) continue;
+      if (!SHELL && !CL) {
+        var ux = W0[3 * c] - W0[3 * a], uy = W0[3 * c + 1] - W0[3 * a + 1], uz = W0[3 * c + 2] - W0[3 * a + 2], vx = W0[3 * e] - W0[3 * b], vy = W0[3 * e + 1] - W0[3 * b + 1], vz = W0[3 * e + 2] - W0[3 * b + 2];
+        if ((uy * vz - uz * vy) * d[0] + (uz * vx - ux * vz) * d[1] + (ux * vy - uy * vx) * d[2] <= 0) continue;
+      }
+      var z = inTri(a, b, c); if (z === null) z = inTri(a, c, e);
+      if (z !== null && z > bz) { bz = z; best = i; }
+    }
+    return best < 0 ? null : faceObj(best, d);
+  }
+  function faceObj(i, d) {
+    var at = [0, 0, 0], k; for (k = 0; k < 4; k++) { var P = nodeAt(FN[4 * i + k]); at[0] += P[0] / 4; at[1] += P[1] / 4; at[2] += P[2] / 4; }
+    var o2 = { t: 'f', at: at };
+    if (SHELL) { var R = FEMS.frame4(FEMS.elemX(EX.model, i, 4)).R; o2.s = R[6] * d[0] + R[7] * d[1] + R[8] * d[2] > 0 ? -1 : 1; }   // it pushes away from the side it was tapped on
+    return o2;
+  }
+  /* a face that the eye sees: not cut away, and on a solid turned towards the eye */
+  function faceShown(i, d) {
+    var a = FN[4 * i], b = FN[4 * i + 1], c = FN[4 * i + 2], e = FN[4 * i + 3];
+    if (CL && C[a] > 0 && C[b] > 0 && C[c] > 0 && C[e] > 0) return false;
+    if (SHELL || CL) return true;
+    var ux = W0[3 * c] - W0[3 * a], uy = W0[3 * c + 1] - W0[3 * a + 1], uz = W0[3 * c + 2] - W0[3 * a + 2], vx = W0[3 * e] - W0[3 * b], vy = W0[3 * e + 1] - W0[3 * b + 1], vz = W0[3 * e + 2] - W0[3 * b + 2];
+    return (uy * vz - uz * vy) * d[0] + (uz * vx - ux * vz) * d[1] + (ux * vy - uy * vx) * d[2] > 0;
+  }
+  /* a box dragged in Select: the nodes, edges or faces that lie fully inside it and can be seen are added */
+  function boxSelect(b) {
+    if (raf) drawNow();
+    var x0 = Math.min(b[0], b[2]), x1 = Math.max(b[0], b[2]), y0 = Math.min(b[1], b[3]), y1 = Math.max(b[1], b[3]), B = basis(), ks = selKeys(), add = 0, i;
+    function inb(n) { var x = sx(n), y = sy(n); return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
+    function put(h) { var k = keyOf(h); if (!k || ks[k]) return; ks[k] = 1; ui.sels[h.t].push(h); add++; }
+    if (ui.sf === 'n') { for (i = 0; i < nn; i++) if (inb(i) && vis(i)) put({ t: 'n', at: nodeAt(i) }); }
+    else if (ui.sf === 'e') {
+      for (i = 0; i < EL.length; i += 2) {
+        var a = EL[i], c = EL[i + 1]; if (!inb(a) || !inb(c) || !(vis(a) || vis(c))) continue;
+        var A = nodeAt(a), Cc = nodeAt(c); put({ t: 'e', at: [(A[0] + Cc[0]) / 2, (A[1] + Cc[1]) / 2, (A[2] + Cc[2]) / 2] });
+      }
+    } else for (i = 0; i < nF; i++) if (inb(FN[4 * i]) && inb(FN[4 * i + 1]) && inb(FN[4 * i + 2]) && inb(FN[4 * i + 3]) && faceShown(i, B.d)) put(faceObj(i, B.d));
+    if (add) toast(selName(ui.sf, add) + ' added. ' + selName(ui.sf, curSel().length) + ' selected now.'); else toast('Nothing new lies fully inside that box. Drag a larger one round the ' + PK[ui.sf].replace('element ', '') + 's you want.');
+    sync(); draw();
+  }
+  function pickHit(x, y) {
+    if (ui.sf === 'n') { var n = nearNode(x, y); return n < 0 ? null : { t: 'n', at: nodeAt(n) }; }
+    return ui.sf === 'e' ? edgeHit(x, y) : faceHit(x, y);
+  }
+  function newPick(h) {
+    var o = { t: h.t, at: h.at, v: h.t === 'f' && !SHELL ? 1e6 : 10e3, d: h.t === 'f' ? 'n' : [0, 0, -1], lv: EX.level };
+    if (h.t === 'f' && SHELL) o.s = h.s || 1;
+    return o;
+  }
+  /* the placed load nearest a point of the screen, within reach of a finger, or -1 */
+  function markNear(x, y) {
+    var B = basis(), best = null, bd = 24 * 24;
+    [[pts(), 1], [psups(), 2]].forEach(function (L) { L[0].forEach(function (p, i) { var q = scr(B, p.at), d = (q[0] - x) * (q[0] - x) + (q[1] - y) * (q[1] - y); if (d < bd - 1e-9) { bd = d; best = { list: L[0], i: i, p: p, what: L[1] }; } }); });
+    return best;
+  }
+  function tap(x, y) {
+    if (raf) drawNow();
+    if (ui.mode === 'select' || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'sel')) {
+      var h = pickHit(x, y);
+      if (!h) { toast('Tap on ' + (ui.sf === 'n' ? 'a node' : ui.sf === 'e' ? 'an element edge' : 'an element face') + ' to select it.'); return; }
+      toggleSel(h); hideToast(); sync(); draw(); return;
+    }
+    if (ui.mode === 'erase' && (pts().length || psups().length)) {
+      var mk = markNear(x, y);
+      if (mk) { erase(mk.what, function () { mk.list.splice(mk.list.indexOf(mk.p), 1); }, (mk.what === 1 ? 'Load' : 'Support') + ' removed from the ' + PK[mk.p.t] + '.'); return; }
+    }
+    if (ui.mode === 'support' || ui.mode === 'load') {
+      var sup = ui.mode === 'support', r = regionAt(x, y, function (q) { return sup ? q.sup.length > 0 : q.loads.length > 0; });
+      if (!r) { toast(sup ? 'Tap one of the named edges or faces to choose how it is held.' : 'Tap one of the named edges or faces to put a load on it.'); return; }
+      ui.sel = r.name; hideToast(); sync(); draw();
+    } else if (ui.mode === 'erase') {
+      var q = regionAt(x, y, carries);
+      if (!q) { if (!undoCfg) toast(!nCarried() ? 'There is nothing left to erase.' : nCarried() === 1 && CFG.g ? 'Only the own weight is left. Tap Remove own weight below.' : 'Tap a named edge or face to remove its load or support.'); return; }
+      var ld = loaded(q);   // a load goes first; a second tap takes the support
+      erase(ld ? 1 : 2, function () { if (ld) CFG.loads = CFG.loads.filter(function (l) { return l.r !== q.name; }); else delete CFG.sup[q.name]; }, (ld ? 'Load' : 'Support') + ' removed from ' + lower(q.name) + '.');
+    } else if (ui.mode === 'result' && ui.result) { ui.probe = nearNode(x, y); draw(); }
+  }
+
+  /* ---------- removing many loads and supports at once: those inside a box, or those on the selection ---------- */
+  function rmCancel() { ui.rm.items = null; ui.rm.src = ''; }
+  function rmKind(x) { return x.k === 'ps' || x.k === 'rs' ? 'sup' : 'load'; }
+  /* what is marked and still there, of the kind chosen on the row */
+  function rmList() {
+    var it = ui.rm.items; if (!it) return [];
+    return it.filter(function (x) {
+      if (ui.rm.what !== 'both' && ui.rm.what !== rmKind(x)) return false;
+      return x.k === 'pl' ? pts().indexOf(x.p) >= 0 : x.k === 'ps' ? psups().indexOf(x.p) >= 0 : x.k === 'rs' ? !!CFG.sup[x.r] : !!(loadOn(x.r) && loadOn(x.r).v);
+    });
+  }
+  function rmWords(L) {
+    var nl = 0, ns = 0; L.forEach(function (x) { if (rmKind(x) === 'sup') ns++; else nl++; });
+    var a = []; if (nl) a.push(grp(nl) + (nl === 1 ? ' load' : ' loads')); if (ns) a.push(grp(ns) + (ns === 1 ? ' support' : ' supports'));
+    return a.join(' and ');
+  }
+  function rmWhatWords() { return ui.rm.what === 'both' ? 'loads or supports' : ui.rm.what === 'sup' ? 'supports' : 'loads'; }
+  function rmSay(where) {
+    var L = rmList();
+    toast(L.length ? rmWords(L) + ' ' + where + '. Press Remove to take ' + (L.length === 1 ? 'it' : 'them') + ' away.' : 'There are no ' + rmWhatWords() + ' ' + where + '.' + (CFG.g && ui.rm.what !== 'sup' ? ' The own weight is removed with its own button.' : ''));
+  }
+  /* the nodes a mark sits on: its node, the ends of its edge or the corners of its face */
+  function markNodes(p) { return FEMSX.pickNodes(entOf(p)); }
+  function rmBox(b) {
+    if (raf) drawNow();
+    var x0 = Math.min(b[0], b[2]), x1 = Math.max(b[0], b[2]), y0 = Math.min(b[1], b[3]), y1 = Math.max(b[1], b[3]), B = basis(), it = [];
+    function inb(x, y) { return x >= x0 && x <= x1 && y >= y0 && y <= y1; }
+    function inN(n) { return inb(sx(n), sy(n)); }
+    function mark(p) { var q = scr(B, p.at), e = entOf(p); if (!inb(q[0], q[1])) return false; if (!e) return true; return e.f !== undefined ? faceShown(e.f, B.d) || e.q.some(vis) : FEMSX.pickNodes(e).some(vis); }
+    pts().forEach(function (p) { if (mark(p)) it.push({ k: 'pl', p: p }); });
+    psups().forEach(function (p) { if (mark(p)) it.push({ k: 'ps', p: p }); });
+    EX.regions.forEach(function (r) {
+      if (!carries(r) || !r.nodes.every(inN) || !r.nodes.some(vis)) return;
+      if (loaded(r)) it.push({ k: 'rl', r: r.name });
+      if (CFG.sup[r.name]) it.push({ k: 'rs', r: r.name });
+    });
+    ui.rm.items = it; ui.rm.src = 'box'; rmSay('lie fully inside the box'); sync(); draw();
+  }
+  function rmSel() {
+    var ks = {}, nE = {}, nFc = {}, any = 0;
+    ['n', 'e', 'f'].forEach(function (t) { ui.sels[t].forEach(function (h) { var k = keyOf(h); if (!k) return; ks[k] = 1; any++; markNodes(h).forEach(function (n) { if (t !== 'f') nE[n] = 1; if (t !== 'e') nFc[n] = 1; }); }); });
+    if (!any) { toast('Nothing is selected for this. Use the Select tool to pick nodes, edges or faces first, by tap or with a box.'); return; }
+    var it = [];
+    pts().forEach(function (p) { if (ks[keyOf(p)]) it.push({ k: 'pl', p: p }); });
+    psups().forEach(function (p) { if (ks[keyOf(p)]) it.push({ k: 'ps', p: p }); });
+    /* a named edge is on the selection when the selected nodes and edges cover all of it, a named face when the selected nodes and faces do */
+    EX.regions.forEach(function (r) {
+      if (!carries(r)) return;
+      var cov = r.type === 'edge' ? nE : nFc; if (!r.nodes.every(function (n) { return cov[n]; })) return;
+      if (loaded(r)) it.push({ k: 'rl', r: r.name });
+      if (CFG.sup[r.name]) it.push({ k: 'rs', r: r.name });
+    });
+    ui.rm.items = it; ui.rm.src = 'sel'; rmSay('are on the selection'); sync(); draw();
+  }
+  function doRm() {
+    var L = rmList(); if (!L.length) { rmCancel(); sync(); draw(); return; }
+    var w = rmWords(L), sup = L.some(function (x) { return rmKind(x) === 'sup'; });
+    var gpl = L.filter(function (x) { return x.k === 'pl'; }).map(function (x) { return x.p; }), gps = L.filter(function (x) { return x.k === 'ps'; }).map(function (x) { return x.p; });
+    var grl = {}, grs = {}; L.forEach(function (x) { if (x.k === 'rl') grl[x.r] = 1; if (x.k === 'rs') grs[x.r] = 1; });
+    erase(sup ? 2 : 1, function () {
+      CFG.pts = pts().filter(function (p) { return gpl.indexOf(p) < 0; });
+      CFG.psup = psups().filter(function (p) { return gps.indexOf(p) < 0; });
+      CFG.loads = CFG.loads.filter(function (l) { return !grl[l.r]; });
+      Object.keys(grs).forEach(function (k) { delete CFG.sup[k]; });
+    }, 'Removed ' + w + '.');
+  }
+  /* what Remove would take, ringed in the load colour */
+  function drawRm(B) {
+    var L = rmList(); if (!L.length) return;
+    ctx.setLineDash([]); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    L.forEach(function (x) {
+      var q;
+      if (x.k === 'pl' || x.k === 'ps') {   // a face is tinted, an edge drawn thick, a node ringed
+        var e = entOf(x.p), ns = FEMSX.pickNodes(e);
+        if (ns.length > 1) {
+          ctx.beginPath(); ns.forEach(function (n, j) { var q2 = scr(B, nodeAt(n)); if (j) ctx.lineTo(q2[0], q2[1]); else ctx.moveTo(q2[0], q2[1]); });
+          if (ns.length > 2) { ctx.closePath(); ctx.globalAlpha = 0.38; ctx.fillStyle = pal.load; ctx.fill(); ctx.globalAlpha = 1; ctx.strokeStyle = pal.load; ctx.lineWidth = 1.4; ctx.stroke(); }
+          else { ctx.globalAlpha = 0.5; ctx.strokeStyle = pal.load; ctx.lineWidth = 8; ctx.stroke(); ctx.globalAlpha = 1; }
+          return;
+        }
+        q = scr(B, x.p.at);
+      }
+      else { var r = region(x.r); if (r && r.type === 'edge' && edgePath(r)) { ctx.globalAlpha = 0.4; ctx.strokeStyle = pal.load; ctx.lineWidth = 10; ctx.stroke(); ctx.globalAlpha = 1; } var sp = spot(r); q = sp ? [sp.x, sp.y] : null; }
+      if (!q) return;
+      ctx.strokeStyle = pal.halo; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(q[0], q[1], 13, 0, 2 * PI); ctx.stroke();
+      ctx.strokeStyle = pal.load; ctx.lineWidth = 2.6; ctx.stroke();
+    });
+  }
+  /* ---------- controls ---------- */
+  function toast(msg, kind, ms, undo) {
+    var t = $('toastS'); if (!ui.on || !t) return; undoCfg = null; t.className = (kind || '') + (undo ? ' act' : ''); t.textContent = '';
+    if (undo) { var a = document.createElement('span'), b = document.createElement('button'); a.textContent = msg; b.id = 'bSUndo'; b.textContent = 'Undo'; t.appendChild(a); t.appendChild(b); undoCfg = undo; }
+    else t.textContent = msg;
+    t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
+  }
+  function hideToast() { clearTimeout(toastTimer); undoCfg = null; var t = $('toastS'); if (t) t.hidden = true; }
+  /* Erase and Clear all can be taken back, one step at a time, for as long as their message is on show.
+     what: 1 a load went, 2 a support went, as for changed(). */
+  function snap() { return JSON.stringify({ sup: CFG.sup, loads: CFG.loads, g: CFG.g, pts: pts(), psup: psups() }); }
+  function erase(what, act, msg) {
+    var u = undoCfg, stack = u && u.id === S.id && u.cfg === CFG ? u.stack : [];
+    stack.push({ s: snap(), what: what }); act(); changed(what); syncInfo();
+    toast(msg, '', 7000, { id: S.id, cfg: CFG, stack: stack });
+  }
+  function undoErase() {
+    var u = undoCfg; if (!u || u.id !== S.id || u.cfg !== CFG || !u.stack.length) { hideToast(); return; }
+    var st = u.stack.pop(), q = JSON.parse(st.s); CFG.sup = q.sup; CFG.loads = q.loads; CFG.g = q.g; CFG.pts = q.pts || []; CFG.psup = q.psup || []; changed(st.what); syncInfo();
+    if (u.stack.length) toast('Brought back.', '', 7000, { id: S.id, cfg: CFG, stack: u.stack }); else toast('Brought back.');
+  }
+  var armS = 0, armSAt = 0;
+  function disarmS() { if (!armS) return; clearTimeout(armS); armS = 0; var b = $('bSClearAll'); b.textContent = 'Clear all'; b.classList.remove('on'); }
+  function newLoad(r, k) {
+    var d = null; EX.def.loads.forEach(function (l) { if (l.r === r.name && l.k === k && l.v) d = l; });
+    var o = { r: r.name, k: k, v: d ? d.v : k === 'p' ? (SHELL ? 10e3 : 10e6) : k === 'f' ? 100e3 : k === 'w' ? 1e3 : k === 'h' ? SEA : 1000e3 };
+    if (k === 'f') o.d = d && d.d ? d.d.slice() : [0, 0, -1];
+    if (k === 'h') o.top = topOf(EX, r);
+    return o;
+  }
+  function setKind(k) {
+    var r = region(ui.sel); if (!r) return;
+    CFG.loads = CFG.loads.filter(function (l) { return l.r !== r.name; });
+    if (k !== 'none' && r.loads.indexOf(k) >= 0) CFG.loads.push(newLoad(r, k));
+    changed(1);
+  }
+  function sync() {
+    if (ui.rg) ui.rg.sync();
+    if (!EX) return;
+    disarmS(); $('bSNoGrav').hidden = !CFG.g;
+    each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
+    $('bSModes').classList.toggle('on', ui.mode === 'modes');
+    ['View', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
+    each('[data-sew]', function (b) { b.classList.toggle('on', b.getAttribute('data-sew') === ui.rm.way); });
+    each('[data-srw]', function (b) { b.classList.toggle('on', b.getAttribute('data-srw') === ui.rm.what); });
+    var rl = rmList(), nsel = ui.sels.n.length + ui.sels.e.length + ui.sels.f.length;
+    $('sEraseHint').textContent = ui.rm.items ? (rl.length ? rmWords(rl) + (ui.rm.src === 'box' ? ' inside the box' : ' on the selection') : 'No ' + rmWhatWords() + ' there') : ui.rm.way === 'box' ? 'Drag a box round the loads and supports to remove.' : 'Tap a named edge or face to remove its load or support.';
+    $('bSRmSel').hidden = !nsel; $('bSRm').hidden = !rl.length; $('bSRm').textContent = 'Remove ' + rmWords(rl); $('bSRmNo').hidden = !ui.rm.items;
+    $('tSMesh').classList.toggle('on', S.mesh);
+    var cl = S.clip, sl = $('clipSPos'), st = clipStep(cl.axis), lo = BX[cl.axis][0], hi = BX[cl.axis][1];
+    $('tSClip').classList.toggle('on', cl.on); $('clipS').hidden = !cl.on || !(ui.mode === 'view' || ui.mode === 'result' || ui.mode === 'modes'); $('hSView').hidden = cl.on;
+    each('[data-cs]', function (b) { var x = +b.getAttribute('data-cs'); b.classList.toggle('on', x === cl.axis); b.disabled = !(BX[x][1] - BX[x][0] > CEPS); });
+    sl.min = lo; sl.max = hi; sl.step = 'any'; sl.value = clipPos(); sl.setAttribute('aria-valuetext', clipText());
+    $('bSClipDn').setAttribute('aria-label', 'Move the plane back ' + trim(st, 4) + ' m'); $('bSClipUp').setAttribute('aria-label', 'Move the plane on ' + trim(st, 4) + ' m');
+    var r = region(ui.sel), h = '';
+    if (ui.mode === 'support') {
+      var ok = ui.pk === 'part' && !!(r && r.sup.length); $('hSSup').hidden = ok || ui.pk !== 'part'; $('selSSup').hidden = !ok; $('supSBtns').hidden = !ok;
+      if (ok) {
+        var cur = CFG.sup[r.name] || 'free';
+        $('selSSup').textContent = r.name;
+        h = '<button class="chip' + (cur === 'free' ? ' on' : '') + '" data-sup="free">Free</button>';
+        r.sup.forEach(function (s) { h += '<button class="chip' + (cur === s.k ? ' on' : '') + '" data-sup="' + esc(s.k) + '">' + esc(s.label) + '</button>'; });
+        $('supSBtns').innerHTML = h;
+      }
+    }
+    if (ui.mode === 'load') {
+      var okL = ui.pk === 'part' && !!(r && r.loads.length), l = okL ? loadOn(r.name) : null, inp = $('loadSVal');
+      $('hSLoad').hidden = okL || ui.pk !== 'part'; $('selSLoad').hidden = !okL; $('kindS').hidden = !okL; $('valSWrap').hidden = !l; $('dirsS').hidden = !(l && l.k === 'f');
+      if (okL) {
+        $('selSLoad').textContent = r.name;
+        h = '<button data-kind="none"' + (l ? '' : ' class="on"') + '>None</button>';
+        r.loads.forEach(function (k) { h += '<button data-kind="' + k + '"' + (l && l.k === k ? ' class="on"' : '') + '>' + KIND[k] + '</button>'; });
+        $('kindS').innerHTML = h;
+      }
+      if (l) {
+        $('loadSUnit').textContent = l.k === 'h' ? 'm, water level' : unitOf(l.k);
+        if (document.activeElement !== inp) showVal(l);
+        if (l.k === 'f') each('[data-ds]', function (b) { var q = b.getAttribute('data-ds'); if (q === 'vec') { b.classList.toggle('on', !!l.dv); return; } var a = +q.charAt(0), sg = q.charAt(1) === '-' ? -1 : 1; b.classList.toggle('on', !l.dv && Math.abs(l.d[a] - sg) < 1e-6); });
+      }
+      var fv = !!(okL && l && l.k === 'f' && l.dv);
+      $('vecS').hidden = !fv;
+      if (fv) { vecInputs('vs', l.dv); $('vsComp').textContent = l.v ? '= ' + compText(l.d, l.v / 1e3, 'kN') : 'Enter a value to see its X, Y and Z parts.'; }
+      $('tSGrav').classList.toggle('on', !!CFG.g);
+    }
+    syncSel();
+    if (ui.result) {
+      var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
+      var su = resUnit('s'), sk = FEMRange.factor('s', su);
+      $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + fmtR(ui.result.maxVm, 's');
+      $('resSField').value = sf.id;
+      $('faceS').hidden = !(SHELL && sf.signed);
+      each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
+      $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
+    }
+    if (ui.modes) {
+      var md = ui.modes.list[ui.modeIx];
+      $('resSMode').textContent = 'Mode ' + (ui.modeIx + 1) + ' of ' + ui.modes.list.length + ': ' + f3(md.f) + ' Hz';
+      $('resSAmp').textContent = 'swing ×' + trim(ui.amp, 2);
+      $('bSPlay').textContent = ui.play ? 'Pause' : 'Play'; $('bSPlay').hidden = calm;
+    }
+    var b = document.querySelector('#top .brand'); if (b && ui.on) b.textContent = EX.title;
+  }
+  /* the load row with the Node, Edge and Face filter, and the direction of a force as a vector */
+  function vecInputs(pre, d) { [0, 1, 2].forEach(function (i) { var el = $(pre + i); if (document.activeElement !== el) el.value = trim(+d[i], 4); }); }
+  function readVec(pre) { return [0, 1, 2].map(function (i) { var v = parseFloat($(pre + i).value); return isFinite(v) ? v : 0; }); }
+  function axisOf(d) { if (!Array.isArray(d)) return ''; var nz = [0, 1, 2].filter(function (i) { return Math.abs(d[i]) > 1e-12; }); return nz.length === 1 ? nz[0] + (d[nz[0]] < 0 ? '-' : '+') : ''; }
+  /* the selection: Node, Edge or Face picked by tap or by box, shared by Support and Load */
+  var ents = new WeakMap();
+  function entOf(p) { var c = ents.get(p); if (c && c.ex === EX) return c.e; var e = FEMSX.pickEnt(EX, p); ents.set(p, { ex: EX, e: e }); return e; }
+  function keyOf(p) { var e = entOf(p); return e ? e.key : ''; }
+  function curSel() { return ui.sels[ui.sf]; }
+  function clearSel() { ui.sels = { n: [], e: [], f: [] }; }
+  function selKeys() { var o = {}; curSel().forEach(function (h) { o[keyOf(h)] = 1; }); return o; }
+  function toggleSel(h) {
+    var k = keyOf(h); if (!k) return 0;
+    var L = ui.sels[h.t], ix = -1; L.forEach(function (q, i) { if (keyOf(q) === k) ix = i; });
+    if (ix >= 0) { L.splice(ix, 1); return -1; }
+    L.push(h); return 1;
+  }
+  function addSel(h) { var ks = selKeys(), k = keyOf(h); if (!k || ks[k]) return 0; ui.sels[h.t].push(h); return 1; }
+  function selName(t, n) { return grp(n) + ' ' + PK[t].replace('element ', '') + (n === 1 ? '' : 's'); }
+  function onSel(list) { var ks = selKeys(), out = []; list.forEach(function (p, i) { if (ks[keyOf(p)]) out.push(i); }); return out; }
+  function selTemplate() { var ix = onSel(pts()); return ix.length ? pts()[ix[0]] : null; }
+  /* puts a load on every selected spot that has none, like the first one that has, then lets fn change each */
+  function applyLoad(fn, quiet) {
+    var tp = selTemplate(), have = {}; pts().forEach(function (p) { have[keyOf(p)] = p; });
+    curSel().forEach(function (h) {
+      var k = keyOf(h), p = have[k];
+      if (!p) { p = newPick(h); if (tp) { p.v = tp.v; p.d = Array.isArray(tp.d) ? tp.d.slice() : tp.d; if (tp.vec) p.vec = true; if (tp.wd) p.wd = tp.wd.slice(); } pts().push(p); have[k] = p; }
+      if (fn) fn(p);
+    });
+    if (!quiet) changed(1);
+  }
+  function selSupKind() { var ix = onSel(psups()), L = curSel(); if (!L.length || ix.length !== L.length) return ix.length ? '' : 'free'; var k = psups()[ix[0]].k; return ix.every(function (i) { return psups()[i].k === k; }) ? k : ''; }
+  function setSelSup(k) {
+    var ks = selKeys(), keep = psups().filter(function (p) { return !ks[keyOf(p)]; });
+    if (k !== 'free') curSel().forEach(function (h) { keep.push({ t: h.t, at: h.at.slice(), k: k, lv: EX.level }); });
+    CFG.psup = keep; changed(2);
+  }
+  function selLine() {
+    var L = curSel(); if (!L.length) return '';
+    if (L.length > 1) return selName(ui.sf, L.length) + ' selected';
+    var p = L[0]; return (p.t === 'n' ? 'Node' : p.t === 'e' ? 'Element edge' : 'Element face') + ' at x ' + f3(p.at[0]) + ', y ' + f3(p.at[1]) + ', z ' + f3(p.at[2]) + ' m';
+  }
+  function selHint() { return ui.sw === 'box' && ui.mode === 'select' ? 'Drag a box. The ' + PK[ui.sf].replace('element ', '') + 's that lie fully inside it are added.' : 'Tap ' + (ui.sf === 'n' ? 'nodes' : ui.sf === 'e' ? 'element edges' : 'element faces') + ' to select them. Tap one again to drop it.'; }
+  function syncSel() {
+    var L = curSel(), n = L.length, sm = ui.pk === 'sel';
+    each('[data-pk]', function (b) { b.classList.toggle('on', b.getAttribute('data-pk') === ui.pk); });
+    each('[data-sf]', function (b) { b.classList.toggle('on', b.getAttribute('data-sf') === ui.sf); });
+    each('[data-sw]', function (b) { b.classList.toggle('on', b.getAttribute('data-sw') === ui.sw); });
+    each('.selF', function (b) { b.hidden = ui.mode !== 'select' && !sm; });
+    each('.selC', function (b) { b.hidden = ui.mode !== 'select' && !sm; b.textContent = n ? selLine() : selHint(); b.className = 'selC ' + (n ? 'resmax' : 'hint'); });
+    each('.selClr', function (b) { b.hidden = !n || (ui.mode !== 'select' && !sm); });
+    if (ui.mode === 'support') {
+      $('psupBtns').hidden = !sm || !n;
+      if (sm && n) {
+        var cur = selSupKind(), h = '<button class="chip' + (cur === 'free' ? ' on' : '') + '" data-psup="free">Free</button>';
+        Object.keys(SUPK).forEach(function (k) { if (k === 'pin' && !SHELL) return; h += '<button class="chip' + (cur === k ? ' on' : '') + '" data-psup="' + k + '">' + SUPK[k] + '</button>'; });
+        $('psupBtns').innerHTML = h;
+      }
+    }
+    if (ui.mode !== 'load') return;
+    var p = sm && n ? selTemplate() : null;
+    $('kindP').hidden = !sm || !n;
+    if (sm && n) $('kindP').innerHTML = '<button data-pkind="none"' + (p ? '' : ' class="on"') + '>None</button><button data-pkind="load"' + (p ? ' class="on"' : '') + '>' + (ui.sf === 'n' ? 'Point force' : ui.sf === 'e' ? 'Line load' : 'Pressure') + '</button>';
+    $('valPWrap').hidden = !p; $('dirsP').hidden = !p;
+    var wm = !!(p && p.d === 'w'), vm = !!(p && (wm || (Array.isArray(p.d) && (p.vec || !axisOf(p.d)))));
+    $('vecP').hidden = !vm; $('windP').hidden = !wm;
+    if (!p) return;
+    $('pickSUnit').textContent = pickUnit(p.t);
+    var inp = $('pickSVal'); if (document.activeElement !== inp) inp.value = p.v ? String(+(p.v / pickFac(p.t)).toPrecision(6)) : '';
+    var ax = vm ? '' : axisOf(p.d);
+    each('[data-pd]', function (b) { var q = b.getAttribute('data-pd'); b.classList.toggle('on', q === 'n' ? p.d === 'n' : q === 'w' ? wm : q === 'vec' ? vm && !wm : q === ax); if (q === 'n' || q === 'w') b.hidden = p.t !== 'f'; });
+    $('bPFlip').hidden = !(p.t === 'f' && SHELL && p.d === 'n');
+    $('pvLbl').textContent = wm ? 'Wind blows along' : 'Direction';
+    if (vm) {
+      var dv = wm ? p.wd : p.d; vecInputs('pv', dv);
+      $('pvComp').textContent = wm ? windText() : p.v ? '= ' + compText(p.d, p.v / pickFac(p.t), pickUnit(p.t)) : 'Enter a value to see its X, Y and Z parts.';
+    }
+    if (wm) { var wv = $('windV'); if (document.activeElement !== wv) wv.value = p.v ? trim(Math.sqrt(2 * p.v / RHO_AIR), 3) : ''; }
+  }
+  var RHO_AIR = 1.225;
+  /* how many of the selected faces the wind reaches */
+  function windText() {
+    var ix = onSel(pts()), hit = 0, all = 0;
+    ix.forEach(function (i) { var p = pts()[i], e = entOf(p); if (!e || p.d !== 'w') return; all++; if (FEMSX.windOn(EX, p, e).f > 1e-12) hit++; });
+    if (all === 1) return hit ? 'The face looks into the wind.' : 'The face looks away from the wind, so it takes none.';
+    return hit === all ? 'The wind reaches all ' + selName('f', all) + '.' : 'The wind reaches ' + hit + ' of the ' + selName('f', all) + '. The rest look away from it.';
+  }
+  function showVal(l) { var v = shown(l); $('loadSVal').value = l.k !== 'h' && !l.v ? '' : String(+(+v).toPrecision(6)); }
+  function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
+  function closeSheets() { $('backdrop').hidden = true; $('modelS').hidden = true; $('detailsS').hidden = true; if (paused) { paused = false; draw(); } }
+  function countLine() {
+    var ne = EX.model.conn.length / (SHELL ? 4 : 8);
+    return grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';
+  }
+  function syncSheet() {
+    var h = '';
+    FEMSX.LIST.forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
+    $('exSList').innerHTML = h;
+    $('exSSub').textContent = EX.sub + '. ' + EX.text;
+    each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
+    $('meshSInfo').textContent = countLine() + '.';
+    h = '';
+    CFG.mats.forEach(function (m, i) { if (m.t !== undefined) h += '<label class="field"><span>' + esc(m.name) + ' thickness</span><input data-mat="t' + i + '" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m.t * 1e3).toPrecision(6)) + '"><span class="u">mm</span></label>'; });
+    var m0 = CFG.mats[0];
+    h += '<label class="field"><span>Elastic modulus E</span><input data-mat="E" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.E / 1e9).toPrecision(6)) + '"><span class="u">GPa</span></label>' +
+      '<label class="field"><span>Poisson ratio</span><input data-mat="nu" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.nu.toPrecision(4)) + '"><span class="u"></span></label>' +
+      '<label class="field"><span>Density (for Modes and weight)</span><input data-mat="rho" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.rho.toPrecision(6)) + '"><span class="u">kg/m&sup3;</span></label>';
+    $('matS').innerHTML = h;
+    $('bSReset').disabled = sameAsStart();
+  }
+  function syncInfo() { $('meshSInfo').textContent = countLine() + '.'; $('bSReset').disabled = sameAsStart(); }
+  function setMat(key, val, box) {
+    var v = parseFloat(val), ok = false, m0 = CFG.mats[0], cur, msg = 'That value is outside what this model can use.';
+    if (key.charAt(0) === 't') {
+      var m = CFG.mats[+key.slice(1)], top = tMax(EX) * 1e3; cur = m ? +(m.t * 1e3).toPrecision(6) : '';
+      if (m && isFinite(v) && v >= 0.1 && v <= top) { m.t = v / 1e3; ok = true; } else msg = 'The thickness must be between 0.1 and ' + grp(top) + ' mm here. Thicker than that, it is a solid and not a shell.';
+    }
+    else if (key === 'E') { cur = +(m0.E / 1e9).toPrecision(6); if (isFinite(v) && v >= 0.001 && v <= 10000) { CFG.mats.forEach(function (q) { q.E = v * 1e9; }); ok = true; } }
+    else if (key === 'nu') { cur = +m0.nu.toPrecision(4); msg = 'The Poisson ratio must be between 0 and 0.49.'; if (isFinite(v) && v >= 0 && v <= 0.49) { CFG.mats.forEach(function (q) { q.nu = v; }); ok = true; } }
+    else if (key === 'rho') { cur = +m0.rho.toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { CFG.mats.forEach(function (q) { q.rho = v; }); ok = true; } }
+    if (!ok) { toast(msg, 'warn', 5000); if (box) box.value = cur; return; }   // the box goes back to the value in use
+    var was = ui.mode === 'result' && !!ui.result;
+    changed(2); syncInfo(); if (was) solve();
+  }
+  function where(n) { var X = EX.model.X; if (!(n >= 0)) return 'no single point'; return 'x ' + f3(X[3 * n]) + ', y ' + f3(X[3 * n + 1]) + ', z ' + f3(X[3 * n + 2]) + ' m'; }
+  var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
+    '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
+  function details() {
+    var r = ui.result, h = '', c = r.checks || [];
+    warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
+    var su = resUnit('s'), sk = FEMRange.factor('s', su);
+    h += '<p>Largest movement</p><div class="big">' + fmtR(r.maxU, 'u') + '</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
+    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(r.maxVm, 's') + '</div><p>at ' + where(r.maxVmAt) + (SHELL ? ', the worse of the two faces of the plate' : '') + '. Tap a point of the picture to read its values.</p>';
+    h += '<h3>Stress components</h3><table><tr><th>' + su + '</th><th>Lowest</th><th>Highest</th></tr>';
+    FS.forEach(function (f) {
+      if (!f.signed) return;
+      var z = r.field.zero(f.id), q = z ? null : r.field.get(f.id, S.face);
+      h += '<tr' + (f.id === S.field ? ' class="cur"' : '') + '><td>' + f.name + '</td><td>' + (q ? FEMRange.num(q.lo * sk) : '0') + '</td><td>' + (q ? FEMRange.num(q.hi * sk) : 'cannot arise') + '</td></tr>';
+    });
+    h += '</table><p>&sigma; is a normal stress, plus in tension, and &tau; a shear stress, both in the x, y and z axes of the picture. &sigma;1 and &sigma;3 are the largest and smallest principal stresses' +
+      (SHELL ? '. For a plate or shell they are given on its ' + faceName() + ' (pick the face beside the list), and the principal stresses are the two in the surface: a thin wall carries no stress square to its faces, which is also why some components cannot arise in a flat plate.' : ', the normal stresses on the faces that carry no shear.') + '</p>';
+    h += '<h3>Check against theory</h3>';
+    if (c.length) {
+      h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
+      c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
+      h += '</table><p>' + esc(EX.text) + '</p>';
+    } else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in the example menu brings it back.</p>';
+    h += '<h3>Loads and supports in balance</h3><table><tr><th>Direction</th><th>Load kN</th><th>Carried by supports kN</th></tr>';
+    for (var i = 0; i < 3; i++) h += '<tr><td>' + AX[i] + '</td><td>' + f3(r.load[i] / 1e3) + '</td><td>' + f3(-r.react[i] / 1e3) + '</td></tr>';
+    h += '</table>';
+    if (CFG.loads.some(function (l) { return l.k === 'q' && l.v; })) {   // a torque has no net force, so its balance is shown as moments
+      var X = EX.model.X, ML = [0, 0, 0], MR = [0, 0, 0], n, a, b2;
+      for (n = 0; n < nn; n++) for (a = 0; a < 3; a++) {
+        var j = (a + 1) % 3, k2 = (a + 2) % 3, o = n * ND;
+        ML[a] += X[3 * n + j] * r.F[o + k2] - X[3 * n + k2] * r.F[o + j] + (SHELL ? r.F[o + 3 + a] : 0);
+        MR[a] += X[3 * n + j] * r.R[o + k2] - X[3 * n + k2] * r.R[o + j] + (SHELL ? r.R[o + 3 + a] : 0);
+      }
+      h += '<table><tr><th>About</th><th>Moment of the loads kN·m</th><th>Carried by supports kN·m</th></tr>';
+      for (b2 = 0; b2 < 3; b2++) h += '<tr><td>' + AX[b2] + '</td><td>' + f3(ML[b2] / 1e3) + '</td><td>' + f3(-MR[b2] / 1e3) + '</td></tr>';
+      h += '</table><p>Moments are taken about the origin of the axes.</p>';
+    }
+    if (CFG.g) h += '<p>Own weight is a load here: density × thickness or volume × 9.81 m/s².</p>';
+    h += '<h3>The calculation</h3><p>' + countLine() + ', solved in ' + grp(r.ms) + ' ms on this device. ' + (SHELL ? 'Each node moves three ways and turns three ways. The element bends, shears and stretches (MITC4 with extra in-plane shapes).' : 'Each node moves three ways. The element has extra bending shapes inside, so one layer of bricks can bend without locking.') + '</p>';
+    $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + LIMITS;
+  }
+  function modeDetails() {
+    var m = ui.modes, h = '', refs = m.refs;
+    h += '<p>' + (m.list.length) + ' vibration modes with the supports as they are set. The loads play no part.' + (m.nRigid ? ' ' + m.nRigid + (m.nRigid === 1 ? ' more way to move without bending was left out' : ' more ways to move without bending were left out') + ', because the model is not fully held.' : '') + (EX.regions.some(function (q) { return CFG.sup[q.name] === 'sym'; }) ? ' A side held as a symmetry plane lets through only the modes that mirror across it, so the whole structure has more modes than this list.' : '') + (m.converged ? '' : ' The last modes had not fully settled when the work limit was reached, so treat them as rough.') + '</p>';
+    h += '<table><tr><th>Mode</th><th>Frequency Hz</th>' + (refs ? '<th>Theory Hz</th><th>Diff.</th>' : '') + '<th>Peak 1/&radic;kg</th><th>Modal mass</th></tr>';
+    m.list.forEach(function (q, i) {
+      var d = refs && refs[i] ? (q.f - refs[i]) / refs[i] : 0;
+      h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mode="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td>' + (refs ? '<td>' + (refs[i] ? f3(refs[i]) : '') + '</td><td>' + (refs[i] ? (d >= 0 ? '+' : '&minus;') + Math.abs(d * 100).toFixed(1) + '%' : '') + '</td>' : '') + '<td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mgen / m.mass) + ' %</td></tr>';
+    });
+    h += '</table><p><b>Peak</b> is the largest movement of the mode shape once it is scaled to unit modal mass (&phi;&#7488;M&phi; = 1), the scaling FE programs usually report. The color bar runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the total mass. A mode has no size of its own, so neither value is a deflection.</p><p>Tap a row to see that mode. Total mass ' + grp(m.mass) + ' kg, from the density and the ' + (SHELL ? 'thickness' : 'volume') + '. The modes are dry: water in or around the structure is not counted, and it would lower the frequencies.</p>';
+    if (m.list.length < 20) h += '<button class="btn" id="bSMore">Work out 20 modes</button>';
+    $('detSTitle').textContent = 'Vibration modes'; $('detSBody').innerHTML = h + LIMITS;
+  }
+
+  var ICON = {
+    view: '<svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/></svg>',
+    support: '<svg viewBox="0 0 24 24"><path d="M12 5l6 10H6z"/><path d="M4 19h16"/></svg>',
+    load: '<svg viewBox="0 0 24 24"><path d="M12 3v14"/><path d="m6 12 6 6 6-6"/><path d="M5 21h14"/></svg>',
+    select: '<svg viewBox="0 0 24 24"><path d="M4 4h3M11 4h2M4 4v3M4 11v2M4 17v3h3"/><path d="M10 10l10 3.5-4.2 1.6L14 19.5z"/></svg>',
+    erase: '<svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>',
+    modes: '<svg viewBox="0 0 24 24"><path d="M2 12c2.5-8 5-8 7.5 0s5 8 7.5 0 3.5-5 5-3"/></svg>',
+    solve: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
+    fit: '<svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg>',
+    menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
+  };
+  /* the 2D menu's own examples, so that every menu offers the same list */
+  function selRow(way) {
+    return '<div class="seg selF" role="group" aria-label="What to select"><button data-sf="n">Node</button><button data-sf="e">Edge</button><button data-sf="f">Face</button></div>' +
+      (way ? '<div class="seg" role="group" aria-label="How to select"><button data-sw="tap">Tap</button><button data-sw="box">Box</button></div>' : '') +
+      '<span class="selC hint"></span><button class="chip selClr">Clear selection</button>';
+  }
+  function vecRow(id, pre) { return '<div id="' + id + '" class="crow" hidden><span class="hint" id="' + pre + 'Lbl">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="' + pre + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="' + pre + 'Comp"></span></div>'; }
+  function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + esc(b.getAttribute('data-ex')) + '">' + esc(b.textContent) + '</button>'; }); return h; }
+  function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
+  function mount() {
+    var app = $('app'), top = $('top');
+    stage = $('stage');
+    add(top, '<button id="bSBack" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
+      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="Examples and values">' + ICON.menu + '</button>', $('bUndo'));
+    add(stage, '<canvas id="cvS" role="img" aria-label="3D view of the example. Drag to turn, two fingers to move and zoom, tap a named edge or face to pick it."></canvas><canvas id="ovS" aria-hidden="true"></canvas>', $('toast'));
+    add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
+    var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
+    add(app, '<section id="optsS">' +
+      '<div id="oSView" class="orow"><span class="hint" id="hSView">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="tSClip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
+      '<div id="clipS" class="crow" hidden><div class="seg" role="group" aria-label="The plane cuts across this axis"><button data-cs="0">X</button><button data-cs="1">Y</button><button data-cs="2">Z</button></div>' +
+      '<button id="bSFlip" class="chip" aria-label="Show the other side of the cut">Flip</button>' +
+      '<div class="cpos"><button id="bSClipDn" class="cstep">&#8722;</button><input id="clipSPos" type="range" aria-label="Where the section plane sits"><button id="bSClipUp" class="cstep">+</button></div></div>' +
+      '<div id="oSSelect" class="orow" hidden>' + selRow(true) + '</div>' +
+      '<div id="oSSupport" class="orow" hidden><div class="seg" role="group" aria-label="What to hold"><button data-pk="part">Named part</button><button data-pk="sel">Selection</button></div>' + selRow(false) + '<div class="btnsS" id="psupBtns" hidden></div><span class="hint" id="hSSup">Tap a named edge or face to choose how it is held.</span><span class="resmax" id="selSSup" hidden></span><div class="btnsS" id="supSBtns" hidden></div></div>' +
+      '<div id="oSLoad" class="orow" hidden><div class="seg" id="pkS" role="group" aria-label="What to load"><button data-pk="part">Named part</button><button data-pk="sel">Selection</button></div><span class="hint" id="hSLoad">Tap a named edge or face to put a load on it.</span><span class="resmax" id="selSLoad" hidden></span><div class="seg" id="kindS" hidden></div>' +
+      '<label class="val" id="valSWrap" hidden><input id="loadSVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadSUnit"></span></label>' +
+      '<div class="dirs" id="dirsS" hidden>' + dirs + '<button class="chip" data-ds="vec" aria-label="Along a vector you type">Vector</button></div>' + vecRow('vecS', 'vs') +
+      selRow(false) + '<div class="seg" id="kindP" hidden></div>' +
+      '<label class="val" id="valPWrap" hidden><input id="pickSVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="pickSUnit"></span></label>' +
+      '<div class="dirs" id="dirsP" hidden><button class="chip" data-pd="n" aria-label="At right angles to the face">Normal</button><button class="chip" id="bPFlip" aria-label="Push from the other side">Other side</button><button class="chip" data-pd="w" aria-label="Wind: pushes only on the faces that look into it">Wind</button>' + dirs.replace(/data-ds=/g, 'data-pd=') + '<button class="chip" data-pd="vec" aria-label="Along a vector you type">Vector</button></div>' + vecRow('vecP', 'pv') +
+      '<div id="windP" class="crow" hidden><label class="val"><span class="hint">Wind speed</span><input id="windV" type="number" inputmode="decimal" step="any" min="0" aria-label="Wind speed"><span>m/s</span></label><span class="hint">p = ½ · 1.225 · V&sup2;</span></div>' +
+      '<button id="tSGrav" class="chip">Own weight</button></div>' +
+      '<div id="oSErase" class="orow" hidden>' +
+      '<div class="seg" role="group" aria-label="How to erase"><button data-sew="tap">Tap</button><button data-sew="box">Box</button></div>' +
+      '<div class="seg" role="group" aria-label="What to remove"><button data-srw="load">Loads</button><button data-srw="sup">Supports</button><button data-srw="both">Both</button></div>' +
+      '<span class="hint" id="sEraseHint">Tap a named edge or face to remove its load or support.</span>' +
+      '<button id="bSRmSel" class="chip" hidden>On the selection</button><button id="bSRm" class="chip danger" hidden></button><button id="bSRmNo" class="chip" hidden>Cancel</button><button id="bSNoGrav" class="chip" hidden>Remove own weight</button><button id="bSClearAll" class="chip danger">Clear all</button></div>' +
+      '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><select id="resSField" class="rfield" aria-label="Result to show">' +
+      FS.map(function (f) { return '<option value="' + f.id + '">' + f.menu + '</option>'; }).join('') + '</select>' +
+      '<div class="seg" id="faceS" role="group" aria-label="Face of the plate" hidden>' + FACES.map(function (q) { return '<button data-face="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
+      '<button id="bSReplay" class="chip">Replay</button><button id="rgSRangeBtn" class="chip" hidden>Range</button><button id="bSDetails" class="chip">Details</button></div>' + FEMRange.rowHtml('rgS') +
+      '<div id="oSModes" class="orow" hidden><div class="stepper"><button id="bSModePrev" aria-label="Previous mode">&#8249;</button><span id="resSMode" class="wS"></span><button id="bSModeNext" aria-label="Next mode">&#8250;</button></div>' +
+      '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button></div>' +
+      '</section><nav id="toolsS">' +
+      '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="select">' + ICON.select + '<span>Select</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button><button data-ms="erase">' + ICON.erase + '<span>Erase</span></button>' +
+      '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
+    add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
+      '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
+      '<h3>Examples</h3><div class="btnrow" id="exS2">' + ex2Html() + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D floater</button>' : '') + '</div>' +
+      '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+      '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
+      '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
+      '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li></ol>' +
+      '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
+      LIMITS + '</div>' +
+      '<div id="detailsS" class="sheet" hidden><div class="head"><h2 id="detSTitle">Results</h2><button class="btn" data-xs>Done</button></div><div id="detSBody"></div></div>');
+    var exRow = document.querySelector('#menu .btnrow');
+    if (exRow) {
+      var h = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
+      FEMSX.LIST.forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(exRow.parentNode, h + '</div>', exRow.nextSibling);
+    }
+    var m3 = $('model3'), row3 = m3 && (m3.querySelector('#ex3List') || m3.querySelector('.btnrow'));   // the floater's sheet lists the eight as well
+    if (row3) {
+      var h3 = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
+      FEMSX.LIST.forEach(function (x) { h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(m3, h3 + '</div>', row3.nextSibling);
+    }
+    cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
+  }
+  function pickExample(id) {
+    if (id === 'floater') { close(); if (window.FEMSketch3D) window.FEMSketch3D.open(); return; }
+    if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
+    cancelJob(); if (undoCfg) hideToast();
+    S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
+    ui.dropped = 0; clearSel(); remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
+    if (ui.dropped) toast(droppedText(), 'warn', 7000);
+  }
+  function droppedText() { return (ui.dropped === 1 ? 'A load on one element edge or face was' : ui.dropped + ' loads on element edges or faces were') + ' taken off, because the mesh changed and that edge or face is no longer there. Point forces moved to the nearest node.'; }
+  function setLevel(lv) {
+    if (lv === S.level) return;
+    var was = ui.mode === 'result' && !!ui.result;
+    cancelJob(); if (undoCfg) hideToast();
+    S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
+    ui.dropped = 0; clearSel(); remodel(); save(); sync(); syncSheet(); drawNow();
+    if (ui.dropped) toast(droppedText(), 'warn', 7000);
+    if (was) solve();
+  }
+  function on(id, ev, fn) { $(id).addEventListener(ev, fn); }
+  function bind() {
+    cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
+    cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
+    on('bSBack', 'click', close);
+    each('[data-exo]', function (b) { b.addEventListener('click', function () { $('backdrop').click(); open(b.getAttribute('data-exo') || undefined); }); });
+    on('bSFit', 'click', function () { disarmS(); homeView(); fitView(); draw(); saveSoon(); });
+    on('bSMenu', 'click', function () { disarmS(); syncSheet(); openSheet('modelS'); });
+    on('bSExamples', 'click', function () { syncSheet(); openSheet('modelS'); });
+    $('backdrop').addEventListener('click', closeSheets);
+    each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });
+    each('#toolsS button[data-ms]', function (b) { b.addEventListener('click', function () { blurVal(); setMode(b.getAttribute('data-ms')); }); });
+    on('bSSolve', 'click', solve);
+    on('bSModes', 'click', function () { blurVal(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
+    on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
+    /* the section plane */
+    function clipped(now) { setClip(); save(); sync(); if (now) drawNow(); else draw(); }
+    on('tSClip', 'click', function () { var c = S.clip; c.on = !c.on; if (c.on) c.sgn = basis().d[c.axis] >= 0 ? 1 : -1; clipped(); resizeSoon(); });   // the half towards you is taken away
+    each('[data-cs]', function (b) { b.addEventListener('click', function () {
+      var c = S.clip, a = +b.getAttribute('data-cs'); if (a === c.axis || !(BX[a][1] - BX[a][0] > CEPS)) return;
+      c.axis = a; c.f = 0.5; c.sgn = basis().d[a] >= 0 ? 1 : -1; clipped();
+    }); });
+    on('clipSPos', 'input', function () { var v = parseFloat(this.value), a = S.clip.axis, lo = BX[a][0], hi = BX[a][1]; if (!isFinite(v) || !(hi > lo)) return; S.clip.f = clamp((v - lo) / (hi - lo), 0, 1); setClip(); this.setAttribute('aria-valuetext', clipText()); draw(); saveSoon(); });
+    [['bSClipDn', -1], ['bSClipUp', 1]].forEach(function (p) { on(p[0], 'click', function () {
+      var c = S.clip, a = c.axis, lo = BX[a][0], hi = BX[a][1], st = clipStep(a); if (!(hi > lo)) return;
+      var v = Math.round((clipPos() + st * p[1]) / st) * st; c.f = clamp((v - lo) / (hi - lo), 0, 1); clipped();
+    }); });
+    on('bSFlip', 'click', function () { S.clip.sgn = -S.clip.sgn; clipped(); });
+    on('supSBtns', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-sup]') : null, r = region(ui.sel); if (!b || !r) return;
+      var k = b.getAttribute('data-sup'); if (k === 'free') delete CFG.sup[r.name]; else if (FEMSX.supportOf(r, k)) CFG.sup[r.name] = k;
+      changed(2);
+    });
+    on('kindS', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-kind]') : null; if (b) { blurVal(); setKind(b.getAttribute('data-kind')); } });
+    var inp = $('loadSVal');
+    inp.addEventListener('input', function () {
+      var l = loadOn(ui.sel), v = parseFloat(inp.value); if (!l) return;
+      if (l.k === 'h') { if (!isFinite(v)) return; if (Math.abs(v) > HMAX) { v = v < 0 ? -HMAX : HMAX; toast('The water level is kept within ' + grp(HMAX) + ' m.', 'warn'); } l.top = v; }
+      else { if (isFinite(v) && v > VMAX) { v = VMAX; toast('The largest value this box takes is ' + grp(VMAX) + ' ' + unitOf(l.k) + '.', 'warn'); } l.v = isFinite(v) && v > 0 ? v * factor(l.k) : 0; }
+      changed(1);
+    });
+    /* when the typing is over the box shows what the model took */
+    inp.addEventListener('change', function () { var l = loadOn(ui.sel); if (l) showVal(l); });
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') inp.blur(); });
+    each('[data-ds]', function (b) { b.addEventListener('click', function () {
+      var l = loadOn(ui.sel); if (!l || l.k !== 'f') return;
+      var q = b.getAttribute('data-ds'), d = [0, 0, 0];
+      if (q === 'vec') { if (!l.dv) l.dv = l.d.map(function (v) { return +v.toFixed(4); }); changed(1); return; }
+      d[+q.charAt(0)] = q.charAt(1) === '-' ? -1 : 1; l.d = d; delete l.dv; changed(1);
+    }); });
+    var ZERO = 'A direction of (0, 0, 0) points nowhere, so the load keeps the direction it had.';
+    /* a direction typed as a vector: taken once it points somewhere; (0, 0, 0) is refused */
+    function vecBox(pre, get, put) {
+      [0, 1, 2].forEach(function (i) {
+        var el = $(pre + i);
+        el.addEventListener('input', function () { var d = readVec(pre); if (!get()) return; if (vecOk(d)) { put(d); changed(1); } else $(pre + 'Comp').textContent = 'Give the vector at least one value that is not 0.'; });
+        el.addEventListener('change', function () { var g = get(); if (!g) return; if (!vecOk(readVec(pre))) toast(ZERO, 'warn', 5000); [0, 1, 2].forEach(function (j) { $(pre + j).value = trim(+g[j], 4); }); sync(); });
+        el.addEventListener('keydown', function (e) { if (e.key === 'Enter') el.blur(); });
+      });
+    }
+    vecBox('vs', function () { var l = loadOn(ui.sel); return l && l.k === 'f' && l.dv ? l.dv : null; }, function (d) { var l = loadOn(ui.sel); l.dv = d; l.d = unitV(d); });
+    function tp() { return ui.pk === 'sel' && curSel().length ? selTemplate() : null; }
+    vecBox('pv', function () { var p = tp(); return !p ? null : p.d === 'w' ? p.wd : Array.isArray(p.d) ? p.d : null; }, function (d) { var w = tp().d === 'w'; applyLoad(function (p) { if (w) { if (p.t === 'f') { p.d = 'w'; p.wd = d.slice(); } } else { p.d = d.slice(); p.vec = true; delete p.wd; } }, true); });
+    each('[data-pk]', function (b) { b.addEventListener('click', function () { blurVal(); ui.pk = b.getAttribute('data-pk'); hideToast(); sync(); draw(); }); });
+    each('[data-sf]', function (b) { b.addEventListener('click', function () { blurVal(); ui.sf = b.getAttribute('data-sf'); hideToast(); sync(); draw(); }); });
+    each('[data-sw]', function (b) { b.addEventListener('click', function () { blurVal(); ui.sw = b.getAttribute('data-sw'); toast(ui.sw === 'box' ? 'Drag a box to select. Two fingers still move and zoom.' : 'Tap to select. Drag to turn the model.'); sync(); draw(); }); });
+    each('.selClr', function (b) { b.addEventListener('click', function () { blurVal(); clearSel(); toast('Selection cleared.'); sync(); draw(); }); });
+    on('psupBtns', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-psup]') : null; if (!b || !curSel().length) return;
+      var k = b.getAttribute('data-psup'), n = curSel().length; setSelSup(k);
+      toast(k === 'free' ? (n === 1 ? 'The ' + PK[ui.sf].replace('element ', '') + ' is free now.' : 'The ' + selName(ui.sf, n) + ' are free now.') : SUPK[k] + ' on ' + selName(ui.sf, n) + '.');
+    });
+    on('kindP', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-pkind]') : null; if (!b || !curSel().length) return;
+      if (b.getAttribute('data-pkind') === 'none') { var ks = selKeys(); CFG.pts = pts().filter(function (p) { return !ks[keyOf(p)]; }); changed(1); }
+      else if (!selTemplate()) { applyLoad(null); toast('Load put on ' + selName(ui.sf, curSel().length) + '. Set its value and direction below.'); }
+    });
+    var pin = $('pickSVal');
+    pin.addEventListener('input', function () {
+      var p = tp(), v = parseFloat(pin.value); if (!p) return;
+      if (isFinite(v) && v > VMAX) { v = VMAX; toast('The largest value this box takes is ' + grp(VMAX) + ' ' + pickUnit(p.t) + '.', 'warn'); }
+      var val = isFinite(v) && v > 0 ? v * pickFac(p.t) : 0; applyLoad(function (q) { q.v = val; });
+    });
+    pin.addEventListener('change', function () { var p = tp(); if (p) pin.value = p.v ? String(+(p.v / pickFac(p.t)).toPrecision(6)) : ''; });
+    pin.addEventListener('keydown', function (e) { if (e.key === 'Enter') pin.blur(); });
+    var wv = $('windV');
+    wv.addEventListener('input', function () { var p = tp(), V = parseFloat(wv.value); if (!p) return; var pr = isFinite(V) && V > 0 ? 0.5 * RHO_AIR * V * V : 0; if (pr > VMAX * pickFac('f')) { pr = VMAX * pickFac('f'); toast('That wind is stronger than this box takes.', 'warn'); } applyLoad(function (q) { q.v = pr; }); });
+    wv.addEventListener('change', function () { sync(); });
+    wv.addEventListener('keydown', function (e) { if (e.key === 'Enter') wv.blur(); });
+    each('[data-pd]', function (b) { b.addEventListener('click', function () {
+      var p0 = tp(); if (!p0) return;
+      var q = b.getAttribute('data-pd'), d = [0, 0, 0];
+      if ((q === 'n' || q === 'w') && p0.t !== 'f') return;
+      if (q === 'vec') { var e0 = entOf(p0); d = p0.d === 'w' ? p0.wd.slice() : Array.isArray(p0.d) ? p0.d.slice() : (e0 ? FEMSX.pickDir(EX, p0, e0) : [0, 0, -1]).map(function (v) { return +v.toFixed(4); }); }
+      else if (q !== 'n' && q !== 'w') d[+q.charAt(0)] = q.charAt(1) === '-' ? -1 : 1;
+      var wd = p0.wd ? p0.wd.slice() : Array.isArray(p0.d) ? p0.d.slice() : [1, 0, 0];
+      applyLoad(function (p) {
+        if (q === 'n') { p.d = 'n'; delete p.vec; delete p.wd; if (SHELL && !p.s) p.s = 1; }
+        else if (q === 'w') { p.d = 'w'; p.wd = wd.slice(); delete p.vec; }
+        else { p.d = d.slice(); delete p.wd; if (q === 'vec') p.vec = true; else delete p.vec; }
+      });
+      if (q === 'w') toast('Wind on the selected faces. It pushes only on those that look into it. Set where it blows below.');
+    }); });
+    on('bPFlip', 'click', function () { if (!tp()) return; applyLoad(function (p) { if (p.d === 'n') p.s = p.s === -1 ? 1 : -1; }); toast('It now pushes from the other side of the faces.'); });
+    on('bSClearAll', 'click', function () {
+      if (!nCarried()) { disarmS(); toast('Nothing to clear.'); return; }
+      if (!armS) { this.textContent = 'Tap again to clear'; this.classList.add('on'); armSAt = Date.now(); armS = setTimeout(disarmS, 3500); return; }
+      if (Date.now() - armSAt < 400) return;   // a double tap is one tap made twice, not a yes
+      disarmS(); erase(2, function () { CFG.sup = {}; CFG.loads = []; CFG.g = 0; CFG.pts = []; CFG.psup = []; }, 'All supports and loads removed.');
+    });
+    each('[data-sew]', function (b) { b.addEventListener('click', function () { ui.rm.way = b.getAttribute('data-sew'); rmCancel(); sync(); draw(); toast(ui.rm.way === 'box' ? 'Drag a box: the loads and supports fully inside it are marked, and Remove takes them away. Two fingers still turn and zoom.' : 'Tap a named edge or face, or a mark, to remove it.'); }); });
+    each('[data-srw]', function (b) { b.addEventListener('click', function () { ui.rm.what = b.getAttribute('data-srw'); sync(); draw(); }); });
+    on('bSRmSel', 'click', rmSel);
+    on('bSRm', 'click', doRm);
+    on('bSRmNo', 'click', function () { rmCancel(); sync(); draw(); toast('Nothing was removed.'); });
+    on('bSNoGrav', 'click', function () { if (CFG.g) erase(1, function () { CFG.g = 0; }, 'Own weight removed.'); });
+    on('toastS', 'click', function (e) { if (e.target && e.target.id === 'bSUndo') undoErase(); });
+    on('tSGrav', 'click', function () { CFG.g = CFG.g ? 0 : 1; toast(CFG.g ? 'The weight of the structure is now a load.' : 'The weight of the structure is no longer a load.'); changed(1); });
+    $('resSField').addEventListener('change', function () {
+      var f = fieldOf(this.value), why = f.signed && ui.result ? ui.result.field.zero(f.id) : '';
+      if (why) { this.value = S.field; toast(why, 'warn', 7000); return; }   // a stress this model cannot have: say why, and keep the picture
+      S.field = f.id; setField(false); save(); sync(); draw();
+    });
+    each('[data-face]', function (b) { b.addEventListener('click', function () { S.face = +b.getAttribute('data-face'); setField(false); save(); sync(); draw(); }); });
+    ui.rg = FEMRange.control('rgS', {
+      field: function () { return ui.mode === 'result' && ui.result ? fieldOf(S.field) : null; },
+      data: function () { return dataOf(fieldOf(S.field)); },
+      unit: resUnit, setUnit: function (kd, u) { if (kd === 'u') S.unitU = u; else S.unitS = u; },
+      ranges: function () { return ui.ranges; },
+      apply: function () { setField(false); save(); sync(); draw(); },
+      toast: function (m) { toast(m, 'warn'); }
+    });
+    on('bSScaleDown', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
+    on('bSScaleUp', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
+    on('bSReplay', 'click', replay);
+    on('bSDetails', 'click', function () { if (ui.result) { details(); openSheet('detailsS'); } });
+    function stepMode(d) { var n = ui.modes.list.length; ui.modeIx = (ui.modeIx + n + d) % n; setModeShape(); sync(); draw(); }
+    on('bSModePrev', 'click', function () { if (ui.modes) stepMode(-1); });
+    on('bSModeNext', 'click', function () { if (ui.modes) stepMode(1); });
+    on('bSAmpDown', 'click', function () { ui.amp = AMPS[Math.max(0, AMPS.indexOf(ui.amp) - 1)]; sync(); draw(); });
+    on('bSAmpUp', 'click', function () { ui.amp = AMPS[Math.min(AMPS.length - 1, AMPS.indexOf(ui.amp) + 1)]; sync(); draw(); });
+    on('bSPlay', 'click', function () { ui.play = !ui.play; if (ui.play) animT0 = clock() - 425; sync(); draw(); });
+    on('bSModeList', 'click', function () { if (ui.modes) { modeDetails(); openSheet('detailsS'); } });
+    on('detSBody', 'click', function (e) {
+      var t = e.target.closest ? e.target.closest('[data-mode]') : null;
+      if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
+      if (e.target.id === 'bSMore') { closeSheets(); runModes(20); }   // the list in hand stays until the longer one is ready
+    });
+    on('exS2', 'click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-exs],[data-ex2]') : null; if (!b) return;
+      if (b.hasAttribute('data-exs')) { closeSheets(); pickExample(b.getAttribute('data-exs')); return; }
+      close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2'));   // a 2D example opens on the 2D screen
+    });
+    on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
+    each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
+    on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });
+    on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
+    on('bSReset', 'click', function () {
+      var was = ui.mode === 'result' && !!ui.result;
+      S.cfg[S.id] = null; CFG = S.cfg[S.id] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (was) solve(); else toast('The starting set-up is back.');
+    });
+    window.addEventListener('resize', resize);
+    if (window.ResizeObserver) new ResizeObserver(function () { resize(); }).observe(stage);
+    if (window.matchMedia) {
+      var mq = window.matchMedia('(prefers-color-scheme: dark)'), f = function () { palette(); draw(); };
+      if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f);
+    }
+  }
+  function resize() {
+    if (!ui.on) return;
+    var r = stage.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height); if (w < 2 || h < 2) return;
+    try { var cs = window.getComputedStyle($('optsS')); insL = Math.max(0, (parseFloat(cs.paddingLeft) || 10) - 10); insR = Math.max(0, (parseFloat(cs.paddingRight) || 10) - 10); } catch (e) { insL = insR = 0; }
+    var dpr = window.devicePixelRatio || 1, d = clamp(Math.sqrt(MAXPIX / (w * h)), 0.75, clamp(dpr, 1, 2)), o = clamp(dpr, 1, 3);
+    if (w === cw && h === ch && d === rs && o === os && img) return;
+    /* a turned phone or a new window size fits the model again, unless the view was zoomed or moved by hand */
+    var refit = !cam.fitted || (cam.auto && (Math.abs(w - cw) > 40 || Math.abs(h - ch) > 80));
+    if (cw && !refit) { cam.ox += (w - cw) / 2; cam.oy += (h - ch) / 2; }
+    cw = w; ch = h; rs = d; os = o; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
+    cv.width = bw; cv.height = bh; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
+    img = rctx.createImageData(bw, bh); zb = new Float32Array(bw * bh); idb = new Int16Array(bw * bh); em = new Uint8Array(bw * bh);
+    if (refit) fitView();
+    drawNow();   // a canvas is wiped when its size changes, so draw at once
+  }
+  function open(id) {
+    if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
+    if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; EX = null; camSaved = false; }
+    if (ui.on) return;
+    if (!EX) { ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.mode = 'view'; remodel(); if (!camSaved) homeView(); camSaved = true; cam.fitted = false; }
+    ui.on = true; $('app').classList.add('m3s');
+    var b = document.querySelector('#top .brand'); if (b) brand0 = b.textContent;
+    S.open = true; save(); sync(); resize(); draw();
+    resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
+  }
+  function close() {
+    if (!ui.on) return;
+    cancelJob(); hideToast(); closeSheets();
+    ui.on = false; $('app').classList.remove('m3s');
+    var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
+    S.open = false; save();
+    try { if (hashId() && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the link keeps its ending */ }
+    try { window.dispatchEvent(new Event('resize')); } catch (e2) { /* the 2D app sizes itself on the next resize */ }
+    try { if (window.FEMSketch && window.FEMSketch.resume) window.FEMSketch.resume(); } catch (e3) { /* a playing 2D mode starts again on its next tap */ }
+  }
+  /* a link that names an example keeps naming the one that is shown */
+  function setHash(id) { try { if (hashId() && hashId() !== id && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search + '#' + id); } catch (e) { /* the link keeps its ending */ } }
+  /* a link that ends in #plate, #tank and so on opens that example */
+  function hashId() { var h = (location.hash || '').replace(/^#/, '').toLowerCase(); return FEMSX.LIST.some(function (x) { return x.id === h; }) ? h : ''; }
+  function init() {
+    palette(); load(); mount(); bind();
+    try { calm = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { calm = false; }
+    var h = hashId(), floater = window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on;
+    if (h) open(h); else if (S.open && !floater) open(); else if (S.open) { S.open = false; save(); }
+    window.addEventListener('hashchange', function () { var q = hashId(); if (q && (!ui.on || q !== S.id)) open(q); });
+  }
+  try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
+  catch (err) { if (window.console) console.error(err); }
+  window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
+    example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
+    labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; } };
+})();

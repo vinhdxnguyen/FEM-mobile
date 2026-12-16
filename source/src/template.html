@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FEM Sketch</title>
+<meta name="description" content="FEM Sketch is a touch app for simple finite element analysis of 2D frames. You sketch lines and circles with a finger, the app straightens them, then you tap points to add supports (fixed, clamp, roller) and loads (point load, surface load) and press Solve. It shows the original shape with the deformed shape in colour, the largest displacement and the support reactions, and can colour the members by stress instead: von Mises, the principal stresses, or the components σxx and τxy along the member. Modes computes the natural frequencies and shows each vibration mode shape moving. Also called a beam and frame calculator or structural sketch solver.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="FEM Sketch">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#171b22" media="(prefers-color-scheme: dark)">
+<!--HEAD_EXTRA-->
+<style>
+/*CSS*/
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div class="brand">FEM Sketch</div>
+    <div class="grow"></div>
+    <button id="bUndo" class="ib" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button id="bRedo" class="ib" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <button id="bFit" class="ib" aria-label="Fit drawing to screen"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>
+    <button id="bMenu" class="ib" aria-label="Menu and settings"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </header>
+  <main id="stage">
+    <canvas id="cv"></canvas>
+    <div id="toast" hidden><span id="toastText"></span><button id="toastBtn" hidden></button></div>
+    <div id="fit" hidden><div id="fitText"></div><div id="fitBtns"></div></div>
+  </main>
+  <section id="opts">
+    <div id="oDraw" class="orow">
+      <span class="hint">Draw with one finger. Use two fingers to move and zoom.</span>
+      <button id="tSnap" class="chip">Grid snap</button>
+    </div>
+    <div id="oSelect" class="orow" hidden>
+      <div class="seg" role="group" aria-label="What to select"><button data-sel="point">Point</button><button data-sel="member">Member</button><button data-sel="span">Span</button></div>
+      <div class="seg" role="group" aria-label="How to select"><button data-way="tap">Tap</button><button data-way="box">Box</button></div>
+      <span class="hint" id="selTxt"></span><button id="bSelClr" class="chip">Clear selection</button>
+    </div>
+    <div id="oSupport" class="orow" hidden>
+      <button class="chip" data-sup="pin">Fixed (pin)</button>
+      <button class="chip" data-sup="clamp">Clamp</button>
+      <button class="chip" data-sup="rollerY">Roller</button>
+      <button class="chip" data-sup="rollerX">Side roller</button>
+      <button id="bSupSel" class="chip" hidden></button>
+    </div>
+    <div id="oLoad" class="orow" hidden>
+      <div class="seg"><button data-kind="point">Point load</button><button data-kind="surface">Surface load</button></div>
+      <label class="val"><input id="loadVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadUnit">kN</span></label>
+      <div class="dirs" id="dirs">
+        <button class="chip" data-dir="down" aria-label="Down">&#8595;</button>
+        <button class="chip" data-dir="up" aria-label="Up">&#8593;</button>
+        <button class="chip" data-dir="right" aria-label="Right">&#8594;</button>
+        <button class="chip" data-dir="left" aria-label="Left">&#8592;</button>
+        <button class="chip" data-dir="ccw" data-for="point" aria-label="Moment, anticlockwise">&#8634;</button>
+        <button class="chip" data-dir="cw" data-for="point" aria-label="Moment, clockwise">&#8635;</button>
+        <button class="chip" data-dir="normal" data-for="surface" aria-label="Square to the member">&#10178;</button>
+        <button class="chip" data-dir="vec" aria-label="Along a direction vector of your own">Vector</button>
+      </div>
+      <div class="seg" id="pick2" role="group" aria-label="What a tap loads"><button data-pick="member">Whole member</button><button data-pick="span">One span</button></div>
+      <button id="bLoadSel" class="chip" hidden></button>
+    </div>
+    <div id="vec2" class="orow" hidden><span class="hint">Direction</span><label class="val vec"><span>x</span><input id="v2x" type="number" inputmode="decimal" step="any" aria-label="Direction vector x"></label><label class="val vec"><span>y</span><input id="v2y" type="number" inputmode="decimal" step="any" aria-label="Direction vector y"></label><span class="hint" id="v2Comp"></span></div>
+    <div id="oErase" class="orow" hidden>
+      <div class="seg" role="group" aria-label="How to erase"><button data-ew="tap">Tap</button><button data-ew="box">Box</button></div>
+      <div class="seg" role="group" aria-label="What to remove"><button data-rw="load">Loads</button><button data-rw="sup">Supports</button><button data-rw="both">Both</button></div>
+      <span class="hint" id="eraseHint">Tap a line, circle, support or load to remove it.</span>
+      <button id="bRmSel" class="chip" hidden>On the selection</button>
+      <button id="bRm" class="chip danger" hidden></button><button id="bRmNo" class="chip" hidden>Cancel</button>
+      <button id="bClearAll" class="chip danger">Clear all</button>
+    </div>
+    <div id="oResult" class="orow" hidden>
+      <select id="resField" class="rfield" aria-label="Result to show"></select>
+      <span class="resmax" id="resMax"></span>
+      <div class="stepper"><button id="bScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resScale"></span><button id="bScaleUp" aria-label="Larger deformation">+</button></div>
+      <button id="bReplay" class="chip">Replay</button>
+      <button id="rgRangeBtn" class="chip" hidden>Range</button>
+      <button id="bDetails" class="chip">Details</button>
+    </div>
+    <div id="oModes" class="orow" hidden>
+      <div class="stepper"><button id="bModePrev" aria-label="Previous mode">&#8249;</button><span id="modeLab" class="wide"></span><button id="bModeNext" aria-label="Next mode">&#8250;</button></div>
+      <span class="resmax" id="modeFreq"></span>
+      <div class="stepper"><button id="bAmpDown" aria-label="Smaller movement">&#8722;</button><span id="modeAmp"></span><button id="bAmpUp" aria-label="Larger movement">+</button></div>
+      <button id="bPlay" class="chip">Pause</button>
+      <button id="bModeList" class="chip">All modes</button>
+    </div>
+  </section>
+  <nav id="tools">
+    <button data-mode="draw"><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/></svg><span>Draw</span></button>
+    <button data-mode="select"><svg viewBox="0 0 24 24"><path d="M4 4h3M11 4h2M4 4v3M4 11v2M4 17v3h3"/><path d="M10 10l10 3.5-4.2 1.6L14 19.5z"/></svg><span>Select</span></button>
+    <button data-mode="support"><svg viewBox="0 0 24 24"><path d="M12 5l6 10H6z"/><path d="M4 19h16"/></svg><span>Support</span></button>
+    <button data-mode="load"><svg viewBox="0 0 24 24"><path d="M12 3v14"/><path d="m6 12 6 6 6-6"/><path d="M5 21h14"/></svg><span>Load</span></button>
+    <button data-mode="erase"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg><span>Erase</span></button>
+    <button id="bSolve"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg><span>Solve</span></button>
+    <button id="bModes"><svg viewBox="0 0 24 24"><path d="M2 12c2.5-9 5-9 7.5 0s5 9 7.5 0 3.5-6 5-2"/></svg><span>Modes</span></button>
+  </nav>
+</div>
+<div id="backdrop" hidden></div>
+<div id="menu" class="sheet" hidden>
+  <div class="head"><h2>FEM Sketch</h2><button class="btn" data-close>Done</button></div>
+  <h3>How to use</h3>
+  <ol>
+    <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
+    <li><b>Select</b> (optional): pick Point, Member or Span, then tap them one by one or drag a box round them. A box takes only what lies fully inside it, and a second tap drops one again.</li>
+    <li><b>Support</b>: pick a type, then tap a point on the structure, or press Put on to place it on every selected point.</li>
+    <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on.</li>
+    <li><b>Erase</b>: tap a line, support or load to remove it. Choose Box and drag a box round many, or press On the selection, then pick Loads, Supports or Both and press Remove. Undo brings them back.</li>
+    <li><b>Solve</b> shows the original shape in grey and the deformed shape in colour. The list beside the result picks what the colour shows: the movement, or a stress in the members.</li>
+    <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. It uses the density below and ignores the loads. It also works with no supports.</li>
+  </ol>
+  <h3>Examples</h3>
+  <div class="btnrow">
+    <button class="btn" data-ex="cantilever">Cantilever</button>
+    <button class="btn" data-ex="portal">Portal frame</button>
+    <button class="btn" data-ex="ring">Ring</button>
+  </div>
+  <h3>Material and section (all members)</h3>
+  <label class="field"><span>Preset</span><select id="preset"></select></label>
+  <label class="field"><span>Elastic modulus E</span><input id="inE" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>
+  <label class="field"><span>Area A</span><input id="inA" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm&sup2;</span></label>
+  <label class="field"><span>Second moment I</span><input id="inI" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm&#8308;</span></label>
+  <label class="field"><span>Section depth h (for stresses)</span><input id="inH" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm</span></label>
+  <label class="field"><span>Density (for Modes)</span><input id="inRho" type="number" inputmode="decimal" step="any" min="0"><span class="u">kg/m&sup3;</span></label>
+  <h3>Drawing</h3>
+  <label class="switch"><span>Ask before straightening a shape</span><input id="swAsk" type="checkbox"></label>
+  <label class="switch"><span>Snap to grid</span><input id="swSnap" type="checkbox"></label>
+  <label class="field"><span>Grid size</span><select id="selGrid"><option value="0.1">0.1 m</option><option value="0.25">0.25 m</option><option value="0.5">0.5 m</option><option value="1">1 m</option></select></label>
+  <div id="offBox" hidden>
+    <h3>Use it offline</h3>
+    <p>On an iPhone, open this page in Safari, tap Share, then Add to Home Screen. On Android, use Install app or Add to Home screen in the browser menu. Open it once from the new icon while you still have a connection.</p>
+    <p id="offState"></p>
+  </div>
+  <h3>What the model assumes</h3>
+  <p>Every line, arc and circle is a beam that can stretch and bend (a 2D frame), joined rigidly wherever pieces touch or cross. Lengths are in metres, loads in kN and kN/m, displacements in mm. A surface load is spread evenly along the member you tap. Small displacements, elastic material.</p>
+  <p>Stresses are beam stresses: axial force over area and bending moment over section modulus at the outer fibres, with the section depth above and a section the same above and below its centre, and the shear force spread evenly over the area. They are given in each member&rsquo;s own axes, x along it and y across it: &sigma;xx and &tau;xy, with von Mises and the principal stresses from them. &sigma;yy, &sigma;zz, &tau;yz and &tau;zx are zero in a 2D frame, and picking one says why. Stresses are in MPa.</p>
+  <p>Vibration modes count only the members' own mass (density times area) and move in the plane of the sketch. They use slender-beam theory, with no shear deformation or rotary inertia, so short, deep members come out somewhat too high.</p>
+  <h3>Start again</h3>
+  <button class="btn danger" id="bClear">Clear the whole sketch</button>
+</div>
+<div id="details" class="sheet" hidden>
+  <div class="head"><h2 id="detTitle">Results</h2><button class="btn" data-close>Done</button></div>
+  <div id="detBody"></div>
+</div>
+<script>
+/*JS*/
+</script>
+</body>
+</html>

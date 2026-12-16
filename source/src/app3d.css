@@ -1,0 +1,45 @@
+/* FEM Sketch 3D: the ready-made floater. Added on top of the 2D app's styles. */
+#cv3{position:absolute;top:0;left:0;width:100%;height:100%;display:none;touch-action:none}
+#ov3{position:absolute;top:0;left:0;width:100%;height:100%;display:none;pointer-events:none}
+#app.m3d #cv3,#app.m3d #ov3{display:block}
+#app.m3d #cv{visibility:hidden}
+#app.m3d #opts,#app.m3d #tools,#app.m3d #toast,#app.m3d #fit,#app.m3d #bUndo,#app.m3d #bRedo,#app.m3d #bFit,#app.m3d #bMenu,#app.m3d #b3Open{display:none!important}
+#app:not(.m3d) #opts3,#app:not(.m3d) #tools3,#app:not(.m3d) #b3Back,#app:not(.m3d) #b3Fit,#app:not(.m3d) #b3Menu{display:none!important}
+.c3{min-height:36px;padding:0 11px;margin-right:2px;font-weight:600}
+#opts3{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--line);padding:8px 10px;padding-left:calc(10px + env(safe-area-inset-left,0px));padding-right:calc(10px + env(safe-area-inset-right,0px))}
+#tools3{flex:0 0 auto;display:flex;gap:2px;background:var(--panel);border-top:1px solid var(--line);padding:6px;padding-bottom:calc(6px + env(safe-area-inset-bottom,0px));padding-left:calc(6px + env(safe-area-inset-left,0px));padding-right:calc(6px + env(safe-area-inset-right,0px))}
+#tools3 button{flex:1 1 0;min-width:0;min-height:54px;border:0;background:transparent;color:var(--muted);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;padding:0}
+#tools3 button.on{color:var(--accent);background:var(--accent-soft)}
+#tools3 svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#tools3 #b3Solve{background:var(--accent);color:var(--on-accent);font-weight:600}
+#tools3 #b3Solve svg{fill:currentColor;stroke:none}
+/* the message sits under the header and above any open sheet */
+#toast3{position:fixed;top:calc(62px + env(safe-area-inset-top,0px));left:10px;right:10px;margin:0 auto;max-width:440px;background:rgba(17,24,39,.94);color:#fff;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.3;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:30;pointer-events:none}
+#toast3.warn{background:#92400e}
+#toast3.act{display:flex;align-items:center;gap:10px;pointer-events:auto}
+#toast3.act span{flex:1 1 auto}
+#toast3 button{pointer-events:auto;flex:0 0 auto;border:0;background:rgba(255,255,255,.18);color:#fff;border-radius:8px;min-height:44px;padding:0 14px;font-size:14px}
+#opts3 .stepper span.w3{min-width:118px}
+#opts3 .dirs .chip{min-width:46px;font-size:14.5px;padding:0 8px}
+.sheet .tag3{display:inline-block;font-size:11.5px;border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-left:6px;color:var(--muted);white-space:nowrap}
+.sheet .tag3.a{color:var(--accent);border-color:var(--accent)}
+.sheet ul.l3{margin:6px 0;padding-left:18px;font-size:14px;color:var(--muted)}
+.sheet ul.l3 li{margin:3px 0}
+.sheet .field .name3{flex:1 1 auto}
+/* a sticky box is placed from the inside of the sheet's padding, so it is pulled up by that padding to sit at the very top */
+#model3 .btn.cur{border-color:var(--accent);color:var(--accent);font-weight:600}
+#model3 .head,#details3 .head{position:sticky;top:-14px;z-index:1;margin:-14px -16px 4px;padding:14px 16px 8px;background:var(--panel);border-radius:16px 16px 0 0}
+#opts3 #res3Where{flex:0 0 auto}
+/* the section plane's own row: axis, position, side */
+#opts3 .crow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:6px}
+#opts3 .crow[hidden]{display:none}
+#opts3 .crow .seg button{min-width:44px}
+#opts3 .cpos{display:flex;flex:1 1 260px;align-items:center;gap:4px;min-width:0}
+#opts3 .cstep{flex:0 0 auto;width:44px;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font-size:20px;line-height:1;padding:0}
+#opts3 #clip3Pos{flex:1 1 auto;min-width:0;height:40px;margin:0;accent-color:var(--accent)}
+#opts3 #h3Clip{flex:1 1 100%}
+.sheet .g3{display:flex;width:100%;margin:4px 0 6px}
+.sheet .g3 button{flex:1 1 0;min-width:0;padding:4px 4px;font-size:13px;line-height:1.15;white-space:normal}
+.sheet .field[hidden],.sheet #own3[hidden],.sheet #in3Inside[hidden]{display:none}
+@media (max-width:359px){#top{padding-left:calc(8px + env(safe-area-inset-left,0px))}#top .ib{width:38px}.c3{padding:0 8px}}
+@media (orientation:landscape) and (max-height:500px){#opts3{padding-top:4px;padding-bottom:4px}#tools3{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools3 button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
