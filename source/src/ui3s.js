@@ -34,7 +34,7 @@
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
   var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
   var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
-  var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, hits = [];
+  var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, bgJob = null, workTick = 0, hits = [];
   var ghost = null, ghostKey = '', insL = 0, insR = 0;
   var C = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
   var ptrs = {}, gest = null, placed = [], camSaved = false, undoCfg = null;
@@ -288,10 +288,12 @@
       LV.push(q);
     });
   }
-  function unknowns() { var bc = FEMSX.conditions(EX, CFG), n = 0; for (var i = 0; i < bc.fix.length; i++) if (!bc.fix[i]) n++; return n; }
+  function unknowns() { var bc = FEMSX.conditions(EX, CFG, true), n = 0; for (var i = 0; i < bc.fix.length; i++) if (!bc.fix[i]) n++; return n; }
   /* 1 a load changed, 2 a support or a value of the model changed: the result goes, and with 2 the vibration modes too */
   /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
-  function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; hideToast(); }
+  function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; endBg(true); hideToast(); }
+  /* the job on the second thread is over (stop: end it now, which also ends its worker) */
+  function endBg(stop) { var j = bgJob; bgJob = null; clearInterval(workTick); workTick = 0; if (stop && j) j.stop(); }
   function changed(what) {
     rmCancel();
     if (undoCfg) hideToast();   // the Undo on show was for the set-up before this change
@@ -769,6 +771,9 @@
     var r;
     try { r = FEMSX.run(EX, CFG); }
     catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
+    return solved(r);
+  }
+  function solved(r) {
     if (!r.ok) {
       var water = r.error === 'noload' && CFG.loads.some(function (l) { return l.k === 'h' && l.v; });
       toast(water ? 'The water level is at or below the lowest point of that surface, so the water presses on nothing. Raise the level.' : r.msg, 'warn', 6000); return false;
@@ -778,11 +783,38 @@
     var w = warnings(); if (w.length) toast(w[0] + ' See Details.', 'warn', 7000); else if (!fell) hideToast();
     return true;
   }
+  /* The second thread (bg.js), where this browser has one. The screen then stays alive during the work, which can be stopped. */
+  function bgOn() { return typeof FEMBG !== 'undefined' && !!FEMBG && FEMBG.can(); }
+  /* the message of a job on the second thread: what it is doing, how long it has been at it, and a Stop button */
+  function watch(head) {
+    var t0 = clock(), note = '';
+    function show() { if (undoCfg) return; var s = Math.round((clock() - t0) / 1000); working(head + (note ? ' ' + note : '') + (s >= 3 ? ' (' + s + ' s)' : '')); }   // an Undo on show is left alone
+    clearInterval(workTick); workTick = setInterval(show, 1000); show();
+    return function (p) {
+      if (p.round !== undefined) note = 'round ' + p.round;
+      else if (p.stage === 1) note = 'setting up';
+      else if (p.stage === 2) note = p.value > 0 ? Math.min(99, Math.floor(100 * p.value)) + ' %' : 'working';
+      else if (p.stage === 3) note = 'step ' + grp(Math.round(p.value));
+      show();
+    };
+  }
   function solve() {
     blurVal(); if (busy && busyKind === 'solve') return;
     cancelJob();   // Solve pressed while the vibration modes are being worked out: the modes give way
-    busy = true; busyKind = 'solve'; var my = ++jobNo; toast('Solving ' + grp(unknowns()) + ' unknowns...', '', 20000);
-    setTimeout(function () { if (my !== jobNo) return; busy = false; busyKind = ''; solveNow(); }, 30);
+    busy = true; busyKind = 'solve'; var my = ++jobNo, head = 'Solving ' + grp(unknowns()) + ' unknowns...';
+    function here() { toast(head, '', 20000); setTimeout(function () { if (my !== jobNo) return; busy = false; busyKind = ''; solveNow(); }, 30); }   // on the screen's own thread
+    if (!bgOn()) { here(); return; }
+    var prog = null, job = FEMSX.runBg(EX, CFG, FEMBG, function (err, r) {
+      if (my !== jobNo) return;
+      endBg();
+      if (err && err.nostart) { here(); return; }
+      if (err && err.stopped) { busy = false; busyKind = ''; hideToast(); return; }
+      busy = false; busyKind = '';
+      if (err) { if (window.console) console.error(err.thrown || err.error); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return; }
+      solved(r);
+    }, function (p) { if (my === jobNo && prog) prog(p); });
+    if (!job) { here(); return; }
+    bgJob = job; prog = watch(head);
   }
   function resizeSoon() { if (window.requestAnimationFrame) window.requestAnimationFrame(resize); else resize(); }
   function setMode(m) {
@@ -814,9 +846,9 @@
   function runModes(want) {
     blurVal(); if (busy) return;
     if (want) ui.want = want;
-    busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode;
-    toast('Working out the vibration modes...', '', 120000);
+    busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode, head = 'Working out the vibration modes...';
     function fail(msg) { busy = false; busyKind = ''; toast(msg, 'warn', 6000); }
+    function here() { toast(head, '', 120000); setTimeout(step, 30); }   // on the screen's own thread, in short steps
     function step() {
       if (my !== jobNo) return;
       var done;
@@ -828,7 +860,18 @@
         var r = job.end(); busy = false; busyKind = ''; modesDone(r, from);
       } catch (err) { if (window.console) console.error(err); fail('The calculation stopped on an unexpected error.'); }
     }
-    setTimeout(step, 30);
+    if (!bgOn()) { here(); return; }
+    var prog = null, bj = FEMSX.modesBg(EX, CFG, askFor(), FEMBG, function (err, r) {
+      if (my !== jobNo) return;
+      endBg();
+      if (err && err.nostart) { here(); return; }
+      if (err && err.stopped) { busy = false; busyKind = ''; hideToast(); return; }
+      if (err) { if (window.console) console.error(err.thrown || err.error); fail('The calculation stopped on an unexpected error.'); return; }
+      if (!r.ok) { fail(r.msg); return; }
+      busy = false; busyKind = ''; modesDone(r, from);
+    }, function (p) { if (my === jobNo && prog) prog(p); });
+    if (!bj) { here(); return; }
+    bgJob = bj; prog = watch(head);
   }
   function setModeShape() {
     var md = ui.modes.list[ui.modeIx], sh = md.shape, i, k;
@@ -1111,6 +1154,18 @@
     t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms || 3600);
   }
   function hideToast() { clearTimeout(toastTimer); undoCfg = null; var t = $('toastS'); if (t) t.hidden = true; }
+  /* The message of a job that can be stopped. Later calls change only the words, so a finger on its Stop button is not lost. */
+  function working(msg) {
+    var t = $('toastS'); if (!ui.on || !t) return;
+    var s = t.firstChild;
+    if (t.hidden || t.className !== 'act work' || !s || s.nodeType !== 1) {
+      undoCfg = null; t.className = 'act work'; t.textContent = '';
+      s = document.createElement('span'); var b = document.createElement('button'); b.id = 'bSStop'; b.textContent = 'Stop'; t.appendChild(s); t.appendChild(b);
+      t.hidden = false;
+    }
+    if (s.textContent !== msg) s.textContent = msg;
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 30000);   // the watch renews it every second while the job runs
+  }
   /* Erase and Clear all can be taken back, one step at a time, for as long as their message is on show.
      what: 1 a load went, 2 a support went, as for changed(). */
   function snap() { return JSON.stringify({ sup: CFG.sup, loads: CFG.loads, g: CFG.g, pts: pts(), psup: psups() }); }
@@ -1603,7 +1658,10 @@
     on('bSRm', 'click', doRm);
     on('bSRmNo', 'click', function () { rmCancel(); sync(); draw(); toast('Nothing was removed.'); });
     on('bSNoGrav', 'click', function () { if (CFG.g) erase(1, function () { CFG.g = 0; }, 'Own weight removed.'); });
-    on('toastS', 'click', function (e) { if (e.target && e.target.id === 'bSUndo') undoErase(); });
+    on('toastS', 'click', function (e) {
+      if (e.target && e.target.id === 'bSUndo') undoErase();
+      else if (e.target && e.target.id === 'bSStop' && busy) { cancelJob(); toast(FEMS.MSG.stopped, '', 2500); }
+    });
     on('tSGrav', 'click', function () { CFG.g = CFG.g ? 0 : 1; toast(CFG.g ? 'The weight of the structure is now a load.' : 'The weight of the structure is no longer a load.'); changed(1); });
     $('resSField').addEventListener('change', function () {
       var f = fieldOf(this.value), why = f.signed && ui.result ? ui.result.field.zero(f.id) : '';

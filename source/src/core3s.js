@@ -262,13 +262,13 @@ var FEMS = (function () {
     var mu = W.out(0), sh = W.out(1), s = W.out(2), nd = st.D.nd, nt = st.D.nn * nd, out = [], i, j;
     W.x.m3s_free(st.h); st.h = -1; st.it = s[0]; st.conv = s[1] === 1;
     for (j = 0; j < st.want; j++) {
-      var lam = mu[j] - st.sig, shp = sh.slice(j * nt, (j + 1) * nt), mx = 0;
+      var lam = mu[j] - st.sig, shp = sh.subarray(j * nt, (j + 1) * nt), mx = 0;   // a view on the one block of shapes: no second copy
       for (i = 0; i < st.D.nn; i++) mx = Math.max(mx, Math.hypot(shp[nd * i], shp[nd * i + 1], shp[nd * i + 2]));
       if (mx > 0) for (i = 0; i < nt; i++) shp[i] /= mx;
       /* the vectors have unit modal mass: with the largest movement set to 1 the modal mass becomes 1 / mx^2 */
       out.push({ f: sqrt(Math.max(0, lam)) / (2 * Math.PI), lam: lam, shape: shp, rigid: lam < 1e-4 * st.sig, mgen: mx > 0 ? 1 / (mx * mx) : 0, peak: mx });   // peak: the largest movement at unit modal mass, in 1/sqrt(kg)
     }
-    return { ok: true, modes: out, mass: st.total, iterations: st.it, converged: st.conv, n: st.n, work: st.work, shift: st.sig };
+    return { ok: true, modes: out, shapes: sh, mass: st.total, iterations: st.it, converged: st.conv, n: st.n, work: st.work, shift: st.sig };
   }
   function modes(model, fix, want, opt) {
     var st = modesBegin(model, fix, want, opt), r;
@@ -278,7 +278,7 @@ var FEMS = (function () {
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
-    dims: dims, elemX: elemX, elemK: elemK, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, signature: signature, elemX: elemX, elemK: elemK, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

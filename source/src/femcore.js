@@ -2,7 +2,9 @@
    Gives small helpers to copy arrays in and results out. Works in a browser page, a Worker and Node. */
 var FEMW = (function () {
   'use strict';
-  var b64 = typeof FEMCORE_WASM !== 'undefined' ? FEMCORE_WASM : require('./femcore-wasm.js');
+  /* A background worker is handed the core already compiled (FEMCORE_MOD), or its bytes, so it carries no second copy of the base64 text. */
+  var given = typeof FEMCORE_MOD !== 'undefined' ? FEMCORE_MOD : null;
+  var b64 = given ? '' : typeof FEMCORE_WASM !== 'undefined' ? FEMCORE_WASM : require('./femcore-wasm.js');
   function bytesOf(s) {
     if (typeof Buffer !== 'undefined' && Buffer.from) return new Uint8Array(Buffer.from(s, 'base64'));
     var bin = atob(s), out = new Uint8Array(bin.length);
@@ -12,8 +14,11 @@ var FEMW = (function () {
   var W = { onProgress: null };
   /* progress(stage, value): 1 numbering and assembly, 2 factorisation (value: share done), 3 iterations (value: count). Return false to stop. */
   var imports = { env: { progress: function (stage, value) { return W.onProgress ? (W.onProgress(stage, value) === false ? 0 : 1) : 1; } } };
-  var inst = new WebAssembly.Instance(new WebAssembly.Module(bytesOf(b64)), imports), x = inst.exports;
+  var mod = given instanceof WebAssembly.Module ? given : new WebAssembly.Module(given || bytesOf(b64));
+  var inst = new WebAssembly.Instance(mod, imports), x = inst.exports;
   W.x = x;
+  W.mod = mod;                                         // the compiled core, to hand to a worker
+  W.bytes = function () { return bytesOf(b64); };     // its bytes, for a browser that cannot pass the compiled core on
   var live = [];
   /* Copy a typed array or plain array into wasm memory; freed by W.done(). type: 'f64' | 'u32' | 'u8' */
   W.put = function (a, type) {

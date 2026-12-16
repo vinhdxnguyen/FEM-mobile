@@ -68,7 +68,7 @@
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
   var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, em = null, pal, brand0 = '', rx0 = 0, ry0 = 0, rx1 = -1, ry1 = -1;
   var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), fIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null, C = null, CL = false, BB = [[0, 0], [0, 0], [0, 0]];
-  var toastTimer = null, raf = 0, animT0 = 0, saveTimer = null, ptrs = {}, gest = null, paused = false, calm = false, busy = false, glyphCol = null;
+  var toastTimer = null, raf = 0, animT0 = 0, saveTimer = null, ptrs = {}, gest = null, paused = false, calm = false, busy = false, bgJob = null, glyphCol = null;
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
   /* a load's direction: a vector of its own (kept with a positive value), or a sign along one axis */
   function vecOk(d) { return Array.isArray(d) && d.length === 3 && d.every(function (v) { return isFinite(+v) && Math.abs(+v) <= 1e6; }) && Math.hypot(+d[0], +d[1], +d[2]) > 1e-9; }
@@ -141,7 +141,14 @@
     CL = !!c.on; if (!CL || !C) return;
     for (i = 0; i < nV; i++) C[i] = c.sgn * (W0[3 * i + a] - c.pos);
   }
+  /* the vibration modes being worked out on the second thread are for a floater that is no longer the one on screen */
+  function stopModes() {
+    if (!bgJob) return;
+    bgJob.stop(); bgJob = null; busy = false;
+    var t = $('toast3'); if (t && !t.hidden && /^Working out/.test(t.textContent)) hideToast();
+  }
   function remodel() {
+    stopModes();
     var o = S.opts, i, n0 = S.supports.length + S.loads.length + S.dloads.length + S.floads.length;
     M = FEM3.floater(floaterOpts());
     SK = FEM3.skin(M); keyIx = Object.create(null); memIx = Object.create(null);
@@ -624,38 +631,59 @@
   function runModes() {
     if (busy) return;
     busy = true; toast('Working out the vibration modes...', '', 20000);
+    function fault(err) { busy = false; if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); }
     setTimeout(function () {
-      var r;
+      var Mf, model, from = [], M0 = M;
       try {
         /* the same hull with finer struts; every node on screen is one of its nodes, and the shapes are read off at those */
         var nS0 = 0; M.members.forEach(function (m) { if (m.type === 'strut') nS0 = m.elems.length; });
-        var Mf = nS0 > 1 ? FEM3.floater(floaterOpts(MODE_STRUT * nS0)) : M, fix = Object.create(null), from = [];
+        var fix = Object.create(null);
+        Mf = nS0 > 1 ? FEM3.floater(floaterOpts(MODE_STRUT * nS0)) : M;
         Mf.nodes.forEach(function (n, k) { fix[n.key] = k; });
         M.nodes.forEach(function (n) { var m = Mf !== M && /^s(\d+):(\d+)$/.exec(n.key); from.push(fix[m ? 's' + m[1] + ':' + MODE_STRUT * m[2] : n.key]); });
-        r = FEM3.modes({ nodes: Mf.nodes, elems: Mf.elems, secs: Mf.secs, E: Mf.E, G: Mf.G, rho: Mf.rho, supports: [] }, NMODES + 6);   // the six free-body motions come first
-        var SKf = r.ok && Mf !== M ? FEM3.skin(Mf) : SK;
-        if (r.ok) r.modes.forEach(function (q) {
-          var sh = new Float64Array(6 * M.nodes.length), i, d;
-          /* the largest movement anywhere on the hull surface, taken on the finer model the mode was worked out on (the shape arrives with its largest node movement set to 1) */
-          var dm = FEM3.skinMotion(SKf, q.shape), mx = 0, nv = dm.length / 3;
-          for (i = 0; i < nv; i++) { var mv = Math.hypot(dm[3 * i], dm[3 * i + 1], dm[3 * i + 2]); if (mv > mx) mx = mv; }
-          q.skinMax = mx;
-          for (i = 0; i < M.nodes.length; i++) for (d = 0; d < 6; d++) sh[6 * i + d] = q.shape[6 * from[i] + d];
-          q.shape = sh;
-        });
+        model = { nodes: Mf.nodes, elems: Mf.elems, secs: Mf.secs, E: Mf.E, G: Mf.G, rho: Mf.rho, supports: [] };
       }
-      catch (err) { busy = false; if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return; }
-      busy = false;
-      if (!r.ok) { toast(r.msg, 'warn', 6000); return; }
-      var list = r.modes.filter(function (q) { return !q.rigid; }).slice(0, NMODES);
-      if (!list.length) { toast('No vibration mode was found.', 'warn'); return; }
-      list.forEach(function (q) {
-        q.local = strutShare(q.shape) > 0.5;
-        /* the largest movement anywhere on the hull surface, for the shape at unit modal mass: what the color scale runs up to */
-        q.peak = q.peak * q.skinMax; q.mm = q.peak > 0 ? 1 / (q.peak * q.peak) : 0;
-      });
-      ui.modes = { list: list, mass: r.mass, size: modelSize(), nRigid: r.modes.length - list.length }; ui.modeIx = 0; ui.amp = 1;
-      hideToast(); if (ui.on) setMode('modes');
+      catch (err) { fault(err); return; }
+      /* r: what FEM3.modes gave, here or on the second thread */
+      function after(r) {
+        try {
+          var SKf = r.ok && Mf !== M ? FEM3.skin(Mf) : SK;
+          if (r.ok) r.modes.forEach(function (q) {
+            var sh = new Float64Array(6 * M.nodes.length), i, d;
+            /* the largest movement anywhere on the hull surface, taken on the finer model the mode was worked out on (the shape arrives with its largest node movement set to 1) */
+            var dm = FEM3.skinMotion(SKf, q.shape), mx = 0, nv = dm.length / 3;
+            for (i = 0; i < nv; i++) { var mv = Math.hypot(dm[3 * i], dm[3 * i + 1], dm[3 * i + 2]); if (mv > mx) mx = mv; }
+            q.skinMax = mx;
+            for (i = 0; i < M.nodes.length; i++) for (d = 0; d < 6; d++) sh[6 * i + d] = q.shape[6 * from[i] + d];
+            q.shape = sh;
+          });
+        }
+        catch (err) { fault(err); return; }
+        busy = false;
+        if (!r.ok) { toast(r.msg, 'warn', 6000); return; }
+        var list = r.modes.filter(function (q) { return !q.rigid; }).slice(0, NMODES);
+        if (!list.length) { toast('No vibration mode was found.', 'warn'); return; }
+        list.forEach(function (q) {
+          q.local = strutShare(q.shape) > 0.5;
+          /* the largest movement anywhere on the hull surface, for the shape at unit modal mass: what the color scale runs up to */
+          q.peak = q.peak * q.skinMax; q.mm = q.peak > 0 ? 1 / (q.peak * q.peak) : 0;
+        });
+        ui.modes = { list: list, mass: r.mass, size: modelSize(), nRigid: r.modes.length - list.length }; ui.modeIx = 0; ui.amp = 1;
+        hideToast(); if (ui.on) setMode('modes');
+      }
+      function here() { var r; try { r = FEM3.modes(model, NMODES + 6); } catch (err) { fault(err); return; } after(r); }   // the six free-body motions come first
+      /* on the second thread where this browser has one (bg.js), so the screen stays alive; else here, as before */
+      var job = typeof FEMBG !== 'undefined' && FEMBG && FEMBG.can() ? FEMBG.run(function () {
+        return { m: { kind: 'call', lib: 'FEM3', fn: 'modes', args: [model, NMODES + 6], pick: ['ok', 'error', 'msg', 'modes', 'mass', 'iterations', 'nFree'] } };
+      }, function (err, r) {
+        if (bgJob !== job) return;   // stopped, or the floater changed
+        bgJob = null;
+        if (M !== M0 || (err && err.stopped)) { busy = false; return; }
+        if (err && err.nostart) { here(); return; }
+        if (err) { fault(err.error); return; }
+        after(r);
+      }) : null;
+      if (job) bgJob = job; else here();
     }, 30);
   }
   function setModeShape() {

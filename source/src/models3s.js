@@ -462,7 +462,8 @@ var FEMSX = (function (F) {
     return ns.length;
   }
   function supportOf(r, key) { for (var i = 0; i < r.sup.length; i++) if (r.sup[i].k === key) return r.sup[i]; return null; }
-  function conditions(ex, cfg) {
+  /* noWeight: leave the own weight out (it is then added by whoever solves, see run and runBg). */
+  function conditions(ex, cfg, noWeight) {
     var model = ex.model, nd = ex.kind === 'shell' ? 6 : 3, nn = model.X.length / 3, fix = new Uint8Array(nn * nd), Fv = new Float64Array(nn * nd), d, i, total = [0, 0, 0];
     model.mat = cfg.mats;
     ex.hold.forEach(function (h) { for (d = 0; d < nd; d++) if (h[1] >> d & 1) fix[h[0] * nd + d] = 1; });
@@ -489,10 +490,16 @@ var FEMSX = (function (F) {
       }
     });
     if (Array.isArray(cfg.pts)) cfg.pts.forEach(function (p) { pickForce(ex, p, Fv); });
-    if (cfg.g) F.weight(model, [0, 0, -9.81], Fv);
-    var gross = 0;
+    if (cfg.g && !noWeight) F.weight(model, GRAV, Fv);
+    return sums({ fix: fix, F: Fv, total: total, gross: 0, nd: nd });
+  }
+  var GRAV = [0, 0, -9.81];
+  /* the sum of the loads in each direction, and of their sizes */
+  function sums(bc) {
+    var Fv = bc.F, nd = bc.nd, nn = Fv.length / nd, total = [0, 0, 0], gross = 0, i, d;
     for (i = 0; i < nn; i++) for (d = 0; d < 3; d++) { total[d] += Fv[i * nd + d]; gross += abs(Fv[i * nd + d]); }
-    return { fix: fix, F: Fv, total: total, gross: gross, nd: nd };
+    bc.total = total; bc.gross = gross;
+    return bc;
   }
 
   /* ---------- stresses: element centres to the nodes of each block ----------
@@ -541,8 +548,10 @@ var FEMSX = (function (F) {
     }
     return { v: dst, shape: out };
   }
-  function recover(ex, U) {
-    var cen = F.centres(ex.model, U), shell = ex.kind === 'shell', nn = ex.model.X.length / 3, per = [], sum = shell ? null : new Float64Array(nn * 6), cnt = shell ? null : new Float64Array(nn);
+  /* cen: the values at the element centres, when they have been worked out already */
+  function recover(ex, U, cen) {
+    if (!cen) cen = F.centres(ex.model, U);
+    var shell = ex.kind === 'shell', nn = ex.model.X.length / 3, per = [], sum = shell ? null : new Float64Array(nn * 6), cnt = shell ? null : new Float64Array(nn);
     ex.blocks.forEach(function (b) {
       var h = b.h || (b.h = sizes(ex, b)), cur = { v: cen.subarray(b.e0 * 6, (b.e0 + b.ne) * 6), shape: [b.dim[0], b.dim[1], b.dim[2] || 1] }, ax;
       for (ax = 0; ax < b.dim.length; ax++) cur = spread(cur.v, cur.shape, ax, h[ax], ax === 0 && b.wrap, 6);
@@ -657,11 +666,16 @@ var FEMSX = (function (F) {
   function run(ex, cfg) {
     var bc = conditions(ex, cfg), t0 = Date.now(), res = F.solve(ex.model, bc.fix, bc.F);
     if (!res.ok) return res;
-    res.ms = Date.now() - t0; res.nd = bc.nd; res.fix = bc.fix; res.F = bc.F; res.load = bc.total; res.gross = bc.gross;
+    res.ms = Date.now() - t0;
+    return finish(ex, cfg, bc, res, null);
+  }
+  /* Everything that follows the solve: totals, stresses at the nodes, colours and the checks. bc: the conditions with every load in F. */
+  function finish(ex, cfg, bc, res, cen) {
+    res.nd = bc.nd; res.fix = bc.fix; res.F = bc.F; res.load = bc.total; res.gross = bc.gross;
     var nn = ex.model.X.length / 3, i, d, react = [0, 0, 0], mx = 0, at = -1;
     for (i = 0; i < nn; i++) { for (d = 0; d < 3; d++) react[d] += res.R[i * bc.nd + d]; var m = Math.hypot(res.U[i * bc.nd], res.U[i * bc.nd + 1], res.U[i * bc.nd + 2]); if (m > mx) { mx = m; at = i; } }
     res.react = react; res.maxU = mx; res.maxUAt = at;
-    var rec = recover(ex, res.U); res.rec = rec;
+    var rec = recover(ex, res.U, cen); res.rec = rec;
     /* von Mises stress at the corners of every element, for colouring: 4 per shell element, 8 per brick */
     var nen = ex.kind === 'shell' ? 4 : 8, ne = ex.model.conn.length / nen, vm = new Float32Array(ne * nen), top = 0, topAt = -1;
     if (ex.kind === 'shell') {
@@ -693,6 +707,48 @@ var FEMSX = (function (F) {
     res.refs = ex.modeChecks ? ex.modeChecks(cfg) : null;
     return res;
   }
+  /* ---------- the same work on a second thread (bg: FEMBG, see bg.js) ----------
+     The loads and supports are put together here, the solve runs in the worker, and what follows the solve runs here again,
+     so the numbers are the same code as run() and runModes(). The arrays go across without a copy. The model's own arrays
+     are sent only when they have changed or the worker is a new one. Both return { stop() }, or null when there is no worker
+     (then use run / modesSteps). done(err, res): err.nostart means the worker could not start. */
+  var sent = { gen: -1, sig: '' };
+  function modelFor(ex, cfg, gen) {
+    var m = ex.model; m.mat = cfg.mats;
+    var sig = F.signature(m);
+    if (sent.gen === gen && sent.sig === sig) return null;
+    sent = { gen: gen, sig: sig };
+    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat };
+  }
+  function runBg(ex, cfg, bg, done, prog) {
+    var bc = null;
+    return bg.run(function (gen) {
+      bc = conditions(ex, cfg, true);
+      return { m: { kind: 'solveS', model: modelFor(ex, cfg, gen), mat: cfg.mats, kd: ex.model.kd, fix: bc.fix, F: bc.F, g: cfg.g ? GRAV : null }, tr: [bc.fix.buffer, bc.F.buffer] };
+    }, function (err, r, x) {
+      if (err) { sent.gen = -1; done(err); return; }
+      var res = r.res;
+      if (!res.ok) { done(null, res, x); return; }
+      try { bc.fix = r.fix; bc.F = r.F; sums(bc); res = finish(ex, cfg, bc, res, r.cen); } catch (x) { done({ error: String((x && x.message) || x), thrown: x }); return; }
+      done(null, res, x);
+    }, prog);
+  }
+  function modesBg(ex, cfg, want, bg, done, prog) {
+    var nd = 0;
+    return bg.run(function (gen) {
+      var bc = conditions(ex, cfg, true); nd = bc.nd;
+      return { m: { kind: 'modesS', model: modelFor(ex, cfg, gen), mat: cfg.mats, kd: ex.model.kd, fix: bc.fix, want: want || 10 }, tr: [bc.fix.buffer] };
+    }, function (err, r, x) {
+      if (err) { sent.gen = -1; done(err); return; }
+      var res = r.res;
+      if (!res.ok) { done(null, res, x); return; }
+      try {
+        res.modes.forEach(function (q, j) { q.shape = res.shapes.subarray(j * r.nt, (j + 1) * r.nt); });
+        res.nd = nd; res.refs = ex.modeChecks ? ex.modeChecks(cfg) : null;
+      } catch (x) { done({ error: String((x && x.message) || x), thrown: x }); return; }
+      done(null, res, x);
+    }, prog);
+  }
   /* The same in steps, for a screen that wants to stay alive: begin, then round() until it returns true, then end(). */
   function modesSteps(ex, cfg, want) {
     var bc = conditions(ex, cfg), st = F.modesBegin(ex.model, bc.fix, want || 10);
@@ -700,6 +756,6 @@ var FEMSX = (function (F) {
     return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
   }
 
-  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+  return { LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, runBg: runBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

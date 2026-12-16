@@ -23,6 +23,7 @@ function open(opts) {
     runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://app.test/' + (opts.hash || ''), virtualConsole: vc,
     beforeParse(window) {
       window.devicePixelRatio = DPR;
+      if (opts.before) opts.before(window);   // for a test that adds something a browser has and jsdom lacks
       if (opts.storage) Object.keys(opts.storage).forEach((k) => window.localStorage.setItem(k, opts.storage[k]));
       window.matchMedia = (q) => ({ matches: /reduced-motion/.test(q) ? !!opts.calm : !!opts.dark, addEventListener() {}, addListener() {} });
       window.Element.prototype.getBoundingClientRect = function () {

@@ -106,9 +106,31 @@ Ten vibration modes and the static solve of the app's largest examples, before a
 | Square plate, 96 × 96 shells | 54,150 | 1.2 s | 1.3 s | 11.3 s | 4.0 s |
 | Square plate, 150 × 150 shells | 133,206 | 4.2 s | 4.1 s | 37 s | 13.6 s |
 
-The page itself is 662 KB to store (246 KB over the network with gzip), down from 898 KB (290 KB): the scripts are stripped of comments and spaces and the names inside functions are shortened when the page is built, and the compiled core gets a second size pass.
+The page itself is 671 KB to store (250 KB over the network with gzip), down from 898 KB (290 KB): the scripts are stripped of comments and spaces and the names inside functions are shortened when the page is built, and the compiled core gets a second size pass.
 
-The mesh levels in the app are those of FEM Sketch for now. Finer levels, and running the solver in the background so the screen stays live during a long solve, are the next steps.
+### Solving in the background
+
+On the plates, shells and solids screen, the solve and the vibration modes run on a second thread (a web worker), and so do the floater's vibration modes. The screen keeps answering touch while the core works: the message at the bottom shows how far it is, with a Stop button, and changing the model ends the job at once. The numbers are the same to the last bit as a solve on the page.
+
+- The worker is made from the scripts already on the page and gets the compiled core handed over, so nothing more is downloaded and the app still works with no connection.
+- Large arrays are handed over, not copied: the model's arrays go to the worker only when the mesh changes, and the answers come back as the same blocks of memory the core filled.
+- The memory a large solve needs is taken in the worker, not on the page. The worker is ended after a job that took more than 32 MB, after a minute without work, and when the app goes to the background, which gives that memory back to the phone. Before, the page kept it until it was closed.
+- Stop ends the worker in the middle of the job. A new one starts with the next solve.
+- A browser that will not start the worker gets the solve on the page, as before.
+- The 2D sketch solves on the page: its models solve in a few thousandths of a second.
+
+The longest time the page could not answer during a job, with and without the worker (Node on a four-core cloud machine, with a second thread standing in for the browser's worker; not measured on a phone):
+
+| Model | Unknowns | Longest pause before | Longest pause now | Memory the solve takes, now off the page |
+|---|---|---|---|---|
+| Square plate, 60 × 60 shells | 20,886 | 0.39 s | 0.012 s | 28 MB |
+| Square plate, 96 × 96 shells | 54,150 | 1.2 s | 0.015 s | 75 MB |
+| Square plate, 150 × 150 shells | 133,206 | 4.1 s | 0.016 s | 201 MB |
+| Floater, vibration modes | 294 | 0.18 s | 0.05 s | small |
+
+Handing a job to the worker and back costs about a tenth of a second at these sizes.
+
+The mesh levels in the app are those of FEM Sketch for now. Finer levels are the next step.
 
 ### Adding to the core
 
@@ -145,8 +167,8 @@ It is a sketching and learning tool. Check anything that matters with your usual
 
 - `index.html`: the whole app.
 - `sw.js`, `manifest.webmanifest`, `fem-sketch-180.png`, `fem-sketch-192.png`, `fem-sketch-512.png`, `fem-sketch-icon.svg`, `fem-sketch-32.png`: let a phone save the app and open it with no connection.
-- `source/src/`: the screens and the loader of the WebAssembly core.
+- `source/src/`: the screens and the loader of the WebAssembly core. `bg.js` runs the core on a second thread.
 - `source/core-rs/`: the Rust code of the WebAssembly core.
-- `source/build/`: the build script and the automated tests. The 2D inner forces and stresses are checked against hand formulas for a cantilever, a simply supported beam, a bar, a load along a member and the portal frame (`test-core.js`), and the result picker on the screen in `test-ui-stress.js`. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), including the stress in a tube and a box wall from bending, shear, twisting and pull, and its screen in `test-ui3d.js`. The plate, shell and solid elements are checked against textbook results and a separately written reference (`test-core3s.js`, `oracle-elems.json`), and their screen in `test-ui3s.js`. The stress components are checked there too: turned into x, y and z they give back the von Mises stress at every point, and they match the textbook plate, the Lamé pipe and the stress at the hole. `test-results-all.js` solves every example, a set of drawn 2D sketches, every support choice of the plate, shell and solid examples and eight floater set-ups, and checks that every result in the picker gives finite values or a short reason why it cannot arise, and that the colour range and the unit work for each: every unit in the readout, the boxes and Details, a range set by hand with Apply and with the keyboard's Go key, its end marks, a wrong-way range or a box without a number refused, and Full range. `test-solvers.js` checks that the profile, sparse, mixed and conjugate gradient solvers give the same answers, that the right one is picked for each size, that a model too large is refused and that a solve can be stopped. `test-ui-range.js` checks that values beyond a range take the end colours, that a tap reads in the chosen unit, and that the units are kept for the next visit.
+- `source/build/`: the build script and the automated tests. The 2D inner forces and stresses are checked against hand formulas for a cantilever, a simply supported beam, a bar, a load along a member and the portal frame (`test-core.js`), and the result picker on the screen in `test-ui-stress.js`. The vibration modes are checked against closed-form beam, rod and ring results (`test-modes.js`) and against a separately written solver (`xcheck.py`, `xhard.py`). The 3D beam model is checked against hand formulas and the published volume of the floater (`test-core3d.js`), including the stress in a tube and a box wall from bending, shear, twisting and pull, and its screen in `test-ui3d.js`. The plate, shell and solid elements are checked against textbook results and a separately written reference (`test-core3s.js`, `oracle-elems.json`), and their screen in `test-ui3s.js`. The stress components are checked there too: turned into x, y and z they give back the von Mises stress at every point, and they match the textbook plate, the Lamé pipe and the stress at the hole. `test-results-all.js` solves every example, a set of drawn 2D sketches, every support choice of the plate, shell and solid examples and eight floater set-ups, and checks that every result in the picker gives finite values or a short reason why it cannot arise, and that the colour range and the unit work for each: every unit in the readout, the boxes and Details, a range set by hand with Apply and with the keyboard's Go key, its end marks, a wrong-way range or a box without a number refused, and Full range. `test-solvers.js` checks that the profile, sparse, mixed and conjugate gradient solvers give the same answers, that the right one is picked for each size, that a model too large is refused and that a solve can be stopped. `test-ui-range.js` checks that values beyond a range take the end colours, that a tap reads in the chosen unit, and that the units are kept for the next visit. `test-bg.js` runs the page with a second thread standing in for the browser's worker (`fake-worker.js`): every example solved and its modes found in the background match the page's own to the last bit, Stop and a change of the model end the job, the page stays free during a plate of 54,150 unknowns, the worker is ended after a large job, and a browser with no worker falls back to solving on the page.
 
 The six files of the app stay together at the top level of the repository, because GitHub Pages serves the site from there. A change pushed to the `main` branch is published again by GitHub, which can take a few minutes. A phone that has saved the app loads the new version the next time it is opened with a connection.
