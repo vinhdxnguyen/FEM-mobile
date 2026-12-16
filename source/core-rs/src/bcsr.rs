@@ -46,14 +46,18 @@ impl BlockCsr {
         }
     }
     pub fn mul(&self, x: &[f64], y: &mut [f64]) {
-        let b = self.b; let bb = b * b;
+        match self.b { 3 => self.mul_b::<3>(x, y), 6 => self.mul_b::<6>(x, y), _ => unreachable!() }
+    }
+    /// The same sums in the same order whatever the block size; knowing the size lets the compiler unroll the inner loops.
+    fn mul_b<const B: usize>(&self, x: &[f64], y: &mut [f64]) {
+        let bb = B * B;
         for i in 0..self.nn {
-            let mut acc = [0.0f64; 6];
+            let mut acc = [0.0f64; B];
             for p in self.ptr[i]..self.ptr[i + 1] {
-                let j = self.col[p] as usize; let blk = &self.val[p * bb..p * bb + bb]; let xj = &x[j * b..j * b + b];
-                for r in 0..b { let mut s = 0.0; for c in 0..b { s += blk[r * b + c] * xj[c]; } acc[r] += s; }
+                let j = self.col[p] as usize; let blk = &self.val[p * bb..p * bb + bb]; let xj = &x[j * B..j * B + B];
+                for r in 0..B { let mut s = 0.0; for c in 0..B { s += blk[r * B + c] * xj[c]; } acc[r] += s; }
             }
-            y[i * b..i * b + b].copy_from_slice(&acc[..b]);
+            y[i * B..i * B + B].copy_from_slice(&acc);
         }
     }
     pub fn bytes(&self) -> f64 { (self.val.len() * 8 + self.col.len() * 4 + self.ptr.len() * 8) as f64 }
@@ -75,6 +79,9 @@ impl BlockJacobi {
         Some(BlockJacobi { b, inv })
     }
 }
+/// What conjugate gradients solve with: y = A x.
+pub trait Operator { fn mul(&self, x: &[f64], y: &mut [f64]); }
+impl Operator for BlockCsr { fn mul(&self, x: &[f64], y: &mut [f64]) { BlockCsr::mul(self, x, y) } }
 /// What preconditions conjugate gradients: z = P^-1 r.
 pub trait Precond { fn apply(&self, r: &[f64], z: &mut [f64]); }
 impl Precond for BlockJacobi {
@@ -89,7 +96,7 @@ impl BlockJacobi {
 
 pub struct CgOut { pub iterations: usize, pub rel: f64, pub ok: bool, pub cancelled: bool }
 /// Preconditioned conjugate gradients on A x = f, starting from zero. Stops at |r| <= rtol |f|.
-pub fn pcg(a: &BlockCsr, pre: &dyn Precond, f: &[f64], x: &mut [f64], rtol: f64, maxit: usize, progress: &mut dyn FnMut(usize, f64) -> bool) -> CgOut {
+pub fn pcg(a: &dyn Operator, pre: &dyn Precond, f: &[f64], x: &mut [f64], rtol: f64, maxit: usize, progress: &mut dyn FnMut(usize, f64) -> bool) -> CgOut {
     let n = f.len();
     let mut r = f.to_vec(); let mut z = vec![0.0; n]; let mut p = vec![0.0; n]; let mut q = vec![0.0; n];
     for v in x.iter_mut() { *v = 0.0; }

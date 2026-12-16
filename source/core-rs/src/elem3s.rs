@@ -179,6 +179,42 @@ pub fn solid_k(x: &[f64], e: f64, nu: f64) -> SolidK {
     let ok = condense(&mut k, 24, &kua, &mut kaa, 9);
     SolidK { k, mm, vol, ok }
 }
+/// The same brick stiffness as `solid_k`, several times faster: block by block from the gradients of the shape functions
+/// (for a pair of nodes with gradients a and b the 3 x 3 block is lambda a b' + mu b a' + mu (a.b) I) in place of the full
+/// B' D B products. The sums are taken in another order, so the numbers differ from `solid_k` in their last digits:
+/// it serves the iterative solvers, which stop at a tolerance anyway, and leaves the profile solver its bit-for-bit results.
+/// `k`: 24 x 24, row major. Returns false for an element too badly shaped to use.
+pub fn solid_k_fast(x: &[f64], e: f64, nu: f64, k: &mut [f64]) -> bool {
+    let l = e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)); let mu = e / (2.0 * (1.0 + nu));
+    let s0 = sh8([0.0; 3], x); let gpv = gp();
+    let mut kf = [0.0f64; 33 * 33];   // the 8 nodes then the 3 incompatible shapes; blocks on and above the diagonal
+    for g in 0..8 {
+        let p = [SG[g][0] * gpv, SG[g][1] * gpv, SG[g][2] * gpv]; let s = sh8(p, x); let w = s.det; let q = s0.det / w;
+        let mut gr = [[0.0f64; 3]; 11];
+        for i in 0..8 { gr[i] = [s.g[0][i], s.g[1][i], s.g[2][i]]; }
+        for i in 0..3 { for c in 0..3 { gr[8 + i][c] = s0.inv[c * 3 + i] * (-2.0 * p[i]) * q; } }
+        let (wl, wm) = (w * l, w * mu);
+        for a in 0..11 {
+            let ga = gr[a]; let la = [wl * ga[0], wl * ga[1], wl * ga[2]]; let ma = [wm * ga[0], wm * ga[1], wm * ga[2]];
+            for b in a..11 {
+                let gb = gr[b]; let o = 3 * a * 33 + 3 * b; let dot = ma[0] * gb[0] + ma[1] * gb[1] + ma[2] * gb[2];
+                for i in 0..3 { let row = &mut kf[o + i * 33..o + i * 33 + 3]; for j in 0..3 { row[j] += la[i] * gb[j] + ma[j] * gb[i]; } row[i] += dot; }
+            }
+        }
+    }
+    // take the incompatible shapes out: K -= Kua inv(Kaa) Kua'
+    let mut kaa = [0.0f64; 81];
+    for i in 0..9 { for j in i..9 { let v = kf[(24 + i) * 33 + 24 + j]; kaa[i * 9 + j] = v; kaa[j * 9 + i] = v; } }
+    if !chol(&mut kaa, 9) { return false; }
+    let mut sol = [0.0f64; 9 * 24];
+    for j in 0..24 { for i in 0..9 { sol[i * 24 + j] = kf[j * 33 + 24 + i]; } chol_solve(&kaa, 9, &mut sol, j, 24); }
+    for i in 0..24 {
+        let mut row = [0.0f64; 24];
+        for kk in 0..9 { let a = kf[i * 33 + 24 + kk]; let sr = &sol[kk * 24..kk * 24 + 24]; for j in i..24 { row[j] += a * sr[j]; } }
+        for j in i..24 { let v = kf[i * 33 + j] - row[j]; k[i * 24 + j] = v; k[j * 24 + i] = v; }
+    }
+    true
+}
 pub fn solid_centre(x: &[f64], ue: &[f64], e: f64, nu: f64) -> [f64; 6] {
     let s = sh8([0.0; 3], x); let d = solid_d(e, nu); let mut ev = [0.0; 6]; let mut out = [0.0; 6];
     for i in 0..8 {
@@ -200,4 +236,24 @@ pub fn solid_mm(x: &[f64]) -> [f64; 64] {
     let mut mm = [0.0; 64]; let gpv = gp();
     for g in 0..8 { let p = [SG[g][0] * gpv, SG[g][1] * gpv, SG[g][2] * gpv]; let s = sh8(p, x); let w = s.det; for i in 0..8 { for j in 0..8 { mm[i * 8 + j] += w * s.n[i] * s.n[j]; } } }
     mm
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fast_brick_matches() {
+        // a cube, a stretched brick and a skewed one
+        let cube = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0f64];
+        let mut cases = vec![cube.to_vec()];
+        cases.push(cube.iter().enumerate().map(|(i, v)| v * [8.0, 1.0, 0.3][i % 3] + 5.0).collect());
+        cases.push(cube.iter().enumerate().map(|(i, v)| v + 0.17 * ((i * 7 % 5) as f64 - 2.0) / 2.0 + 0.2 * cube[(i / 3) * 3 + (i + 1) % 3]).collect());
+        for x in cases {
+            let a = solid_k(&x, 210e9, 0.3); let mut k = vec![0.0; 576];
+            assert!(a.ok && solid_k_fast(&x, 210e9, 0.3, &mut k));
+            let top = a.k.iter().fold(0f64, |m, v| m.max(v.abs()));
+            let d = a.k.iter().zip(k.iter()).fold(0f64, |m, (p, q)| m.max((p - q).abs()));
+            assert!(d <= 1e-11 * top, "difference {:e} of {:e}", d, top);
+        }
+    }
 }

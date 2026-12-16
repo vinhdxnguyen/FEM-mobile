@@ -1,4 +1,5 @@
 //! Plates, shells and solids: the model, linear static analysis and vibration modes.
+use crate::amg::{thin_runs, Amg, RunSweep, Runs, SymBlocks};
 use crate::bcsr::{pcg, BlockCsr, BlockJacobi};
 use crate::dense::{chol, jacobi, Lcg};
 use crate::element::{by_kind, Element, ElemOut, Mat};
@@ -9,6 +10,10 @@ use crate::spchol::SparseChol;
 pub const CAP: f64 = 1.2e9;
 /// Memory a sparse factor may take before the automatic choice turns to the iterative solver (bytes).
 pub const SOFT_MEM: f64 = 300e6;
+/// A solid model whose profile has more entries than this (32 MB) goes to the multigrid solver when the choice is automatic:
+/// from there on it is several times quicker than the profile solver and takes a fraction of its memory. Below it the
+/// profile solver stays: it takes a fraction of a second there, and gives the app's own examples the numbers they always had.
+pub const SOLID_PROFILE: usize = 4_000_000;
 /// A static solve needs every element matrix twice: to build K, and for the forces that go with the answer (residual and reactions).
 /// Up to this many bytes the matrices of the first pass are kept for the second instead of being worked out again.
 pub const KEEP_MEM: usize = 16_000_000;
@@ -24,6 +29,13 @@ pub struct Model3s {
 pub enum Fail { Empty = 1, NoSupport = 2, NoLoad = 3, Held = 4, Unstable = 5, IllCond = 6, TooBig = 7, Cancelled = 8, BadElem = 9 }
 
 pub struct Opts { pub cap: f64, pub method: i32, pub mem: f64, pub rtol: f64 }
+
+/// What `solve_mg` hands back: the answer, the forces K U that go with it, and what it took.
+struct Mg { u: Vec<f64>, fi: Vec<f64>, warp: f64, its: usize, bytes: f64 }
+/// Memory the levels of the multigrid may take, as a share of the model's own matrix (they take about half of it).
+const MG_SHARE: f64 = 0.75;
+/// Steps multigrid is given before the simpler sweeps (or the profile solver) take over.
+const MG_STEPS: usize = 2000;
 
 pub struct SolveOut { pub u: Vec<f64>, pub r: Vec<f64>, pub residual: f64, pub n: usize, pub work: f64, pub size: f64, pub warp: f64, pub method: i32, pub iterations: usize, pub bytes: f64 }
 
@@ -54,6 +66,8 @@ impl Model3s {
         for i in 0..nen { let n = self.conn[e * nen + i] as usize; out[3 * i..3 * i + 3].copy_from_slice(&self.x[3 * n..3 * n + 3]); }
     }
     pub fn elem_k(&self, e: usize) -> ElemOut { let mut xe = [0.0; 24]; self.elem_x(e, &mut xe); let o = self.elem.compute(&xe[..3 * self.nen()], self.mat(e), self.kd); if !o.ok { self.bad.set(true); } o }
+    /// The stiffness alone, by the element's short way when it has one (see `Element::stiffness`). Returns the warp.
+    pub fn elem_stiff(&self, e: usize, k: &mut [f64]) -> f64 { let mut xe = [0.0; 24]; self.elem_x(e, &mut xe); let (ok, warp) = self.elem.stiffness(&xe[..3 * self.nen()], self.mat(e), self.kd, k); if !ok { self.bad.set(true); } warp }
     pub fn graph(&self) -> Graph { neighbours(self.nn(), self.nen(), &self.conn) }
     /// Structure of the sparse factor, on whichever order needs less work: minimum degree, or nested dissection by coordinates.
     pub fn sparse_symbolic(&self, g: &Graph) -> SparseChol {
@@ -107,6 +121,85 @@ impl Model3s {
         a.hold(fix);
         (a, warp)
     }
+    /// K with the held unknowns replaced by identity rows, upper triangle only (half the memory of `assemble_block`),
+    /// in another numbering of the nodes: `order[new] = old`, `place[old] = new`; `fix` goes by the new numbers.
+    pub fn assemble_sym(&self, g: &Graph, fix: &[u8], order: &[u32], place: &[u32]) -> (SymBlocks<f64>, f64) {
+        let nen = self.nen(); let ned = nen * self.nd(); let mut k = vec![0.0; ned * ned]; let mut nodes = [0u32; 8];
+        let mut a = SymBlocks::from_graph(g, self.nn(), self.nd(), order, place); let mut warp = 0f64;
+        for e in 0..self.ne() {
+            let w = self.elem_stiff(e, &mut k);
+            if w > warp { warp = w; }
+            for i in 0..nen { nodes[i] = place[self.conn[e * nen + i] as usize]; }
+            a.add(&nodes[..nen], &k);
+        }
+        a.hold(fix);
+        (a, warp)
+    }
+    /// Solids: conjugate gradients on K kept as one half, with multigrid as the preconditioner. Where multigrid does not fit
+    /// the memory allowed, cannot be built or gets nowhere, Gauss-Seidel sweeps alone take over on the same matrix if
+    /// `sweeps` allows; otherwise the answer is None, for the caller to turn to another solver.
+    fn solve_mg(&self, g: Graph, fix: &[u8], f: &[f64], o: &Opts, sweeps: bool, progress: &mut dyn FnMut(i32, f64) -> bool) -> Result<Option<Mg>, Fail> {
+        let nn = self.nn(); let nt = nn * 3;
+        let ab = ((g.list.len() / 2 + nn) * 76 + nn * 8) as f64;
+        let least = ab + (nn * 40) as f64 + (nt * 8 * 9) as f64;
+        if least > o.mem { return Err(Fail::TooBig); }
+        let levels = least + ab * MG_SHARE <= o.mem;
+        if !levels && !sweeps { return Ok(None); }
+        // the nodes through a thin wall are smoothed together: number them one after the other
+        let (order, runs) = thin_runs(&g, &self.x);
+        let mut place = vec![0u32; nn]; for (new, &old) in order.iter().enumerate() { place[old as usize] = new as u32; }
+        let mut fx = vec![0u8; nt]; let mut fp = vec![0.0; nt]; let mut xp = vec![0.0; nt];
+        for new in 0..nn { let old = order[new] as usize; for d in 0..3 { fx[new * 3 + d] = fix[old * 3 + d]; if fix[old * 3 + d] == 0 { fp[new * 3 + d] = f[old * 3 + d]; } xp[new * 3 + d] = self.x[old * 3 + d]; } }
+        let (a, warp) = self.assemble_sym(&g, &fx, &order, &place);
+        drop(g); drop(place);
+        if !progress(2, 0.0) { return Err(Fail::Cancelled); }
+        let runs = match Runs::new(&a, &runs) { Some(r) => r, None => return Err(Fail::Unstable) };
+        let mut up = vec![0.0; nt]; let mut bytes = a.bytes() + (nt * 8 * 7) as f64; let mut its = 0;
+        let built = if levels { Amg::build(&a, &xp, &fx, runs) } else { Err(runs) };
+        drop(xp); drop(fx);
+        let runs = match built {
+            Ok(pre) => {
+                bytes += pre.bytes;
+                let mut cb = |it: usize, _rel: f64| progress(3, it as f64);
+                let r = pcg(&a, &pre, &fp, &mut up, o.rtol, MG_STEPS, &mut cb);
+                its = r.iterations;
+                if r.ok { None } else if r.cancelled { return Err(Fail::Cancelled); } else { Some(pre.into_runs()) }
+            }
+            Err(runs) => Some(runs),
+        };
+        if let Some(runs) = runs {
+            if !sweeps { return Ok(None); }
+            bytes = bytes.max(a.bytes() + runs.bytes() + (nt * 8 * 9) as f64);
+            let pre = RunSweep::new(&a, runs);
+            let mut cb = |it: usize, _rel: f64| progress(3, (its + it) as f64);
+            let r = pcg(&a, &pre, &fp, &mut up, o.rtol, 20 * nt + 1000, &mut cb);
+            its += r.iterations;
+            if !r.ok { return Err(if r.cancelled { Fail::Cancelled } else { Fail::IllCond }); }
+        }
+        crate::amg::trace("solved");
+        // the forces that go with the answer: K U from the matrix in the free unknowns, from the elements in the held ones
+        a.mul(&up, &mut fp); drop(a);
+        let mut u = vec![0.0; nt]; let mut fi = vec![0.0; nt];
+        for new in 0..nn { let old = order[new] as usize; for d in 0..3 { u[old * 3 + d] = up[new * 3 + d]; fi[old * 3 + d] = fp[new * 3 + d]; } }
+        drop(up); drop(fp);
+        self.internal_held(&u, fix, &mut fi);
+        crate::amg::trace("forces");
+        Ok(Some(Mg { u, fi, warp, its, bytes }))
+    }
+
+    /// The forces K U in the held unknowns only (the reactions before the loads are taken off): only the elements that touch one are worked out.
+    pub fn internal_held(&self, u: &[f64], fix: &[u8], f: &mut [f64]) {
+        let (nen, nd) = (self.nen(), self.nd()); let ned = nen * nd;
+        let mut ue = vec![0.0; ned]; let mut idx = vec![0usize; ned]; let mut k = vec![0.0; ned * ned];
+        for i in 0..u.len() { if fix[i] != 0 { f[i] = 0.0; } }
+        for e in 0..self.ne() {
+            let (mut any, mut heldhere) = (false, false);
+            for a in 0..nen { for b in 0..nd { let q = self.conn[e * nen + a] as usize * nd + b; idx[a * nd + b] = q; ue[a * nd + b] = u[q]; if u[q] != 0.0 { any = true; } if fix[q] != 0 { heldhere = true; } } }
+            if !any || !heldhere { continue; }
+            self.elem_stiff(e, &mut k);
+            for a in 0..ned { if fix[idx[a]] != 0 { let mut s = 0.0; for b in 0..ned { s += k[a * ned + b] * ue[b]; } f[idx[a]] += s; } }
+        }
+    }
     /// Forces in the nodes that go with nodal values U (K U), element by element.
     pub fn internal(&self, u: &[f64]) -> Vec<f64> { self.internal_with(u, None) }
     /// The same, with the element matrices kept from the assembly when there are any (the same numbers, not worked out twice).
@@ -134,8 +227,9 @@ impl Model3s {
         out
     }
 
-    /// Pick the solver: the profile solver for what the old app could do (same numbers), the sparse direct
-    /// solver for larger shells, conjugate gradients for larger solids. `method` forces one (1, 2, 3).
+    /// Pick the solver: the profile solver for small models (the same numbers as the old app), a sparse factor in single
+    /// precision under conjugate gradients for larger shells, multigrid under conjugate gradients for larger solids.
+    /// `method` forces one: 1 profile, 2 sparse, 3 conjugate gradients with block Jacobi, 4 mixed, 5 multigrid (solids).
     pub fn solve(&self, fix: &[u8], f: &[f64], o: &Opts, progress: &mut dyn FnMut(i32, f64) -> bool) -> Result<SolveOut, (Fail, i64, f64)> {
         let (nn, nd) = (self.nn(), self.nd()); let nt = nn * nd;
         if nn == 0 || self.ne() == 0 { return Err((Fail::Empty, -1, 0.0)); }
@@ -143,13 +237,17 @@ impl Model3s {
         for i in 0..nt { if f[i] != 0.0 { any = true; } if fix[i] != 0 { held += 1; } else if f[i] != 0.0 { loaded = true; } }
         if held == 0 { return Err((Fail::NoSupport, -1, 0.0)); }
         if !loaded { return Err((if any { Fail::Held } else { Fail::NoLoad }, -1, 0.0)); }
+        crate::amg::trace("solve");
         let g = self.graph();
+        crate::amg::trace("graph");
         let num = Numbering::best(nn, nd, self.nen(), &self.conn, fix, &g);
+        crate::amg::trace("numbering");
         if o.cap > 0.0 && num.work > o.cap { return Err((Fail::TooBig, num.n as i64, num.work)); }
-        let mut method = o.method;
+        let mut method = o.method; let mut auto5 = false; let mut g = g;
+        if method == 5 && nd != 3 { method = 0; }   // multigrid is for solids; anything else gets the automatic choice
         let mut symb = None;
         if method == 0 {
-            method = if num.work <= CAP { 1 } else if nd == 3 { 3 } else { 2 };
+            method = if nd == 3 && num.size() > SOLID_PROFILE { auto5 = num.work <= CAP; 5 } else if num.work <= CAP { 1 } else if nd == 3 { 5 } else { 2 };
             if method == 2 {
                 // a shell model whose sparse factor would not fit a phone comfortably goes to the iterative solver instead
                 // big shell models: the sparse factor kept in single precision (half the memory) preconditions conjugate gradients,
@@ -159,10 +257,21 @@ impl Model3s {
                 method = if s32.bytes() + ab + (nt * 8 * 5) as f64 <= SOFT_MEM.min(o.mem) { symb = Some(s32); 4 } else { 3 };
             }
         }
-        let mut u = vec![0.0; nt]; let warp; let mut its = 0; let bytes;
+        let mut u; let warp; let mut its = 0; let bytes; let mut fi5: Option<Vec<f64>> = None;
         let ksize = self.ne() * (self.nen() * nd) * (self.nen() * nd);
-        let mut kept: Option<Vec<f64>> = if ksize * 8 <= KEEP_MEM { Some(Vec::with_capacity(ksize)) } else { None };
-        if method == 1 {
+        let mut kept: Option<Vec<f64>> = if method != 5 && ksize * 8 <= KEEP_MEM { Some(Vec::with_capacity(ksize)) } else { None };
+        let mut mg = None;
+        if method == 5 {
+            progress(1, 0.0);
+            // chosen automatically for a model the profile solver can also do, it hands over to that solver if it gets nowhere
+            let gg = if auto5 { Graph { ptr: g.ptr.clone(), list: g.list.clone() } } else { std::mem::replace(&mut g, Graph { ptr: Vec::new(), list: Vec::new() }) };
+            mg = match self.solve_mg(gg, fix, f, o, !auto5, progress) { Ok(m) => m, Err(e) => return Err(if e == Fail::TooBig { (e, num.n as i64, num.work) } else { (e, -1, 0.0) }) };
+            if mg.is_none() { method = 1; }
+        }
+        if let Some(m) = mg {
+            u = m.u; warp = m.warp; its = m.its; bytes = m.bytes; fi5 = Some(m.fi);
+        } else if method == 1 {
+            u = vec![0.0; nt];
             bytes = num.size() as f64 * 8.0;
             if bytes > o.mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
             progress(1, 0.0);
@@ -174,6 +283,7 @@ impl Model3s {
             Skyline::backsolve(&val, &num, &mut x);
             for i in 0..nt { if num.eq[i] >= 0 { u[i] = x[num.eq[i] as usize]; } }
         } else {
+            u = vec![0.0; nt];
             let mut ff = f.to_vec(); for i in 0..nt { if fix[i] != 0 { ff[i] = 0.0; } }
             progress(1, 0.0);
             if method == 2 {
@@ -213,7 +323,7 @@ impl Model3s {
             }
         }
         for i in 0..nt { if !u[i].is_finite() { return Err((Fail::IllCond, -1, 0.0)); } }
-        let fi = self.internal_with(&u, kept.as_deref()); drop(kept); let mut r = vec![0.0; nt]; let (mut res, mut scale) = (0f64, 0f64);
+        let fi = match fi5 { Some(v) => v, None => self.internal_with(&u, kept.as_deref()) }; drop(kept); let mut r = vec![0.0; nt]; let (mut res, mut scale) = (0f64, 0f64);
         for i in 0..nt {
             if fix[i] != 0 { r[i] = fi[i] - f[i]; if r[i].abs() > scale { scale = r[i].abs(); } }
             else { let d = (fi[i] - f[i]).abs(); if d > res { res = d; } if f[i].abs() > scale { scale = f[i].abs(); } }

@@ -7,6 +7,7 @@ pub mod order;
 pub mod skyline;
 pub mod bcsr;
 pub mod spchol;
+pub mod amg;
 pub mod model3s;
 pub mod frame3d;
 pub mod band;

@@ -232,6 +232,26 @@ const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'beam', 'hole', 'pipe'];
     t.close(); t2.close();
   }
 
+  /* ---------- a solid too large for the profile solver's comfort: multigrid runs in the worker and gives the page's numbers ---------- */
+  {
+    const { t, st } = openS('#beam'); all.push(st); await t.wait(20);
+    const w = t.win, F = w.FEMS, nx = 40, ny = 10, nz = 10, X = [], conn = [], id = (i, j, k) => (k * (ny + 1) + j) * (nx + 1) + i;
+    for (let k = 0; k <= nz; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) X.push(4 * i / nx, 0.5 * j / ny, 0.5 * k / nz);
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) conn.push(id(i, j, k), id(i + 1, j, k), id(i + 1, j + 1, k), id(i, j + 1, k), id(i, j, k + 1), id(i + 1, j, k + 1), id(i + 1, j + 1, k + 1), id(i, j + 1, k + 1));
+    const nn = X.length / 3, mat = [{ E: 210e9, nu: 0.3, t: 0.01, rho: 7850 }];
+    const model = () => ({ kind: 'solid', X: w.Float64Array.from(X), conn: w.Int32Array.from(conn), emat: new w.Uint8Array(conn.length / 8) });
+    const bcs = () => { const fix = new w.Uint8Array(nn * 3), f = new w.Float64Array(nn * 3); for (let q = 0; q < nn; q++) { if (X[3 * q] === 0) fix.fill(1, 3 * q, 3 * q + 3); if (Math.abs(X[3 * q] - 4) < 1e-12) f[3 * q + 2] = -1e3; } return { fix, f }; };
+    const a = bcs(), b = bcs(), mp = model(); mp.mat = mat; mp.kd = F.KD;
+    const page = F.solve(mp, a.fix, a.f);
+    let got = null, steps = 0;
+    w.FEMBG.run(() => ({ m: { kind: 'solveS', model: model(), mat: mat, kd: F.KD, fix: b.fix, F: b.f, g: null }, tr: [b.fix.buffer, b.f.buffer] }), (err, r) => { got = err || r; }, () => { steps++; });
+    ok(await until(() => !!got, 60000) && got.res && got.res.ok, 'a larger solid solves on the worker', got && (got.error || (got.res && got.res.error)));
+    ok(page.ok && page.solver === 'multigrid' && got.res.solver === 'multigrid', 'with the multigrid solver, there and on the page', page.solver + ' ' + (got.res && got.res.solver));
+    ok(same(got.res.U, page.U) && same(got.res.R, page.R) && got.res.iterations === page.iterations, 'and the same numbers, bit for bit', got.res.iterations + ' ' + page.iterations);
+    ok(steps > 0 && t.errors.length === 0, 'its progress reaches the page', steps + ' ' + t.errors);
+    t.close();
+  }
+
   all.forEach((s) => s && s.closeAll());
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

@@ -24,6 +24,9 @@ pub trait Element {
     /// unknowns per node
     fn nd(&self) -> usize;
     fn compute(&self, x: &[f64], m: &Mat, kd: f64) -> ElemOut;
+    /// The stiffness alone into `k` (ned x ned), for the iterative solvers: equal to `compute` up to rounding, and quicker
+    /// where the element has a short way. Returns (usable, warp).
+    fn stiffness(&self, x: &[f64], m: &Mat, kd: f64, k: &mut [f64]) -> (bool, f64) { let o = self.compute(x, m, kd); k.copy_from_slice(&o.k); (o.ok, o.warp) }
     /// Six values at the element centre: shells Nx Ny Nxy Mx My Mxy in element axes, solids the six stresses in global axes.
     fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6];
 }
@@ -50,6 +53,7 @@ impl Element for Brick8 {
         let b = elem3s::solid_k(x, m.e, m.nu);
         ElemOut { k: b.k, mm: b.mm.to_vec(), mt: m.rho, mr: 0.0, nz: [0.0; 3], size: b.vol, warp: 0.0, ok: b.ok }
     }
+    fn stiffness(&self, x: &[f64], m: &Mat, _kd: f64, k: &mut [f64]) -> (bool, f64) { (elem3s::solid_k_fast(x, m.e, m.nu, k), 0.0) }
     fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] { elem3s::solid_centre(x, ue, m.e, m.nu) }
 }
 

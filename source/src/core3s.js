@@ -147,7 +147,7 @@ var FEMS = (function () {
   function fail(code, extra) { var r = { ok: false, error: code, msg: MSG[code] }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
   var CODE = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped'];
   MSG.stopped = 'The calculation was stopped.';
-  var METHOD = [null, 'profile', 'sparse', 'cg', 'mixed'];
+  var METHOD = [null, 'profile', 'sparse', 'cg', 'mixed', 'multigrid'];
 
   /* Forces in the nodes that go with nodal values U (K times U), element by element. */
   function internal(model, U) { var h = handle(model), p = W.put(U, 'f64'); W.x.m3s_internal(h, p); W.done(); checked(h); return W.out(0); }
