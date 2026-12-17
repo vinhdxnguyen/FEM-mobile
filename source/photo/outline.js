@@ -610,7 +610,7 @@ var FEMPhoto = (function () {
       }
       cnt[L] = done; side[L] = seen;
     }
-    var least = Math.max(40, 0.002 * n), most = 0.7 * n, list = [], end = like ? LEVELS - 3 : LEVELS - 1;
+    var least = Math.max(40, 0.0008 * n), most = 0.7 * n, list = [], end = like ? LEVELS - 3 : LEVELS - 1;
     function sides(v) { return (v & 1) + ((v >> 1) & 1) + ((v >> 2) & 1) + ((v >> 3) & 1); }
     for (L = 1; L < end; L++) {   // without given colours the top level counts too: the edge of black on white is as steep as an edge gets
       var A = cnt[L]; if (A < least || A > most || sides(side[L]) >= 3 || cnt[L + 1] === A) continue;
@@ -678,56 +678,195 @@ var FEMPhoto = (function () {
     }
     return { lo: lo, hi: hi };
   }
+  /* The same kind of search from the frame of the picture inward, led by edges alone. It tells for each pixel how strong an edge must
+     be crossed to reach it from outside. What lies behind one closed edge is one object, whatever is printed on it. */
+  function outer(wk) {
+    if (wk.out) return wk.out;
+    var p = wk.p, w = p.w, h = p.h, n = w * h, G = steep(wk), cost = new Uint8Array(n), lev = new Int16Array(n).fill(-1), B = [], L, i, x, y;
+    for (i = 0; i < n; i++) cost[i] = Math.min(LEVELS - 1, Math.round(2 * G[i]));
+    for (L = 0; L < LEVELS; L++) B.push([]);
+    for (x = 0; x < w; x++) { B[cost[x]].push(x); i = (h - 1) * w + x; B[cost[i]].push(i); }
+    for (y = 0; y < h; y++) { i = y * w; B[cost[i]].push(i); i += w - 1; B[cost[i]].push(i); }
+    for (L = 0; L < LEVELS; L++) {
+      var b = B[L];
+      while (b.length) {
+        var q = b.pop(); if (lev[q] >= 0) continue;
+        lev[q] = L;
+        var qx = q % w, qy = (q - qx) / w, nb = [qx > 0 ? q - 1 : -1, qx < w - 1 ? q + 1 : -1, qy > 0 ? q - w : -1, qy < h - 1 ? q + w : -1];
+        for (i = 0; i < 4; i++) { var r = nb[i]; if (r >= 0 && lev[r] < 0) B[Math.max(L, cost[r])].push(r); }
+      }
+    }
+    wk.out = lev; return lev;
+  }
+  /* What the search from outside has not reached by a level, as far as it hangs together with the spot. Thin ridges, which are the
+     edges of other things, are cut through first. Returns the mask, its size and whether it lies clear of the frame. */
+  function behind(wk, seeds, L) {
+    var p = wk.p, w = p.w, h = p.h, n = w * h, lev = wk.out, M = new Uint8Array(n), i, R = 2;
+    for (i = 0; i < n; i++) if (lev[i] > L) M[i] = 1;
+    var E = M; for (i = 0; i < R; i++) E = swell(E, w, h, 0);
+    var S = new Uint8Array(n), st = [], a = 0, clear = true;
+    for (i = 0; i < seeds.length; i++) if (E[seeds[i]] && !S[seeds[i]]) { S[seeds[i]] = 1; st.push(seeds[i]); }
+    if (!st.length) return null;
+    while (st.length) {
+      var q = st.pop(), qx = q % w, nb = [qx > 0 ? q - 1 : -1, qx < w - 1 ? q + 1 : -1, q - w, q + w];
+      for (i = 0; i < 4; i++) { var r = nb[i]; if (r >= 0 && r < n && E[r] && !S[r]) { S[r] = 1; st.push(r); } }
+    }
+    for (i = 0; i < R - 1; i++) S = swell(S, w, h, 1);   // one short of all the way back: the edge itself, a pixel wide, is not reached from outside either
+    for (i = 0; i < n; i++) {
+      if (!S[i] || !M[i]) { S[i] = 0; continue; }
+      a++; var x = i % w; if (x === 0 || x === w - 1 || i < w || i >= n - w) clear = false;
+    }
+    return { S: S, a: a, clear: clear };
+  }
+  /* The whole object round a spot, as the search from outside sees it: the piece that stays the same over a long run of levels,
+     which means that one closed edge stands all the way round it. Null where there is no such piece, as in a cluttered picture,
+     or where it reaches the frame. */
+  function enclosed(wk, q0) {
+    var p = wk.p, w = p.w, h = p.h, n = w * h, lev = outer(wk), x0 = q0 % w, y0 = (q0 - x0) / w, top = 0, dx, dy, seeds = [], L, i;
+    for (dy = -2; dy <= 2; dy++) for (dx = -2; dx <= 2; dx++) {
+      var x = x0 + dx, y = y0 + dy; if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      seeds.push(y * w + x); if (lev[y * w + x] > top) top = lev[y * w + x];
+    }
+    var least = Math.max(40, 0.002 * n), most = 0.6 * n, runs = [];
+    for (L = 4; L < top; L += Math.max(2, L >> 3)) {   // wider steps higher up: some thirty looks at most
+      var b = behind(wk, seeds, L); if (!b || b.a < least) break;
+      runs.push({ L: L, a: b.a, ok: b.clear && b.a <= most });
+    }
+    var best = null;
+    for (i = 0; i < runs.length; i++) {
+      if (!runs[i].ok) continue;
+      var j = i; while (j + 1 < runs.length && runs[j + 1].ok && runs[i].a <= 1.1 * runs[j + 1].a) j++;
+      var len = runs[j].L / runs[i].L;
+      if (runs[j].L - runs[i].L >= 8 && len >= 1.5 && (!best || len > best.len)) best = { len: len, L: runs[j].L };
+    }
+    if (!best) return null;
+    var T = tidy(behind(wk, seeds, best.L).S, w, h), mine = null;
+    var all = pieces(T, w, h);
+    all.forEach(function (pc) { if (!mine && pc.px.indexOf(q0) >= 0) mine = pc; });
+    all.forEach(function (pc) { if (!mine && seeds.some(function (q) { return pc.px.indexOf(q) >= 0; })) mine = pc; });
+    return mine;
+  }
   /* The break to take: the one that stands out most, and of breaks that stand out nearly as much the furthest out. */
   function likeliest(sp) {
     var best = 0; sp.list.forEach(function (c, i) { if (c.score > sp.list[best].score) best = i; });
     var top = sp.list[best].score; sp.list.forEach(function (c, i) { if (c.score >= top - 0.25 && c.level > sp.list[best].level) best = i; });
     return best;
   }
-  function grown(sc, sp, k) {
-    var mine = reach(sc.work, sp, sp.list[k].level); if (!mine) return null;
+  /* The finds at one spot, from the narrowest to the widest: the breaks of the search from the spot, and last the whole object as the
+     search from outside sees it, where there is one. */
+  function grown(sc, g, k) {
+    var inner = g.sp ? g.sp.list.length : 0, mine = k < inner ? reach(sc.work, g.sp, g.sp.list[k].level) : g.whole; if (!mine) return null;
     var o = describe(sc.work.p, mine, sc.objects.length + 1); if (!o) return null;
     o.picked = true;
-    Object.defineProperty(o, 'grown', { value: { sp: sp, k: k }, enumerable: false });
+    Object.defineProperty(o, 'grown', { value: { sp: g.sp, whole: g.whole, k: k, n: inner + (g.whole ? 1 : 0) }, enumerable: false });
     return o;
   }
-  /* The object under a spot of a busy picture, found from the edges around the spot. Null where no edge closes in on it. */
+  /* The object under a spot of a busy picture. Where one closed edge runs all the way round the spot, that is the object, whatever
+     its colours. Otherwise it is the evenly coloured piece under the spot, as far as the edges round it. Null where neither is found. */
   function grow(sc, x, y) {
     var wk = sc.work; if (!wk || !wk.p || wk.p.w < 16 || wk.p.h < 16) return null;
     var p = wk.p, gx = Math.floor(x / p.f), gy = Math.floor(y / p.f); if (gx < 1 || gy < 1 || gx >= p.w - 1 || gy >= p.h - 1) return null;
-    var sp = spread(wk, gy * p.w + gx); if (!sp.list.length) return null;
-    /* a second search keeps to the colours of what the first one found, which shuts out a neighbour that the first leaked into */
-    var k1 = likeliest(sp), again = spread(wk, sp.q0, colours(p, sp, sp.list[k1].level)), o = null;
-    if (again.list.length) {
-      var k2 = likeliest(again), a1 = sp.cnt[sp.list[k1].level], a2 = again.cnt[again.list[k2].level];
-      /* where the first search stood out clearly and the second took in much more, the second ran into a neighbour of like colour */
-      if (!(sp.list[k1].score >= 1 && a2 > 1.4 * a1)) o = grown(sc, again, k2);
+    var q0 = gy * p.w + gx, sp = spread(wk, q0), whole = enclosed(wk, q0), inner = null, k = 0, o = null;
+    if (sp.list.length) {
+      inner = sp; k = likeliest(sp);
+      /* a second search keeps to the colours of what the first one found, which shuts out a neighbour that the first leaked into */
+      var again = spread(wk, q0, colours(p, sp, sp.list[k].level));
+      if (again.list.length) {
+        var k2 = likeliest(again), a1 = sp.cnt[sp.list[k].level], a2 = again.cnt[again.list[k2].level];
+        /* where the first search stood out clearly and the second took in much more, the second may have run into a neighbour of
+           like colour. It has, when most of what it added lies behind an edge well above the one that stopped the first. Behind weak
+           edges lies more of the same surface: the far half of a lid behind its straw. */
+        var over = sp.list[k].score >= 1 && a2 > 1.4 * a1;
+        if (over) { var half = a1 + (a2 - a1) / 2, Lh = 0; while (Lh < LEVELS - 1 && again.cnt[Lh] < half) Lh++; over = Lh > Math.min(2 * sp.list[k].level, sp.list[k].level + 40); }
+        if (!over && reach(wk, again, again.list[k2].level)) { inner = again; k = k2; }
+      }
     }
-    if (!o) o = grown(sc, sp, k1);
+    var g = { sp: inner, whole: whole };
+    if (whole) o = grown(sc, g, inner ? inner.list.length : 0);
+    if (!o && inner) o = grown(sc, g, k);
     if (o) sc.objects.push(o);
     return o;
   }
-  /* The same search taken one break further out (dir > 0) or one back (dir < 0): for a find that stopped short or ran too far.
-     Returns the new object, which takes the place of the old one in the list, or null where there is no such break. */
+  /* The next wider find at the spot (dir > 0) or the next narrower one (dir < 0): for a find that stopped short or ran too far.
+     Returns the new object, which takes the place of the old one in the list, or null where there is none. */
   function wider(sc, o, dir) {
     if (!o || !o.grown) return null;
-    var k = o.grown.k + (dir > 0 ? 1 : -1); if (k < 0 || k >= o.grown.sp.list.length) return null;
-    var nw = grown(sc, o.grown.sp, k); if (!nw) return null;
+    var k = o.grown.k + (dir > 0 ? 1 : -1); if (k < 0 || k >= o.grown.n) return null;
+    var nw = grown(sc, o.grown, k); if (!nw) return null;
     var at = sc.objects.indexOf(o); nw.id = o.id; if (at >= 0) sc.objects[at] = nw; else sc.objects.push(nw);
     return nw;
   }
-  /* Two finds as one object: a body and its lid, say. They must touch or nearly touch. The new object takes the place of the first. */
+  /* The gap between two finds that face each other a short way apart, one above the other or side by side: for each line of the
+     picture that crosses both, the pixels between them. Null where they lie further apart than a tenth of the picture, or face each
+     other along less than half of the shorter one. */
+  function bridge(A, B, w, h) {
+    var far = Math.round(0.1 * Math.max(w, h)), best = null, turn, i, u;
+    for (turn = 0; turn < 2; turn++) {
+      var len = turn ? h : w, lo = [new Int32Array(len).fill(1e9), new Int32Array(len).fill(1e9)], hi = [new Int32Array(len).fill(-1), new Int32Array(len).fill(-1)];
+      [A, B].forEach(function (px0, s) {
+        for (i = 0; i < px0.length; i++) { var q = px0[i], x = q % w, y = (q - x) / w, c = turn ? y : x, v = turn ? x : y; if (v < lo[s][c]) lo[s][c] = v; if (v > hi[s][c]) hi[s][c] = v; }
+      });
+      var px = [], na = 0, nb = 0, both = 0;
+      for (u = 0; u < len; u++) {
+        if (hi[0][u] >= 0) na++; if (hi[1][u] >= 0) nb++; if (hi[0][u] < 0 || hi[1][u] < 0) continue;
+        var from = hi[0][u] < lo[1][u] ? hi[0][u] + 1 : hi[1][u] < lo[0][u] ? hi[1][u] + 1 : -1, to = hi[0][u] < lo[1][u] ? lo[1][u] - 1 : lo[0][u] - 1;
+        if (from < 0) { both++; continue; }   // they overlap along this line
+        if (to - from + 1 > far) continue;
+        both++; for (i = from; i <= to; i++) px.push(turn ? u * w + i : i * w + u);
+      }
+      if (px.length && both >= 0.5 * Math.min(na, nb)) best = best ? best.concat(px) : px;   // up and down, and side to side: a part in a corner is filled both ways
+    }
+    return best;
+  }
+  /* Whether two sets of pixels lie against each other, within three pixels. */
+  function against(A, B, w, h) {
+    var M = new Uint8Array(w * h), i, dx, dy;
+    for (i = 0; i < A.length; i++) M[A[i]] = 1;
+    for (i = 0; i < B.length; i++) {
+      var x = B[i] % w, y = (B[i] - x) / w;
+      for (dy = -3; dy <= 3; dy++) for (dx = -3; dx <= 3; dx++) { var u = x + dx, v = y + dy; if (u >= 0 && v >= 0 && u < w && v < h && M[v * w + u]) return true; }
+    }
+    return false;
+  }
+  /* Two finds as one object: a body and its lid, say. They must touch, or face each other across a small gap, which is then filled
+     straight across. A part added later against one side of such a gap widens the fill to match: the other half of the lid. The new
+     object takes the place of the first. */
   function join(sc, a, b) {
     var wk = sc.work; if (!wk || !a || !b || !a.px || !b.px) return null;
-    var p = wk.p, w = p.w, h = p.h, n = w * h, M = new Uint8Array(n), i, R = 2;
+    var p = wk.p, w = p.w, h = p.h, n = w * h, M = new Uint8Array(n), i, R = 2, q0 = a.px[0], mine, fresh = false;
+    var gaps = (a.gaps || []).concat(b.gaps || []).map(function (g) { return { a: g.a, b: g.b, fill: g.fill }; });
+    function both(A, B) { var seen = new Uint8Array(n), out = A.slice(), k; for (k = 0; k < A.length; k++) seen[A[k]] = 1; for (k = 0; k < B.length; k++) if (!seen[B[k]]) { seen[B[k]] = 1; out.push(B[k]); } return out; }
     for (i = 0; i < a.px.length; i++) M[a.px[i]] = 1;
     for (i = 0; i < b.px.length; i++) M[b.px[i]] = 1;
-    var C = M; for (i = 0; i < R; i++) C = swell(C, w, h, 1); for (i = 0; i < R; i++) C = swell(C, w, h, 0);
-    for (i = 0; i < n; i++) if (M[i]) C[i] = 1;
-    var q0 = a.px[0], mine = null; pieces(C, w, h).forEach(function (pc) { if (!mine && pc.px.indexOf(q0) >= 0) mine = pc; });
-    if (!mine || mine.px.indexOf(b.px[0]) < 0) return null;   // they lie apart
+    function whole() {
+      var C = M, found = null; for (i = 0; i < R; i++) C = swell(C, w, h, 1); for (i = 0; i < R; i++) C = swell(C, w, h, 0);
+      for (i = 0; i < n; i++) if (M[i]) C[i] = 1;
+      pieces(C, w, h).forEach(function (pc) { if (!found && pc.px.indexOf(q0) >= 0) found = pc; });
+      return found && found.px.indexOf(b.px[0]) >= 0 ? found : null;
+    }
+    mine = whole();
+    if (mine) {
+      (a.gaps || []).forEach(function (g, gi) {
+        var onA = against(g.a, b.px, w, h), onB = against(g.b, b.px, w, h); if (onA === onB || !against(g.fill, b.px, w, h)) return;   // beside the gap itself, not somewhere else along that part
+        var side = onA ? 'a' : 'b', wide = { a: g.a, b: g.b }; wide[side] = both(g[side], b.px);
+        var more = bridge(wide.a, wide.b, w, h), added = []; if (!more) return;
+        for (i = 0; i < more.length; i++) if (!M[more[i]]) { M[more[i]] = 1; added.push(more[i]); }
+        if (!added.length) return;
+        gaps[gi] = { a: wide.a, b: wide.b, fill: g.fill.concat(added) };
+        fresh = true;
+      });
+      if (fresh) mine = whole();
+    } else {
+      var gap = bridge(a.px, b.px, w, h); if (!gap) return null;   // they lie apart
+      for (i = 0; i < gap.length; i++) M[gap[i]] = 1;
+      mine = whole(); fresh = true;
+      gaps.push({ a: a.px, b: b.px, fill: gap });
+    }
+    if (!mine) return null;
     var o = describe(p, mine, a.id); if (!o) return null;
     o.picked = true;
+    Object.defineProperty(o, 'gaps', { value: gaps, enumerable: false });
+    if (fresh) Object.defineProperty(o, 'bridged', { value: true, enumerable: false });
     var at = sc.objects.indexOf(a); if (at >= 0) sc.objects[at] = o; else sc.objects.push(o);
     at = sc.objects.indexOf(b); if (at >= 0) sc.objects.splice(at, 1);
     return o;
