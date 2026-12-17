@@ -80,6 +80,7 @@ var FEMRange = (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var hyp = Math.hypot, PI = Math.PI;
+  var OPTSKEY = 'femmobile.controls';                                               // '0' when the controls under the drawing are hidden
 
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
   var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true, sea: FEMSea.clean(null) }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
@@ -1462,6 +1463,22 @@ var FEMRange = (function () {
     });
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
+    /* The strip above the controls hides or shows them on all three screens; the list that picks the result, or the mode, stays (app.css).
+       The choice is kept for the next visit. */
+    var bo = $('bOpts');
+    var showOpts = function (show) {
+      $('app').classList.toggle('noopts', !show); bo.setAttribute('aria-expanded', show ? 'true' : 'false');
+      bo.lastChild.textContent = show ? 'Hide controls' : 'Show controls';
+    };
+    bo.addEventListener('click', function () {
+      var show = $('app').classList.contains('noopts'), a = document.activeElement;
+      if (!show && a && a !== bo && a.blur) a.blur();   // a box being typed in is not left open, with its keyboard, behind hidden controls
+      showOpts(show);
+      try { localStorage.setItem(OPTSKEY, show ? '1' : '0'); } catch (e) { /* storage may be off */ }
+      /* each screen sizes its own canvas to the new room at once, so no frame is drawn stretched */
+      try { window.dispatchEvent(new Event('resize')); } catch (e) { resize(); }
+    });
+    try { if (localStorage.getItem(OPTSKEY) === '0') showOpts(false); } catch (e) { /* storage may be off */ }
     if (window.matchMedia) {
       var mq = window.matchMedia('(prefers-color-scheme: dark)'), f = function () { palette(); draw(); };
       if (mq.addEventListener) mq.addEventListener('change', f); else if (mq.addListener) mq.addListener(f);

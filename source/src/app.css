@@ -27,6 +27,20 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 .btn.ghost{background:transparent;color:var(--muted)}
 .btn.danger{color:var(--danger)}
 #opts{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--line);padding:8px 10px;padding-left:calc(10px + env(safe-area-inset-left,0px));padding-right:calc(10px + env(safe-area-inset-right,0px))}
+/* the strip above the controls: a tap hides them so the drawing gets the room, another tap brings them back */
+.optsbar{position:relative;flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:28px;margin:0;padding:0;border:0;border-top:1px solid var(--line);border-radius:0;background:var(--panel);color:var(--muted);font-size:12.5px;line-height:1}
+.optsbar:active{background:var(--chip)}
+.optsbar svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#app.noopts .optsbar svg{transform:rotate(180deg)}
+.optsbar::before{content:"";position:absolute;left:0;right:0;top:-8px;height:8px}   /* a finger that lands just above the strip still counts */
+#app>#opts,#app>#opts3,#app>#optsS{border-top:0;padding-top:4px}
+/* hidden controls: every row goes, except that a result keeps the list that picks what the colours show (and the face of a plate),
+   and a mode keeps its stepper, in one row at the right, under or near the colour bar */
+#app.noopts>#opts,#app.noopts>#opts3,#app.noopts>#optsS{padding-top:0;padding-bottom:0}
+#app.noopts>#opts>*,#app.noopts>#opts3>*,#app.noopts>#optsS>*{display:none!important}
+#app.noopts #oResult:not([hidden]),#app.noopts #oModes:not([hidden]),#app.noopts #o3Result:not([hidden]),#app.noopts #o3Modes:not([hidden]),#app.noopts #oSResult:not([hidden]),#app.noopts #oSModes:not([hidden]){display:flex!important;justify-content:flex-end;padding:2px 0 6px}
+#app.noopts #oResult>:not(#resField),#app.noopts #oModes>:not(:first-child):not(#modeFreq),#app.noopts #o3Result>:not(#res3Field),#app.noopts #o3Modes>:not(:first-child),#app.noopts #oSResult>:not(#resSField):not(#faceS),#app.noopts #oSModes>:not(:first-child){display:none!important}
+#app.noopts #modeFreq{flex:0 1 auto}
 .orow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:40px}
 .hint{color:var(--muted);font-size:13.5px;flex:1 1 150px}
 .chip{min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--chip);font-size:14.5px;white-space:nowrap}
@@ -84,7 +98,7 @@ tr.cur td{color:var(--accent);font-weight:650}
 @media (prefers-color-scheme:dark){.sheet p.warn{color:#fbbf24}}
 #err{position:fixed;left:8px;right:8px;top:8px;z-index:50;background:#7f1d1d;color:#fff;padding:10px 12px;border-radius:10px;font-size:13px}
 
-@media (orientation:landscape) and (max-height:500px){#top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}.ib{height:36px}#opts{padding-top:4px;padding-bottom:4px}.hint{display:none}#tools{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
+@media (orientation:landscape) and (max-height:500px){.optsbar{height:22px}#app>#opts,#app>#opts3,#app>#optsS{padding-top:2px}#top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}.ib{height:36px}#opts{padding-top:4px;padding-bottom:4px}.hint{display:none}#tools{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
 table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes th{padding:7px 3px;vertical-align:bottom}
 @media (max-width:400px){table.m3 th:nth-child(3),table.m3 td:nth-child(3){display:none}}
 .rfield{height:40px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--text);font-size:16px;padding:0 8px;max-width:100%}
