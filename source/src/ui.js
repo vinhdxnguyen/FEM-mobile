@@ -1046,7 +1046,8 @@ var FEMRange = (function () {
     var b = bounds();
     if (!b || cw < 2) { view.s = 40; view.ox = cw / 2; view.oy = ch * 0.58; return; }
     var pad = 64, w = b.x1 - b.x0, h = b.y1 - b.y0, s = Math.min(w > 0 ? (cw - 2 * pad) / w : 1e9, h > 0 ? (ch - 2 * pad) / h : 1e9);
-    view.s = Math.max(6, Math.min(300, isFinite(s) && s < 1e8 ? s : 40));
+    var top = Math.max(300, Math.min(2000, 180 / Math.max(b.diag, 1e-9)));   // a part the size of a hand still fills a good piece of the screen
+    view.s = Math.max(6, Math.min(top, isFinite(s) && s < 1e8 ? s : 40));
     view.ox = cw / 2 - (b.x0 + b.x1) / 2 * view.s; view.oy = ch / 2 + (b.y0 + b.y1) / 2 * view.s;
   }
 
@@ -1497,8 +1498,35 @@ var FEMRange = (function () {
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
+  /* An outline from a photo joins the sketch as members: o = { pts: [[x, y], ...] in metres, sweep: [...] }, side k from pts[k] to the next
+     point and back to the first at the end; sweep 0 is a straight side, any other value the angle an arc turns through, anticlockwise when
+     positive. It lands to the right of what is already drawn. Returns how many members it added. */
+  function addOutline(o) {
+    if (!o || !o.pts || o.pts.length < 2) return 0;
+    if (ui.pending) applyPending(ui.pending.guess);   // a stroke that still waits for its answer is kept, as on leaving Draw
+    var b = bounds(), n = o.pts.length, x1 = -Infinity, dx = 0, dy = 0, arr = [], k, P;
+    if (b) {
+      o.pts.forEach(function (p) { if (p[0] > x1) x1 = p[0]; });
+      dx = Math.ceil((b.x1 + Math.max(cfg.grid, 0.2 * Math.max(x1, b.x1 - b.x0))) / cfg.grid) * cfg.grid; dy = Math.round(b.y0 / cfg.grid) * cfg.grid;
+    }
+    P = o.pts.map(function (p) { return [p[0] + dx, p[1] + dy]; });
+    if (n === 2 && Math.abs(Math.abs(o.sweep[0]) - Math.PI) < 1e-6 && Math.abs(o.sweep[0] - o.sweep[1]) < 1e-6) {
+      var C = [(P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2], R = FEM.dist(P[0], P[1]) / 2;
+      if (R > 1e-6) arr.push({ kind: 'circle', pts: FEM.circlePts(C, R, 64, Math.atan2(P[0][1] - C[1], P[0][0] - C[0])), closed: true, c: C, r: R });
+    } else for (k = 0; k < n; k++) {
+      var A = P[k], B = P[(k + 1) % n], arc = o.sweep[k] ? FEM.arcThrough([A[0], A[1]], [B[0], B[1]], o.sweep[k]) : null;
+      if (FEM.dist(A, B) < 1e-6) continue;
+      arr.push(arc ? { kind: 'arc', pts: arc.pts, closed: false, c: arc.c, r: arc.r } : { kind: 'line', pts: [[A[0], A[1]], [B[0], B[1]]], closed: false });
+    }
+    if (!arr.length) return 0;
+    closeSheets();
+    commit(function () { arr.forEach(function (pr) { pr.id = S.nextId++; S.prims.push(pr); }); });
+    setMode('draw'); zoomFit(); draw();
+    toast('Photo outline added as ' + (arr.length === 1 ? '1 member' : arr.length + ' members') + '. Now set supports and loads.', 'Undo', doUndo, '', 6000);
+    return arr.length;
+  }
   window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS, draw: draw,
-    x: { model: modelNow, show: showState, addStress: addStress, live: function () { return LIVE.map(function (f) { return f.id; }); }, toast: toast, hideToast: hideToast, fmtU: fmtU, fmtF: function (v, id) { return fmtF(v, fieldOf(id)); }, solve: doSolve, sync: syncAll,
+    x: { model: modelNow, show: showState, addStress: addStress, live: function () { return LIVE.map(function (f) { return f.id; }); }, toast: toast, hideToast: hideToast, fmtU: fmtU, fmtF: function (v, id) { return fmtF(v, fieldOf(id)); }, solve: doSolve, sync: syncAll, addOutline: addOutline,
          scaleTo: function (top, diag) { if (top > 0) { ui.scale = niceNear(Math.max(1e-6, 0.13 * Math.max(diag, 1e-9) / top)); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); } } } };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');

@@ -52,6 +52,10 @@ To remove many loads and supports at once, choose **Box** on the Erase row and d
 
 Undo, redo, three examples and the material settings are in the top bar and the menu.
 
+## Start from a photo
+
+**Add photo**, on the Draw row, starts a sketch from a picture of a flat object, taken straight on, on the spot or from the library. Tap the object when the photo shows more than one, check its outline of straight sides and arcs by hand, give one length you know, and choose **2D sketch**. The outline joins the sketch as a closed frame of members along its edge, not a filled plate. The picture is read on the device and sent nowhere. A plain background works best.
+
 ## The 3D floater
 
 The app also holds a ready-made 3D model: a coarse beam model of the UMaine VolturnUS-S semi-submersible, the reference floater for the IEA 15 MW wind turbine. Tap **3D** in the top bar, or open the link with `#floater` at its end. **2D sketch** goes back to the sketch, which is kept as it was.

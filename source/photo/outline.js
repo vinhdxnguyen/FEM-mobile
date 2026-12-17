@@ -1,0 +1,576 @@
+/* FEM Sketch photo outline: finds the objects in a picture and fits the outline of each with straight sides and circular arcs.
+   Pure functions, no DOM and no page state: pixels in, outline data out. The picture never leaves this code.
+   Picture coordinates: x to the right, y down, in pixels of the picture that was given, (0, 0) at its top left corner.
+
+   scan(img)            img = { data: RGBA bytes, width, height }. Returns { version, unit: 'px', width, height, objects }.
+                        Each object: { id, area, box, cut, holes, tol, contour, outline, err }.
+   at(scan, x, y)       the object under a point; where none was found there, the object is searched from that point's colour.
+   part(scan, x, y)     always that search from the point's colour: one of two objects that touch and differ in colour.
+   fit(contour, tol)    lines and arcs through a traced contour: { pts, sweep }. Side k runs from pts[k] to pts[k + 1] (the last one
+                        back to pts[0]). sweep[k] is 0 for a straight side, else the angle in radians that the arc turns through,
+                        positive when the angle atan2(y, x) about its centre grows.
+   square(outline)      turns a nearly upright outline upright and makes nearly level and nearly plumb sides exactly so.
+   sample(outline, n)   the outline as a closed row of points, n to a full turn of an arc.
+   toMetres(outline, k) k metres per pixel: the outline with y up, its lower left corner at (0, 0): { version, unit: 'm', pts, sweep }. */
+var FEMPhoto = (function () {
+  'use strict';
+  var VERSION = 1, hyp = Math.hypot, PI = Math.PI;
+  var SIDE = 400;        // the longest side of the picture the search works on, in pixels
+  var MAXOBJ = 8;        // at most this many objects are offered
+
+  /* ---------- the picture, made small ---------- */
+  /* Whole blocks of f x f pixels are averaged, which also takes out most of the camera noise. */
+  function shrink(img, side) {
+    var W = img.width, H = img.height, f = Math.max(1, Math.ceil(Math.max(W, H) / side));
+    var w = Math.floor(W / f), h = Math.floor(H / f), n = w * h, D = img.data;
+    var r = new Float32Array(n), g = new Float32Array(n), b = new Float32Array(n), k = 1 / (f * f);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var sr = 0, sg = 0, sb = 0;
+      for (var j = 0; j < f; j++) {
+        var o = ((y * f + j) * W + x * f) * 4;
+        for (var i = 0; i < f; i++, o += 4) { sr += D[o]; sg += D[o + 1]; sb += D[o + 2]; }
+      }
+      var q = y * w + x; r[q] = sr * k; g[q] = sg * k; b[q] = sb * k;
+    }
+    return { w: w, h: h, f: f, ch: [blur(r, w, h), blur(g, w, h), blur(b, w, h)] };
+  }
+  function blur(a, w, h) {
+    var t = new Float32Array(w * h), o = new Float32Array(w * h), x, y, q;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { q = y * w + x; t[q] = (a[y * w + (x > 0 ? x - 1 : x)] + a[q] + a[y * w + (x < w - 1 ? x + 1 : x)]) / 3; }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { q = y * w + x; o[q] = (t[(y > 0 ? y - 1 : y) * w + x] + t[q] + t[(y < h - 1 ? y + 1 : y) * w + x]) / 3; }
+    return o;
+  }
+
+  /* ---------- the background ---------- */
+  /* Solves A x = b for a small dense system, in place. */
+  function solveSmall(A, b, n) {
+    for (var c = 0; c < n; c++) {
+      var p = c, r, k;
+      for (r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+      if (Math.abs(A[p][c]) < 1e-12) return null;
+      var t = A[c]; A[c] = A[p]; A[p] = t; var tb = b[c]; b[c] = b[p]; b[p] = tb;
+      for (r = c + 1; r < n; r++) { var m = A[r][c] / A[c][c]; for (k = c; k < n; k++) A[r][k] -= m * A[c][k]; b[r] -= m * b[c]; }
+    }
+    var x = new Array(n);
+    for (var i = n - 1; i >= 0; i--) { var s = b[i]; for (var j = i + 1; j < n; j++) s -= A[i][j] * x[j]; x[i] = s / A[i][i]; }
+    return x;
+  }
+  function terms(u, v) { return [1, u, v, u * u, u * v, v * v]; }
+  /* The background is taken from a band along the four edges: each colour as a smooth surface over the picture (level, slope and
+     a bowl shape), so uneven light and dark corners are followed. Edge pixels that do not fit, such as an object that runs out of
+     the picture, are left out and the surface is fitted again. */
+  function background(p) {
+    var w = p.w, h = p.h, bw = Math.max(2, Math.round(0.04 * Math.min(w, h))), S = [], x, y, c, i;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) if (x < bw || y < bw || x >= w - bw || y >= h - bw) S.push(y * w + x);
+    /* the smooth surface through the values val(q) of the edge pixels that are kept */
+    function surface(keep, val) {
+      var A = [], B = [0, 0, 0, 0, 0, 0], j;
+      for (j = 0; j < 6; j++) A.push([0, 0, 0, 0, 0, 0]);
+      for (j = 0; j < S.length; j++) {
+        if (keep && !keep[j]) continue;
+        var q = S[j], t = terms(2 * (q % w) / w - 1, 2 * Math.floor(q / w) / h - 1), v = val(q);
+        for (var a = 0; a < 6; a++) { B[a] += t[a] * v; for (var d = 0; d < 6; d++) A[a][d] += t[a] * t[d]; }
+      }
+      return solveSmall(A, B, 6);
+    }
+    var keep = new Uint8Array(S.length).fill(1), co = null, med = 0;
+    for (var round = 0; round < 3; round++) {
+      var fitc = [0, 1, 2].map(function (ch) { return surface(keep, function (q) { return p.ch[ch][q]; }); });
+      if (!fitc[0] || !fitc[1] || !fitc[2]) break;
+      co = fitc;
+      var res = new Float32Array(S.length);
+      for (i = 0; i < S.length; i++) res[i] = away(p, co, S[i]);
+      var sorted = Array.prototype.slice.call(res).sort(function (m, n) { return m - n; });
+      med = sorted[Math.floor(sorted.length / 2)];
+      var lim = Math.max(3 * med, 8), left = 0;
+      for (i = 0; i < S.length; i++) { keep[i] = res[i] <= lim ? 1 : 0; left += keep[i]; }
+      if (left < 0.3 * S.length) break;
+    }
+    var bgm = { co: co, noise: med, cl: null, gain: null };
+    if (!co || med <= 10) return bgm;
+    /* A patterned background (stripes, tiles): one smooth surface does not fit it. The light is then taken from the brightness of
+       all edge pixels and divided out, and the edge colours are sorted into two or three groups. A colour counts as background
+       when it is one of the groups, a blend of two (the blurred line where they meet), or a darker shade of those (a shadow). */
+    var gain = surface(null, function (q) { return (p.ch[0][q] + p.ch[1][q] + p.ch[2][q]) / 3; });
+    if (!gain || !(gain[0] > 1)) return bgm;
+    bgm.gain = gain;
+    var R = [], cl = [], it, k;
+    for (i = 0; i < S.length; i++) R.push(evened(p, gain, S[i]));
+    function d2(a, b) { return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]); }
+    for (var K = 2; K <= 3; K++) {
+      cl = [R[0]];
+      while (cl.length < K) { var fb = 0, fd = -1; for (i = 0; i < R.length; i += 3) { var near = Infinity; for (k = 0; k < cl.length; k++) near = Math.min(near, d2(R[i], cl[k])); if (near > fd) { fd = near; fb = i; } } cl.push(R[fb]); }
+      for (it = 0; it < 8; it++) {
+        var sum = cl.map(function () { return [0, 0, 0, 0]; });
+        for (i = 0; i < R.length; i++) { var bk = 0, bd = Infinity; for (k = 0; k < K; k++) { var dd = d2(R[i], cl[k]); if (dd < bd) { bd = dd; bk = k; } } sum[bk][0] += R[i][0]; sum[bk][1] += R[i][1]; sum[bk][2] += R[i][2]; sum[bk][3]++; }
+        cl = sum.map(function (q, j) { return q[3] ? [q[0] / q[3], q[1] / q[3], q[2] / q[3]] : cl[j]; });
+      }
+      bgm.cl = cl;
+      var dist = R.map(function (r) { return blend(r, cl, 1); }).sort(function (m, n) { return m - n; });
+      bgm.noise = dist[Math.floor(dist.length / 2)]; bgm.most = dist[Math.floor(0.97 * dist.length)];
+      if (bgm.noise <= 10) break;
+    }
+    return bgm;
+  }
+  /* The colour of pixel q less the smooth background there. */
+  function diff(p, co, q) {
+    var t = terms(2 * (q % p.w) / p.w - 1, 2 * Math.floor(q / p.w) / p.h - 1), o = [0, 0, 0];
+    for (var c = 0; c < 3; c++) { var m = 0; for (var a = 0; a < 6; a++) m += co[c][a] * t[a]; o[c] = p.ch[c][q] - m; }
+    return o;
+  }
+  function away(p, co, q) { var d = diff(p, co, q); return hyp(d[0], d[1], d[2]); }
+  /* The colour of pixel q with the uneven light divided out. */
+  function evened(p, gain, q) {
+    var t = terms(2 * (q % p.w) / p.w - 1, 2 * Math.floor(q / p.w) / p.h - 1), g = 0;
+    for (var a = 0; a < 6; a++) g += gain[a] * t[a];
+    var k = gain[0] / Math.max(g, 0.25 * gain[0]);
+    return [p.ch[0][q] * k, p.ch[1][q] * k, p.ch[2][q] * k];
+  }
+  /* How far a colour is from the nearest background group or blend of two groups, each taken s times as bright. */
+  function blend(r, cl, s) {
+    var best = Infinity;
+    for (var a = 0; a < cl.length; a++) for (var b = a; b < cl.length; b++) {
+      var A = [s * cl[a][0], s * cl[a][1], s * cl[a][2]], e = [s * cl[b][0] - A[0], s * cl[b][1] - A[1], s * cl[b][2] - A[2]], L2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
+      var t = L2 > 0 ? ((r[0] - A[0]) * e[0] + (r[1] - A[1]) * e[1] + (r[2] - A[2]) * e[2]) / L2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      var d = hyp(r[0] - A[0] - t * e[0], r[1] - A[1] - t * e[1], r[2] - A[2] - t * e[2]); if (d < best) best = d;
+    }
+    return best;
+  }
+  var SHADES = [1, 0.92, 0.84, 0.76, 0.68];
+  /* How far pixel q is from the background (d), how much of that a shadow could not have made (off), and whether the pixel
+     looks like background in shadow: the same colour, only darker. */
+  function judge(p, bg, q) {
+    if (bg.cl) {
+      var v = evened(p, bg.gain, q), least = Infinity;
+      for (var i = 0; i < SHADES.length; i++) { var bd = blend(v, bg.cl, SHADES[i]); if (bd < least) least = bd; }
+      return { d: least, off: least, shade: false };
+    }
+    var d = diff(p, bg.co, q);
+    var D = hyp(d[0], d[1], d[2]), b = [p.ch[0][q] - d[0], p.ch[1][q] - d[1], p.ch[2][q] - d[2]], bb = b[0] * b[0] + b[1] * b[1] + b[2] * b[2];
+    var s = bb > 0 ? (p.ch[0][q] * b[0] + p.ch[1][q] * b[1] + p.ch[2][q] * b[2]) / bb : 1;
+    var off = hyp(p.ch[0][q] - s * b[0], p.ch[1][q] - s * b[1], p.ch[2][q] - s * b[2]);
+    return { d: D, off: off, shade: s >= 0.4 && s < 0.985 && off <= Math.max(6, 0.3 * D) };
+  }
+
+  /* ---------- object or background ---------- */
+  /* Otsu's threshold of the values v[i] for the pixels with on[i] set (all of them when on is null): the split that best parts two groups. */
+  function otsu(v, on, top) {
+    var H = new Float64Array(256), n = 0, i, k = 255 / (top > 0 ? top : 1);
+    for (i = 0; i < v.length; i++) if (!on || on[i]) { H[Math.min(255, Math.floor(v[i] * k))]++; n++; }
+    if (!n) return { t: 0, lo: 0, hi: 0, nlo: 0, nhi: 0 };
+    var sum = 0; for (i = 0; i < 256; i++) sum += i * H[i];
+    var wb = 0, sb = 0, best = -1, bt = 0, blo = 0, bhi = 0, bn = 0;
+    for (i = 0; i < 255; i++) {
+      wb += H[i]; if (!wb) continue; var wf = n - wb; if (!wf) break;
+      sb += i * H[i]; var mb = sb / wb, mf = (sum - sb) / wf, between = wb * wf * (mb - mf) * (mb - mf);
+      if (between > best) { best = between; bt = i + 1; blo = mb; bhi = mf; bn = wb; }
+    }
+    return { t: bt / k, lo: blo / k, hi: bhi / k, nlo: bn, nhi: n - bn };
+  }
+  /* A pixel takes the side that most of its 3 x 3 neighbourhood is on: single specks and pinholes go. */
+  function tidy(M, w, h) {
+    var O = new Uint8Array(M);
+    for (var y = 1; y < h - 1; y++) for (var x = 1; x < w - 1; x++) {
+      var q = y * w + x, s = M[q - w - 1] + M[q - w] + M[q - w + 1] + M[q - 1] + M[q] + M[q + 1] + M[q + w - 1] + M[q + w] + M[q + w + 1];
+      O[q] = s >= 5 ? 1 : 0;
+    }
+    return O;
+  }
+  /* The connected pieces of a mask, touching sides and corners. Returns for each its pixels, size, box, how many edges of the picture it
+     touches and whether it runs right across. */
+  function pieces(M, w, h) {
+    var L = new Int32Array(w * h), out = [], st = new Int32Array(w * h), q0;
+    for (q0 = 0; q0 < w * h; q0++) {
+      if (!M[q0] || L[q0]) continue;
+      var id = out.length + 1, top = 0, px = [], x0 = w, y0 = h, x1 = -1, y1 = -1;
+      st[top++] = q0; L[q0] = id;
+      while (top) {
+        var q = st[--top], x = q % w, y = (q - x) / w; px.push(q);
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          var r = yy * w + xx; if (M[r] && !L[r]) { L[r] = id; st[top++] = r; }
+        }
+      }
+      var e = [x0 <= 0, y0 <= 0, x1 >= w - 1, y1 >= h - 1];
+      out.push({ px: px, area: px.length, x0: x0, y0: y0, x1: x1, y1: y1, edges: e[0] + e[1] + e[2] + e[3], across: (e[0] && e[2]) || (e[1] && e[3]) });
+    }
+    return out;
+  }
+  /* The largest value of a within r pixels to each side, inside the box x0..x1, y0..y1. */
+  function maxNear(a, w, x0, y0, x1, y1, r) {
+    var t = new Float32Array(a.length), o = new Float32Array(a.length), x, y, k, m;
+    for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) { m = 0; for (k = Math.max(x0, x - r); k <= Math.min(x1, x + r); k++) if (a[y * w + k] > m) m = a[y * w + k]; t[y * w + x] = m; }
+    for (y = y0; y <= y1; y++) for (x = x0; x <= x1; x++) { m = 0; for (k = Math.max(y0, y - r); k <= Math.min(y1, y + r); k++) if (t[k * w + x] > m) m = t[k * w + x]; o[y * w + x] = m; }
+    return o;
+  }
+  /* A piece is first cut out generously, so it holds the blurred rim of the object and often the shadow beside it. Its edge is
+     then peeled back, pixel by pixel from the outside, for as long as a pixel is less than half as strong as the strongest pixel
+     close by, which puts the edge in the middle of the blur.
+     Strength is how far the colour is from the background. Where most of the piece is clearly another colour than the background,
+     only the part of that distance counts that a shadow cannot make (a shadow darkens, it does not change the colour), so a
+     shadow comes off however dark it is. An object that is itself a darker shade of the background cannot be told from its shadow
+     that way: there a shadow comes off only when it is much weaker than the object. */
+  function peel(p, wk, pc) {
+    var w = p.w, h = p.h, In = new Uint8Array(w * h), Dm = new Float32Array(w * h), i, q, gone = 0;
+    function middle(v) { v.sort(function (a, b) { return a - b; }); return v.length ? v[v.length >> 1] : 0; }
+    var ds = [], os = [];
+    for (i = 0; i < pc.area; i += 3) ds.push(wk.D[pc.px[i]]);
+    var midD = middle(ds);
+    for (i = 0; i < pc.area; i += 3) if (wk.D[pc.px[i]] >= midD) os.push(wk.off[pc.px[i]]);
+    var midO = middle(os), hued = midO >= Math.max(15, 0.3 * midD), A = hued ? wk.off : wk.D, mid = hued ? midO : midD;
+    for (i = 0; i < pc.area; i++) { q = pc.px[i]; In[q] = 1; Dm[q] = A[q]; }
+    if (hued) for (i = 0; i < pc.area; i++) { q = pc.px[i]; if (wk.shade[q] && A[q] < 0.3 * mid) { In[q] = 0; Dm[q] = 0; gone++; } }
+    var near = maxNear(Dm, w, pc.x0, pc.y0, pc.x1, pc.y1, 4), wide = hued ? near : maxNear(Dm, w, pc.x0, pc.y0, pc.x1, pc.y1, 14);
+    var list = pc.px.slice(), next, mark = new Uint8Array(w * h);
+    function edge(c) { var x = c % w, y = (c - x) / w; return x === 0 || y === 0 || x === w - 1 || y === h - 1 ? false : !(In[c - 1] && In[c + 1] && In[c - w] && In[c + w]); }
+    for (var round = 0; round < 60 && list.length; round++) {
+      next = [];
+      for (i = 0; i < list.length; i++) {
+        q = list[i]; if (!In[q] || mark[q] || !edge(q)) continue;
+        if (A[q] < 0.5 * (wk.shade[q] ? wide[q] : near[q])) { mark[q] = 1; next.push(q); }
+      }
+      for (i = 0; i < next.length; i++) { In[next[i]] = 0; gone++; }
+      list = [];
+      for (i = 0; i < next.length; i++) { q = next[i]; list.push(q - 1, q + 1, q - w, q + w); }
+    }
+    /* background in shadow that the piece closes in on all sides, as seen through a hole, comes out as well */
+    if (!hued) for (i = 0; i < pc.area; i++) { q = pc.px[i]; if (In[q] && wk.shade[q] && A[q] < 0.5 * mid) { In[q] = 0; gone++; } }
+    if (!gone) return pc;
+    var parts = pieces(tidy(In, w, h), w, h), best = null;
+    parts.forEach(function (c) { if (!best || c.area > best.area) best = c; });
+    return best || pc;
+  }
+
+  /* ---------- the edge of one piece ---------- */
+  /* The piece on a small grid of its own with an empty rim, holes filled. */
+  function solid(p, pc) {
+    var w = pc.x1 - pc.x0 + 3, h = pc.y1 - pc.y0 + 3, M = new Uint8Array(w * h), i;
+    for (i = 0; i < pc.area; i++) { var q = pc.px[i], x = q % p.w, y = (q - x) / p.w; M[(y - pc.y0 + 1) * w + (x - pc.x0 + 1)] = 1; }
+    var out = new Uint8Array(w * h), st = new Int32Array(w * h), top = 0;
+    st[top++] = 0; out[0] = 1;
+    while (top) {
+      var c = st[--top], cx = c % w, cy = (c - cx) / w, nb = [cx > 0 ? c - 1 : -1, cx < w - 1 ? c + 1 : -1, cy > 0 ? c - w : -1, cy < h - 1 ? c + w : -1];
+      for (i = 0; i < 4; i++) { var r = nb[i]; if (r >= 0 && !M[r] && !out[r]) { out[r] = 1; st[top++] = r; } }
+    }
+    var holeM = new Uint8Array(w * h), filled = 0;
+    for (i = 0; i < w * h; i++) if (!M[i] && !out[i]) { holeM[i] = 1; filled++; }
+    var holes = 0;
+    if (filled) pieces(holeM, w, h).forEach(function (hp) { if (hp.area >= Math.max(12, 0.004 * pc.area)) holes++; });
+    for (i = 0; i < w * h; i++) if (holeM[i]) M[i] = 1;
+    return { M: M, w: w, h: h, holes: holes, area: pc.area + filled };
+  }
+  /* Walks once round the piece along the cracks between pixels, the piece on the right hand. Returns the corners passed, in grid units. */
+  function trace(s) {
+    var M = s.M, w = s.w, h = s.h, q0 = 0;
+    while (q0 < w * h && !M[q0]) q0++;
+    if (q0 >= w * h) return [];
+    var sx = q0 % w, sy = (q0 - sx) / w, x = sx + 1, y = sy, d = 0, P = [[sx, sy], [x, y]];
+    var DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
+    function at(px, py) { return px >= 0 && py >= 0 && px < w && py < h && M[py * w + px] === 1; }
+    var guard = 4 * w * h + 8;
+    while (guard-- > 0) {
+      var L, R;   // the pixels ahead to the left and to the right of the way we walk
+      if (d === 0) { L = at(x, y - 1); R = at(x, y); } else if (d === 1) { L = at(x, y); R = at(x - 1, y); }
+      else if (d === 2) { L = at(x - 1, y); R = at(x - 1, y - 1); } else { L = at(x - 1, y - 1); R = at(x, y - 1); }
+      d = L ? (d + 3) % 4 : R ? d : (d + 1) % 4;
+      x += DX[d]; y += DY[d];
+      if (x === sx && y === sy) break;
+      P.push([x, y]);
+    }
+    return P;
+  }
+  /* The crack walk gives stairs. The middles of its steps make a slope of them, and a short running mean takes out the rest. */
+  function smooth(P) {
+    var n = P.length, M = [], i;
+    for (i = 0; i < n; i++) { var a = P[i], b = P[(i + 1) % n]; M.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); }
+    var O = [], W = [1, 2, 3, 2, 1];
+    for (i = 0; i < n; i++) {
+      var sx = 0, sy = 0;
+      for (var k = -2; k <= 2; k++) { var q = M[(i + k + 2 * n) % n]; sx += W[k + 2] * q[0]; sy += W[k + 2] * q[1]; }
+      O.push([sx / 9, sy / 9]);
+    }
+    return O;
+  }
+
+  /* ---------- lines and arcs through a contour ---------- */
+  function boxOf(P) {
+    var a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (var i = 0; i < P.length; i++) { if (P[i][0] < a) a = P[i][0]; if (P[i][0] > c) c = P[i][0]; if (P[i][1] < b) b = P[i][1]; if (P[i][1] > d) d = P[i][1]; }
+    return [a, b, c, d];
+  }
+  function segDist(p, a, b) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], L2 = dx * dx + dy * dy, t = L2 > 0 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2 : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t; return hyp(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+  }
+  /* The circle that fits best the points C[i0], C[i0 + 1], ... (cnt of them, round the end of the row). */
+  function circleOf(C, i0, cnt) {
+    var n = C.length, mx = 0, my = 0, i, p;
+    for (i = 0; i < cnt; i++) { p = C[(i0 + i) % n]; mx += p[0]; my += p[1]; }
+    mx /= cnt; my /= cnt;
+    var suu = 0, svv = 0, suv = 0, suuu = 0, svvv = 0, suvv = 0, svuu = 0;
+    for (i = 0; i < cnt; i++) { p = C[(i0 + i) % n]; var u = p[0] - mx, v = p[1] - my; suu += u * u; svv += v * v; suv += u * v; suuu += u * u * u; svvv += v * v * v; suvv += u * v * v; svuu += v * u * u; }
+    var det = suu * svv - suv * suv; if (Math.abs(det) < 1e-9 * (suu + svv) * (suu + svv) || !(det !== 0)) return null;
+    var e = (suuu + suvv) / 2, f = (svvv + svuu) / 2, uc = (e * svv - f * suv) / det, vc = (f * suu - e * suv) / det;
+    var r = Math.sqrt(uc * uc + vc * vc + (suu + svv) / cnt), cx = mx + uc, cy = my + vc, ss = 0, worst = 0, turn = 0, prev = 0;
+    for (i = 0; i < cnt; i++) {
+      p = C[(i0 + i) % n]; var dv = Math.abs(hyp(p[0] - cx, p[1] - cy) - r); ss += dv * dv; if (dv > worst) worst = dv;
+      var ang = Math.atan2(p[1] - cy, p[0] - cx);
+      if (i) { var da = ang - prev; while (da > PI) da -= 2 * PI; while (da < -PI) da += 2 * PI; turn += da; }
+      prev = ang;
+    }
+    return { c: [cx, cy], r: r, rms: Math.sqrt(ss / cnt), max: worst, sweep: turn };
+  }
+  /* The straight line that fits best the same kind of run of points: a point on it and its direction. */
+  function lineOf(C, i0, cnt) {
+    var n = C.length, mx = 0, my = 0, i, p, sxx = 0, syy = 0, sxy = 0;
+    for (i = 0; i < cnt; i++) { p = C[(i0 + i) % n]; mx += p[0]; my += p[1]; }
+    mx /= cnt; my /= cnt;
+    for (i = 0; i < cnt; i++) { p = C[(i0 + i) % n]; sxx += (p[0] - mx) * (p[0] - mx); syy += (p[1] - my) * (p[1] - my); sxy += (p[0] - mx) * (p[1] - my); }
+    var a = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+    return { p: [mx, my], d: [Math.cos(a), Math.sin(a)] };
+  }
+  function cross(l1, l2) {
+    var den = l1.d[0] * l2.d[1] - l1.d[1] * l2.d[0]; if (Math.abs(den) < 0.26) return null;   // closer than 15 degrees to parallel
+    var t = ((l2.p[0] - l1.p[0]) * l2.d[1] - (l2.p[1] - l1.p[1]) * l2.d[0]) / den;
+    return [l1.p[0] + t * l1.d[0], l1.p[1] + t * l1.d[1]];
+  }
+  /* Douglas-Peucker on the run of points from index a to index b (b may pass the end of the row): the indices to keep. */
+  function rdpRun(C, a, b, eps, keep) {
+    var n = C.length, stack = [[a, b]];
+    while (stack.length) {
+      var s = stack.pop(), A = C[s[0] % n], B = C[s[1] % n], worst = 0, wi = -1;
+      for (var i = s[0] + 1; i < s[1]; i++) { var d = segDist(C[i % n], A, B); if (d > worst) { worst = d; wi = i; } }
+      if (wi >= 0 && worst > eps) { keep.push(wi % n); stack.push([s[0], wi], [wi, s[1]]); }
+    }
+  }
+  function turnAt(C, V, k) {
+    var m = V.length, a = C[V[(k - 1 + m) % m]], b = C[V[k]], c = C[V[(k + 1) % m]];
+    var t = Math.atan2(c[1] - b[1], c[0] - b[0]) - Math.atan2(b[1] - a[1], b[0] - a[0]);
+    while (t > PI) t -= 2 * PI; while (t < -PI) t += 2 * PI; return t;
+  }
+  /* Where a straight line and a circle meet, on the side of the point raw; where they miss each other, half way between them. */
+  function meet(L, c, raw) {
+    var t = (c.c[0] - L.p[0]) * L.d[0] + (c.c[1] - L.p[1]) * L.d[1], fx = L.p[0] + t * L.d[0], fy = L.p[1] + t * L.d[1], d = hyp(fx - c.c[0], fy - c.c[1]);
+    if (d >= c.r) { var k = (c.r + d) / (2 * d); return [c.c[0] + (fx - c.c[0]) * k, c.c[1] + (fy - c.c[1]) * k]; }
+    var h = Math.sqrt(c.r * c.r - d * d), A = [fx + h * L.d[0], fy + h * L.d[1]], B = [fx - h * L.d[0], fy - h * L.d[1]];
+    return hyp(A[0] - raw[0], A[1] - raw[1]) < hyp(B[0] - raw[0], B[1] - raw[1]) ? A : B;
+  }
+  /* tol: how far the outline may lie from the contour. fine: the size of one pixel of the search, which is as close as an arc can be asked to fit. */
+  function fit(C, tol, fine) {
+    var n = C.length, B = boxOf(C), diag = hyp(B[2] - B[0], B[3] - B[1]), eps = tol > 0 ? tol : 0.012 * diag, i, k;
+    if (n < 8 || !(diag > 0)) return { pts: C.map(function (p) { return [p[0], p[1]]; }), sweep: C.map(function () { return 0; }) };
+    var arcTol = Math.min(1.25 * eps, Math.max(0.5 * eps, 1.2 * (fine > 0 ? fine : eps / 3)));
+    var all = circleOf(C, 0, n);
+    if (all && all.rms <= 0.03 * all.r && all.max <= Math.max(0.08 * all.r, 1.5 * eps)) {
+      return { pts: [[all.c[0] - all.r, all.c[1]], [all.c[0] + all.r, all.c[1]]], sweep: [PI, PI] };   // two half turns make the circle
+    }
+    /* corners: the point furthest from the middle, the point furthest from that one, and what Douglas-Peucker adds between them */
+    var cx = 0, cy = 0; for (i = 0; i < n; i++) { cx += C[i][0]; cy += C[i][1]; } cx /= n; cy /= n;
+    var i0 = 0, far = -1; for (i = 0; i < n; i++) { var d0 = hyp(C[i][0] - cx, C[i][1] - cy); if (d0 > far) { far = d0; i0 = i; } }
+    var i1 = i0; far = -1; for (i = 0; i < n; i++) { var d1 = hyp(C[i][0] - C[i0][0], C[i][1] - C[i0][1]); if (d1 > far) { far = d1; i1 = i; } }
+    var lo = Math.min(i0, i1), hi = Math.max(i0, i1), keep = [lo, hi];
+    rdpRun(C, lo, hi, eps, keep); rdpRun(C, hi, lo + n, eps, keep);
+    var V = keep.sort(function (a, b) { return a - b; }).filter(function (v, j, A) { return !j || v !== A[j - 1]; }), m = V.length;
+    function cnt(a, b) { return ((V[b % m] - V[a % m] + n) % n || n) + 1; }      // points from corner a to corner b, both counted
+    function good(c) { return c && c.r <= 4 * diag && c.max <= arcTol && Math.abs(c.sweep) <= 5.9; }
+    function arcFrom(a, b) {
+      var c = circleOf(C, V[a % m], cnt(a, b));
+      if (!good(c) || Math.abs(c.sweep) < 0.6) return null;
+      for (var j = a + 1; j < b; j++) { var t = turnAt(C, V, j % m); if (Math.abs(t) > 1.4 || (t * c.sweep < 0 && Math.abs(t) > 0.09)) return null; }
+      return c;
+    }
+    /* sides: each from contour point i0 over num points, an arc or straight. The longest run of corners that one circle fits becomes an arc. */
+    var S = [];
+    k = 0;
+    while (k < m) {
+      var bestJ = -1, bestC = null;
+      for (var j = k + 2; j <= m; j++) { var c = arcFrom(k, j); if (!c) break; bestJ = j; bestC = c; }
+      if (bestJ > 0) { S.push({ i0: V[k], num: cnt(k, bestJ), arc: bestC }); k = bestJ; } else { S.push({ i0: V[k], num: cnt(k, k + 1), arc: null }); k++; }
+    }
+    function len(s) { var a = C[s.i0], b = C[(s.i0 + s.num - 1) % n]; return hyp(b[0] - a[0], b[1] - a[1]); }
+    /* an arc takes in the side after it or before it for as long as one circle still fits both */
+    var again = true;
+    while (again && S.length > 2) {
+      again = false;
+      for (k = 0; k < S.length && !again; k++) {
+        var s = S[k], k2 = (k + 1) % S.length, nx = S[k2];
+        if (!s.arc && !nx.arc) continue;
+        var both = circleOf(C, s.i0, s.num + nx.num - 1);
+        if (!good(both) || both.sweep * (s.arc || nx.arc).sweep < 0) continue;
+        s.num += nx.num - 1; s.arc = both; S.splice(k2, 1); again = true;
+      }
+    }
+    /* a very short straight side between two straight ones is a worn or blurred corner: the two long sides are let meet */
+    var minLen = Math.max(2.2 * eps, 0.035 * diag);
+    again = true;
+    while (again && S.length > 3) {
+      again = false;
+      for (k = 0; k < S.length && !again; k++) {
+        var sh = S[k], pv = S[(k - 1 + S.length) % S.length], nxt = S[(k + 1) % S.length];
+        if (sh.arc || pv.arc || nxt.arc || len(sh) >= minLen) continue;
+        var half = Math.floor((sh.num - 1) / 2);
+        pv.num += half; nxt.i0 = (pv.i0 + pv.num - 1) % n; nxt.num += sh.num - 1 - half; nxt.join = true;
+        S.splice(k, 1); again = true;
+      }
+    }
+    /* two straight sides in a row that one line fits as well are one side: the corner between them came from where the search began */
+    function oneLine(i, num) {
+      var cut = Math.floor(0.06 * num), L = lineOf(C, (i + cut) % n, num - 2 * cut), worst = 0;
+      for (var j = cut; j < num - cut; j++) { var q = C[(i + j) % n], dv = Math.abs((q[0] - L.p[0]) * L.d[1] - (q[1] - L.p[1]) * L.d[0]); if (dv > worst) worst = dv; }
+      return worst;
+    }
+    again = true;
+    while (again && S.length > 3) {
+      again = false;
+      for (k = 0; k < S.length && !again; k++) {
+        var s1 = S[k], kn = (k + 1) % S.length, s2 = S[kn];
+        if (s1.arc || s2.arc || oneLine(s1.i0, s1.num + s2.num - 1) > 0.8 * eps) continue;
+        s1.num += s2.num - 1; S.splice(kn, 1); again = true;
+      }
+    }
+    /* each straight side as the best line through its own points. Two straight sides meet where their lines cross, a straight side
+       and an arc where the line meets the circle. */
+    var ns = S.length, lines = [], pts = [], sweep = [];
+    for (k = 0; k < ns; k++) {
+      var sd = S[k], cut = Math.floor(0.12 * sd.num); lines.push(null);
+      if (!sd.arc && sd.num - 2 * cut >= 5) lines[k] = lineOf(C, (sd.i0 + cut) % n, sd.num - 2 * cut);
+    }
+    for (k = 0; k < ns; k++) {
+      var cur = S[k], prv = (k - 1 + ns) % ns, raw = C[cur.i0], P = [raw[0], raw[1]], X = null, reach = Math.max(4 * eps, 0.06 * diag);
+      if (lines[k] && lines[prv]) { X = cross(lines[prv], lines[k]); if (cur.join) reach = 6 * minLen; }
+      else if (lines[k] && S[prv].arc) X = meet(lines[k], S[prv].arc, raw);
+      else if (lines[prv] && cur.arc) X = meet(lines[prv], cur.arc, raw);
+      if (X && hyp(X[0] - raw[0], X[1] - raw[1]) <= reach) P = X;
+      pts.push(P);
+    }
+    for (k = 0; k < ns; k++) {
+      var arc = S[k].arc, sw = 0;
+      if (arc) {
+        var a = pts[k], b = pts[(k + 1) % ns];
+        sw = Math.atan2(b[1] - arc.c[1], b[0] - arc.c[0]) - Math.atan2(a[1] - arc.c[1], a[0] - arc.c[0]);
+        while (sw - arc.sweep > PI) sw -= 2 * PI; while (sw - arc.sweep < -PI) sw += 2 * PI;
+        if (Math.abs(sw) < 0.05) sw = 0;
+      }
+      sweep.push(sw);
+    }
+    return { pts: pts, sweep: sweep };
+  }
+
+  /* ---------- an outline as points ---------- */
+  /* The arc from a to b that turns through sw: its centre and radius. */
+  function arcOf(a, b, sw) {
+    var dx = b[0] - a[0], dy = b[1] - a[1], c = hyp(dx, dy);
+    if (!(c > 0) || Math.abs(sw) < 1e-3) return null;
+    var h = (c / 2) / Math.tan(sw / 2), cx = (a[0] + b[0]) / 2 - dy / c * h, cy = (a[1] + b[1]) / 2 + dx / c * h;
+    return { c: [cx, cy], r: hyp(a[0] - cx, a[1] - cy), a0: Math.atan2(a[1] - cy, a[0] - cx) };
+  }
+  function sample(o, perTurn) {
+    var n = o.pts.length, out = [], N = perTurn || 64;
+    for (var k = 0; k < n; k++) {
+      var a = o.pts[k], b = o.pts[(k + 1) % n], sw = o.sweep[k], arc = sw ? arcOf(a, b, sw) : null;
+      out.push([a[0], a[1]]);
+      if (!arc) continue;
+      var steps = Math.max(2, Math.ceil(Math.abs(sw) / (2 * PI / N)));
+      for (var i = 1; i < steps; i++) { var t = arc.a0 + sw * i / steps; out.push([arc.c[0] + arc.r * Math.cos(t), arc.c[1] + arc.r * Math.sin(t)]); }
+    }
+    return out;
+  }
+  /* How far the traced contour lies from the fitted outline: root mean square and the worst point. */
+  function misfit(C, o) {
+    var P = sample(o, 96), n = P.length, ss = 0, worst = 0;
+    for (var i = 0; i < C.length; i++) {
+      var best = Infinity;
+      for (var k = 0; k < n; k++) { var d = segDist(C[i], P[k], P[(k + 1) % n]); if (d < best) best = d; }
+      ss += best * best; if (best > worst) worst = best;
+    }
+    return { rms: Math.sqrt(ss / Math.max(1, C.length)), max: worst };
+  }
+  function square(o) {
+    var n = o.pts.length, P = o.pts.map(function (p) { return [p[0], p[1]]; }), k, sx = 0, sy = 0, cx = 0, cy = 0;
+    for (k = 0; k < n; k++) {
+      cx += P[k][0] / n; cy += P[k][1] / n;
+      if (o.sweep[k]) continue;
+      var b = P[(k + 1) % n], L = hyp(b[0] - P[k][0], b[1] - P[k][1]), a4 = 4 * Math.atan2(b[1] - P[k][1], b[0] - P[k][0]);
+      sx += L * Math.cos(a4); sy += L * Math.sin(a4);
+    }
+    var rot = Math.atan2(sy, sx) / 4;   // the way most straight sides lean from level or plumb, between -45 and 45 degrees
+    if (Math.abs(rot) <= 0.26 && (sx || sy)) {
+      var c = Math.cos(-rot), s = Math.sin(-rot);
+      P = P.map(function (p) { var x = p[0] - cx, y = p[1] - cy; return [cx + c * x - s * y, cy + s * x + c * y]; });
+    }
+    for (var pass = 0; pass < 3; pass++) for (k = 0; k < n; k++) {
+      if (o.sweep[k]) continue;
+      var A = P[k], B = P[(k + 1) % n], dx = B[0] - A[0], dy = B[1] - A[1];
+      if (Math.abs(dy) <= 0.105 * Math.abs(dx)) { var my = (A[1] + B[1]) / 2; A[1] = my; B[1] = my; }
+      else if (Math.abs(dx) <= 0.105 * Math.abs(dy)) { var mx = (A[0] + B[0]) / 2; A[0] = mx; B[0] = mx; }
+    }
+    return { pts: P, sweep: o.sweep.slice() };
+  }
+  function toMetres(o, k) {
+    var B = boxOf(sample(o, 64));
+    return { version: VERSION, unit: 'm', pts: o.pts.map(function (p) { return [(p[0] - B[0]) * k, (B[3] - p[1]) * k]; }), sweep: o.sweep.map(function (s) { return -s; }) };
+  }
+
+  /* ---------- the whole search ---------- */
+  function describe(p, pc, id) {
+    var s = solid(p, pc), raw = trace(s); if (raw.length < 8) return null;
+    var f = p.f, C = smooth(raw).map(function (q) { return [(q[0] + pc.x0 - 1) * f, (q[1] + pc.y0 - 1) * f]; });
+    var B = boxOf(C), tol = Math.max(1.6 * f, 0.012 * hyp(B[2] - B[0], B[3] - B[1])), o = fit(C, tol, f);
+    return { id: id, area: s.area * f * f, box: B, cut: pc.edges > 0, holes: s.holes, tol: tol, contour: C, outline: o, err: misfit(C, o).rms };
+  }
+  function scan(img) {
+    var p = shrink(img, SIDE), bg = background(p), n = p.w * p.h, out = { version: VERSION, unit: 'px', width: img.width, height: img.height, objects: [] };
+    Object.defineProperty(out, 'work', { value: { p: p, bg: bg, D: null, off: null, shade: null, floor: 0 }, enumerable: false });
+    if (!bg.co || p.w < 16 || p.h < 16) return out;
+    var D = new Float32Array(n), off = new Float32Array(n), shade = new Uint8Array(n), top = 0, i;
+    for (i = 0; i < n; i++) { var jd = judge(p, bg, i); D[i] = jd.d; off[i] = jd.off; shade[i] = jd.shade ? 1 : 0; if (D[i] > top) top = D[i]; }
+    var floor = bg.cl ? Math.max(12, 1.4 * bg.most) : Math.max(12, 6 * bg.noise);   // nearer than this to the background is background
+    out.work.D = D; out.work.off = off; out.work.shade = shade; out.work.floor = floor;
+    if (top < 2 * floor) return out;
+    var M = new Uint8Array(n); for (i = 0; i < n; i++) M[i] = D[i] > floor ? 1 : 0;
+    var minArea = Math.max(40, 0.003 * n);
+    var list = pieces(tidy(M, p.w, p.h), p.w, p.h).filter(function (pc) { return pc.area >= minArea && pc.edges < 3 && !pc.across; })   // what runs right across the picture is the table, not an object
+      .map(function (pc) { return peel(p, out.work, pc); }).filter(function (pc) { return pc.area >= minArea; });
+    list.sort(function (a, b) { return (a.edges ? 1 : 0) - (b.edges ? 1 : 0) || b.area - a.area; });   // whole objects first, the largest first
+    list.slice(0, MAXOBJ).forEach(function (pc) { var o = describe(p, pc, out.objects.length + 1); if (o) out.objects.push(o); });
+    return out;
+  }
+  function inside(P, x, y) {
+    var c = false;
+    for (var i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > y) !== (P[j][1] > y) && x < (P[j][0] - P[i][0]) * (y - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c;
+    return c;
+  }
+  /* The object under a point of the picture; where the search found none there, the part that looks like that spot. */
+  function at(sc, x, y) {
+    var hit = null;
+    sc.objects.forEach(function (o) { if (inside(o.contour, x, y) && (!hit || o.area < hit.area)) hit = o; });
+    return hit || part(sc, x, y);
+  }
+  /* The pixels that look more like the spot at (x, y) than like the background, as far as they hang together with it: an object
+     the search missed, or one of two objects that touch and differ in colour. The new object is added to the list. */
+  function part(sc, x, y) {
+    var wk = sc.work; if (!wk || !wk.D) return null;
+    var p = wk.p, gx = Math.floor(x / p.f), gy = Math.floor(y / p.f); if (gx < 1 || gy < 1 || gx >= p.w - 1 || gy >= p.h - 1) return null;
+    var q0 = gy * p.w + gx, col = [0, 0, 0], c, i, dx, dy, here = 0;
+    for (c = 0; c < 3; c++) { for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) col[c] += p.ch[c][q0 + dy * p.w + dx] / 9; }
+    for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) here += wk.D[q0 + dy * p.w + dx] / 9;
+    if (here < Math.max(5, 0.5 * wk.floor)) return null;   // the spot looks like the background
+    var M = new Uint8Array(p.w * p.h), lim = Math.max(0.35 * here, 8);
+    for (i = 0; i < p.w * p.h; i++) {
+      var d = hyp(p.ch[0][i] - col[0], p.ch[1][i] - col[1], p.ch[2][i] - col[2]);
+      M[i] = d < wk.D[i] && d < lim ? 1 : 0;
+    }
+    M[q0] = 1;
+    var T = tidy(M, p.w, p.h); T[q0] = 1;
+    var pcs = pieces(T, p.w, p.h), mine = null;
+    pcs.forEach(function (pc) { if (!mine && pc.px.indexOf(q0) >= 0) mine = pc; });
+    if (!mine || mine.area < Math.max(40, 0.003 * p.w * p.h) || mine.edges >= 3 || mine.across) return null;
+    var o = describe(p, mine, sc.objects.length + 1);
+    if (o) { o.picked = true; sc.objects.push(o); }
+    return o;
+  }
+
+  return { VERSION: VERSION, scan: scan, at: at, part: part, fit: fit, square: square, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
+})();
+if (typeof module !== 'undefined' && module.exports) module.exports = FEMPhoto;
