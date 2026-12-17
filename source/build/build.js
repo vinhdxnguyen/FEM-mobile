@@ -17,7 +17,7 @@ if (!process.env.FEM_PLAIN) {
 }
 const wasm = rd('femcore-wasm.js') + '\n' + small(rd('femcore-pick.js')) + '\n';   // the WebAssembly core comes first, then the check that this browser can run it, then its loader
 const basic = require(path.join(src, 'femcore-basic.js'));   // the core for browsers without vector instructions: on the single page as plain text, in the PWA a file beside the page that only those browsers load
-const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css') + '\n' + rd('apptime.css') + '\n' + rd('appheat.css') + '\n' + rd('meter.css') + '\n' + rd('appref.css');
+const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css') + '\n' + rd('apptime.css') + '\n' + rd('appheat.css') + '\n' + rd('meter.css') + '\n' + rd('appref.css') + '\n' + rd('appphoto.css');
 // The calculation code of each part goes in a script element of its own with an id: the background worker (bg.js) is started
 // from the text of those elements, so the page holds that code once and still is a single file.
 const coreA = small(rd('femcore.js') + '\n' + rd('sea.js') + '\n' + rd('dyn.js') + '\n' + rd('core.js'));   // waves and time-stepping come before the core that uses them
@@ -28,17 +28,18 @@ const jsH = small(rd('uiheat.js'));   // the Heat tool of plates, shells and sol
 const jsM = small(rd('uiml.js')), trained = rd('ml-plate.json');   // the ML Plate example and its trained model: on the single page as plain text, in the PWA a file beside the page that is read when the example is opened
 const reference = require('./reference').make(rd('reference.txt')).html;   // the theories and formulas: on the single page as plain text, in the PWA a file beside the page that is read when Reference is opened
 const part = (id, code) => '\n</script>\n<script' + (id ? ' id="' + id + '"' : '') + '>\n' + code;
+const jsP = small(fs.readFileSync(path.join(__dirname, '..', 'photo', 'outline.js'), 'utf8') + '\n' + rd('uiphoto.js'));   // a sketch started from a photo: the outline search and its screen
 const jsT = small(rd('uitime.js'));   // the response in time, on the sketch and on plates, shells and solids
 function build(headExtra, pre) {
   // function replacements so that "$" sequences in the sources are left alone
   return tpl.replace('<!--HEAD_EXTRA-->', () => headExtra)
     .replace('/*CSS*/', () => css)
     // the floater code goes in a script element of its own, so a fault in one part cannot stop the other from loading
-    .replace('/*JS*/', () => pre + wasm + part('femCoreA', coreA) + part('', main) + part('femCoreB', coreB) + part('', js3) + part('femCoreC', coreC) + part('', jsS) + part('', jsT) + part('', jsH) + part('', jsM));
+    .replace('/*JS*/', () => pre + wasm + part('femCoreA', coreA) + part('', main) + part('femCoreB', coreB) + part('', js3) + part('femCoreC', coreC) + part('', jsS) + part('', jsT) + part('', jsH) + part('', jsM) + part('', jsP));
 }
 fs.mkdirSync(path.join(out, 'pwa'), { recursive: true });
 const single = build('<script type="text/plain" id="femCoreBasic">' + basic + '</script><script type="application/json" id="mlPlateModel">' + trained + '</script><script type="text/html" id="refText">' + reference + '</script>', '');
-if (/<\/script/i.test(wasm + coreA + main + coreB + js3 + coreC + jsS + jsT + jsH + jsM + trained + reference)) throw new Error('script close tag inside the sources');
+if (/<\/script/i.test(wasm + coreA + main + coreB + js3 + coreC + jsS + jsT + jsH + jsM + jsP + trained + reference)) throw new Error('script close tag inside the sources');
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
 // PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.

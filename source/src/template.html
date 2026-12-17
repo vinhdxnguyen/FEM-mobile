@@ -41,6 +41,7 @@
       <span class="hint">Draw with one finger. Use two fingers to move and zoom.</span>
       <button id="tSnap" class="chip">Grid snap</button>
       <button id="bParams" class="chip">Parameters</button>
+      <label id="bPhoto" class="chip" for="phFile">Add photo</label><input id="phFile" class="phfile" type="file" accept="image/*">
     </div>
     <div id="oSelect" class="orow" hidden>
       <div class="seg" role="group" aria-label="What to select"><button data-sel="point">Point</button><button data-sel="member">Member</button><button data-sel="span">Span</button></div>
@@ -116,6 +117,7 @@
   <h3>How to use</h3>
   <ol>
     <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
+    <li><b>Add photo</b> (optional): take or choose a picture of a flat object, taken straight on. Pick the object, check its outline, give one length you know, and its outline joins the sketch as members. The picture stays on this device.</li>
     <li><b>Select</b> (optional): pick Point, Member or Span, then tap them one by one or drag a box round them. A box takes only what lies fully inside it, and a second tap drops one again.</li>
     <li><b>Support</b>: pick a type, then tap a point on the structure, or press Put on to place it on every selected point.</li>
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on. <b>Temperature</b> warms or cools a member by the degrees you type (minus to cool), or all of them with All members.</li>
@@ -200,6 +202,36 @@
 <div id="details" class="sheet" hidden>
   <div class="head"><h2 id="detTitle">Results</h2><button class="btn" data-close>Done</button></div>
   <div id="detBody"></div>
+</div>
+<div id="photo" hidden>
+  <div id="phHead"><h2 id="phTitle">Add photo</h2><button id="phCancel" class="btn">Cancel</button></div>
+  <div id="phStage"><canvas id="phCv"></canvas></div>
+  <div id="phPanel">
+    <p id="phHint"></p>
+    <p id="phNote" hidden></p>
+    <div id="phTools" class="orow" hidden>
+      <button id="phUndo" class="chip">Undo</button>
+      <button id="phSimpler" class="chip">Simpler</button>
+      <button id="phMore" class="chip">More detail</button>
+      <button id="phSquare" class="chip">Square up</button>
+      <button id="phDrop" class="chip danger">Remove point</button>
+      <button id="phColor" class="chip" hidden>Only this colour</button>
+    </div>
+    <div id="phSize" class="orow" hidden>
+      <label for="phLen">Length between the markers</label>
+      <input id="phLen" type="number" inputmode="decimal" step="any" min="0" placeholder="0">
+      <select id="phUnit" aria-label="Unit"><option value="mm">mm</option><option value="cm">cm</option><option value="m" selected>m</option></select>
+    </div>
+    <div id="phBuild" class="orow" hidden>
+      <button id="ph2d" class="btn primary">2D sketch</button>
+      <button id="ph3d" class="btn">3D solid (not yet)</button>
+    </div>
+    <div id="phNav" class="orow">
+      <button id="phBack" class="btn ghost" hidden>Back</button>
+      <label id="phOther" class="btn ghost" for="phFile" style="display:inline-flex;align-items:center">Other photo</label>
+      <button id="phNext" class="btn primary" hidden>Next</button>
+    </div>
+  </div>
 </div>
 <script>
 /*JS*/

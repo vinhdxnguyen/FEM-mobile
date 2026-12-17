@@ -57,6 +57,10 @@ Undo, redo, three examples and the material settings are in the top bar and the 
 
 **The status box** is the small box under the picture, on every screen. Its first line gives the time of the last run, the most memory the solver took and the speed of its arithmetic; they move while a run goes. Its second line is the mesh the next solve works on: shells, beams and solid cells, nodes and unknowns, there before the first solve and up to date with every change of the mesh, the parts, the supports or the sketch. Tap the box to hide it and give its room to the picture; the small button at the right end of **Hide controls** brings it back, and so does the switch in the menu. The app remembers the choice. The menu says what each figure covers.
 
+## Start from a photo
+
+**Add photo**, on the Draw row, starts a sketch from a picture of a flat object, taken straight on, on the spot or from the library. Tap the object when the photo shows more than one, check its outline of straight sides and arcs by hand, give one length you know, and choose **2D sketch**. The outline joins the sketch as a closed frame of members along its edge, not a filled plate. The picture is read on the device and sent nowhere. A plain background works best.
+
 ## The 3D floater
 
 The app also holds a ready-made 3D model: a coarse beam model of the UMaine VolturnUS-S semi-submersible, the reference floater for the IEA 15 MW wind turbine. Tap **3D** in the top bar, or open the link with `#floater` at its end. **2D sketch** goes back to the sketch, which is kept as it was.
