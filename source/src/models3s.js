@@ -357,13 +357,14 @@ var FEMSX = (function (F, H) {
       } };
   });
 
-  /* 9. A shape of the user's own, from Draw in 3D: a box, a sphere or an ellipsoid. x runs across, y into the picture, z up; sizes are full widths in m. */
-  var OWN = { k: 'box', x: 1, y: 0.25, z: 0.25 }, OWN_MIN = 0.01, OWN_MAX = 100;
-  /* the shape as it can be built, or null: every size between 10 mm and 100 m, a box no more than 20 times longer than it is thin, an ellipsoid no more than 5 */
+  /* 9. A shape of the user's own, from Add 3D: a box, a cylinder, a sphere or an ellipsoid. x runs across, y into the picture, z up; sizes are full widths in m.
+     A cylinder stands on the Z axis: x is its diameter and z its height. */
+  var OWN = { k: 'box', x: 1, y: 0.25, z: 0.25 }, OWN_MIN = 0.01, OWN_MAX = 100, OWN_SLIM = { box: 20, cylinder: 10, sphere: 1, ellipsoid: 5 };
+  /* the shape as it can be built, or null: every size between 10 mm and 100 m, the longest no more than 20 times the shortest for a box, 10 for a cylinder, 5 for an ellipsoid */
   function ownShape(p) {
-    if (!p || (p.k !== 'box' && p.k !== 'sphere' && p.k !== 'ellipsoid')) return null;
-    var x = +p.x, y = p.k === 'sphere' ? x : +p.y, z = p.k === 'sphere' ? x : +p.z, lo = Math.min(x, y, z), hi = Math.max(x, y, z);
-    if (!(lo >= OWN_MIN) || !(hi <= OWN_MAX) || hi > (p.k === 'box' ? 20 : 5) * lo * (1 + 1e-9)) return null;
+    if (!p || !Object.prototype.hasOwnProperty.call(OWN_SLIM, p.k)) return null;
+    var round = p.k === 'sphere' || p.k === 'cylinder', x = +p.x, y = round ? x : +p.y, z = p.k === 'sphere' ? x : +p.z, lo = Math.min(x, y, z), hi = Math.max(x, y, z);
+    if (!(lo >= OWN_MIN) || !(hi <= OWN_MAX) || hi > OWN_SLIM[p.k] * lo * (1 + 1e-9)) return null;
     return { k: p.k, x: x, y: y, z: z };
   }
   function setShape(p) { var q = ownShape(p); if (q) OWN = q; return !!q; }
@@ -387,7 +388,7 @@ var FEMSX = (function (F, H) {
     var at = function (i, v) { var q = [0, 0, 0]; q[i] = v; return nearest(model, q[0], q[1], q[2]); };
     var tip = at(ax, half[ax]), mid = ax === 2 ? at(0, -a) : at(2, c);
     return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
-      sub: 'Box ' + metres(d[0]) + ' x ' + metres(d[1]) + ' x ' + metres(d[2]) + ' m, from your sketch',
+      sub: 'Box ' + metres(d[0]) + ' x ' + metres(d[1]) + ' x ' + metres(d[2]) + ' m',
       def: { sup: (function () { var o = {}; o[held] = 'fix'; return o; })(), loads: [{ r: pushed, k: 'f', v: 10e3, d: dir }], g: 0 },
       text: 'Your box, held at one end of its longest side and pushed sideways at the other. For a bar, at least three times longer than it is deep and no more than twice as wide as deep, beam theory with shear is shown beside the result.',
       checks: function (cfg, res, pick) {
@@ -398,18 +399,56 @@ var FEMSX = (function (F, H) {
         var I = wid * dep * dep * dep / 12, G = m.E / (2 * (1 + m.nu)), kap = 10 * (1 + m.nu) / (12 + 11 * m.nu), P = f.v;
         out.push({ label: ax === 2 ? 'Sway of the top' : 'Drop of the free end', fe: ax === 2 ? res.U[tip * 3] : -res.U[tip * 3 + 2], ref: P * L * L * L / (3 * m.E * I) + P * L / (kap * G * wid * dep), unit: 'mm' });
         var arm = L / 2 - model.X[mid * 3 + ax];   // from the node the stress is read at to the pushed face
-        out.push({ label: 'Bending stress at mid-length', fe: abs(pick.solid(mid, ax)), ref: P * arm * (dep / 2) / I, unit: 'MPa' });
+        out.push({ label: 'Bending stress at mid-length', fe: abs(pick.solid(mid, ax)), ref: abs(P) * arm * (dep / 2) / I, unit: 'MPa' });
         return out;
       } };
   }
   /* A ball in seven blocks: a cube in the middle and one block behind each of its faces, pushed out to the round surface.
      All seven take their steps from one table and their points from one formula, so the nodes they share come out the same to the last digit. */
   var BALL_CORE = 0.45;
-  function ownBall(level, mats) {
-    var m = [4, 6, 8][level], nr = [2, 3, 4][level], hx = OWN.x / 2, hy = OWN.y / 2, hz = OWN.z / 2, T = [], ix = [], ir = [], i, M = new Mesh('solid');
-    for (i = 0; i <= m; i++) { T.push(i === 0 ? -1 : i === m ? 1 : 2 * i === m ? 0 : 2 * i < m ? Math.tan((2 * i / m - 1) * PI / 4) : 0); ix.push(i); }
+  function count(n) { var a = []; for (var i = 0; i <= n; i++) a.push(i); return a; }
+  /* m steps from -1 to 1 that turn through equal angles, mirrored exactly about the middle */
+  function turns(m) {
+    var T = [], i;
+    for (i = 0; i <= m; i++) T.push(i === 0 ? -1 : i === m ? 1 : 2 * i === m ? 0 : 2 * i < m ? Math.tan((2 * i / m - 1) * PI / 4) : 0);
     for (i = 0; i <= m; i++) if (2 * i > m && i < m) T[i] = -T[m - i];
-    for (i = 0; i <= nr; i++) ir.push(i);
+    return T;
+  }
+  /* A cylinder in five blocks: a square bar along the axis and one block behind each of its four sides, pushed out to the round wall.
+     The cross-section gets coarser for a long cylinder, so that the bricks stay within the count for the level without growing much longer than wide. */
+  function ownCyl(level, mats) {
+    var R = OWN.x / 2, hz = OWN.z / 2, slim = OWN.z / OWN.x, room = [300, 800, 2000][level], m, cap;
+    for (m = [4, 6, 8][level]; ; m -= 2) { cap = Math.floor(room / (3 * m * m)); if (m === 4 || Math.ceil(slim * m / 2) <= cap) break; }
+    var nr = m / 2, nz = Math.max(2, Math.min(cap, Math.round(slim * 2 * m / 1.5))), T = turns(m), ix = count(m), ir = count(nr), iz = count(nz), M = new Mesh('solid');
+    function pt(qx, qy, t, k) { var s = t === 0 ? BALL_CORE : (1 - t) * BALL_CORE + t / sqrt(qx * qx + qy * qy); return [R * s * qx, R * s * qy, hz * (2 * k / nz - 1)]; }
+    M.brick('Core', ix, ix, iz, function (a, b, k) { return pt(T[a], T[b], 0, k); }, 0);
+    M.brick('Right block', ix, iz, ir, function (a, k, c) { return pt(1, T[a], c / nr, k); }, 0);
+    M.brick('Left block', iz, ix, ir, function (k, a, c) { return pt(-1, T[a], c / nr, k); }, 0);
+    M.brick('Back block', iz, ix, ir, function (k, a, c) { return pt(T[a], 1, c / nr, k); }, 0);
+    M.brick('Front block', ix, iz, ir, function (a, k, c) { return pt(T[a], -1, c / nr, k); }, 0);
+    var model = M.done(mats), skin = outside(model), slide = { k: 'sym', label: 'Symmetry (sliding)', m: UZ };
+    var regions = [
+      sface(model, skin, 'Top', function (x, y, z) { return near(z, hz); }, { sup: [S_FIX, slide], loads: ['f', 'p'], n: [0, 0, 1] }),
+      sface(model, skin, 'Bottom', function (x, y, z) { return near(z, -hz); }, { sup: [S_FIX, slide], loads: ['p', 'f'], n: [0, 0, -1] }),
+      sface(model, skin, 'Side', function (x, y) { return near(sqrt(x * x + y * y), R); }, { sup: [S_FIX], loads: ['p', 'f'] })];
+    var L = OWN.z, D = OWN.x, tip = nearest(model, 0, 0, hz), mid = nearest(model, -R, 0, 0);
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
+      sub: 'Cylinder ' + metres(D) + ' m across, ' + metres(L) + ' m high',
+      def: { sup: { Bottom: 'fix' }, loads: [{ r: 'Top', k: 'f', v: 10e3, d: [1, 0, 0] }], g: 0 },
+      text: 'Your cylinder stands on the Z axis, held at the bottom and pushed sideways at the top. The round wall is made of flat pieces, so the mesh is a little smaller than the true cylinder. For a post at least three times higher than it is wide, beam theory with shear is shown beside the result.',
+      checks: function (cfg, res, pick) {
+        var out = [], mt = cfg.mats[0], f = load(cfg, 'Top', 'f');
+        if (L < 3 * D || !f || !onlyLoads(cfg, ['Top:f']) || f.d[0] !== 1 || f.d[1] !== 0 || f.d[2] !== 0) return out;
+        for (var q in cfg.sup) if ((cfg.sup[q] || 'free') !== (q === 'Bottom' ? 'fix' : 'free')) return out;
+        if ((cfg.sup.Bottom || 'free') !== 'fix') return out;
+        var I = PI * D * D * D * D / 64, A = PI * D * D / 4, G = mt.E / (2 * (1 + mt.nu)), kap = 6 * (1 + mt.nu) / (7 + 6 * mt.nu), P = f.v;
+        out.push({ label: 'Sway of the top', fe: res.U[tip * 3], ref: P * L * L * L / (3 * mt.E * I) + P * L / (kap * G * A), unit: 'mm' });
+        out.push({ label: 'Bending stress at mid-height', fe: abs(pick.solid(mid, 2)), ref: abs(P) * (hz - model.X[mid * 3 + 2]) * R / I, unit: 'MPa' });
+        return out;
+      } };
+  }
+  function ownBall(level, mats) {
+    var m = [4, 6, 8][level], nr = [2, 3, 4][level], hx = OWN.x / 2, hy = OWN.y / 2, hz = OWN.z / 2, T = turns(m), ix = count(m), ir = count(nr), M = new Mesh('solid');
     function pt(qx, qy, qz, t) { var s = t === 0 ? BALL_CORE : (1 - t) * BALL_CORE + t / sqrt(qx * qx + qy * qy + qz * qz); return [hx * s * qx, hy * s * qy, hz * s * qz]; }
     M.brick('Core', ix, ix, ix, function (a, b, c) { return pt(T[a], T[b], T[c], 0); }, 0);
     var sides = [
@@ -424,14 +463,14 @@ var FEMSX = (function (F, H) {
     var regions = [patch('Top', 2, 1), patch('Bottom', 2, -1), patch('Left', 0, -1), patch('Right', 0, 1), patch('Front', 1, -1), patch('Back', 1, 1)];
     var ball = OWN.k === 'sphere';
     return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
-      sub: (ball ? 'Sphere ' + metres(OWN.x) + ' m across' : 'Ellipsoid ' + metres(OWN.x) + ' x ' + metres(OWN.y) + ' x ' + metres(OWN.z) + ' m') + ', from your sketch',
+      sub: ball ? 'Sphere ' + metres(OWN.x) + ' m across' : 'Ellipsoid ' + metres(OWN.x) + ' x ' + metres(OWN.y) + ' x ' + metres(OWN.z) + ' m',
       def: { sup: { Bottom: 'fix' }, loads: [{ r: 'Top', k: 'f', v: 10e3, d: [0, 0, -1] }], g: 0 },
       text: 'The surface is split into six patches to hold and to load. The edge of a held patch shows a sharp stress peak that is not real, because the hold stops abruptly there, so read the stress away from that edge. There is no textbook answer for this loading.',
       checks: function () { return []; } };
   }
-  add('own', 'My shape', 'solid', 'A box, a sphere or an ellipsoid with your own sizes, from Draw in 3D', function (level) {
+  add('own', 'My shape', 'solid', 'A box, a cylinder, a sphere or an ellipsoid with your own sizes', function (level) {
     var mats = [Object.assign({ name: 'Steel' }, STEEL)];
-    return OWN.k === 'box' ? ownBox(level, mats) : ownBall(level, mats);
+    return OWN.k === 'box' ? ownBox(level, mats) : OWN.k === 'cylinder' ? ownCyl(level, mats) : ownBall(level, mats);
   });
 
   /* ---------- running an example ---------- */
