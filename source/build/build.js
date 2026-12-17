@@ -16,7 +16,7 @@ if (!process.env.FEM_PLAIN) {
   } catch (e) { if (e && e.code !== 'MODULE_NOT_FOUND') throw e; console.log('terser is not installed: the scripts go in as written (npm install in this folder to get the smaller page)'); }
 }
 const wasm = rd('femcore-wasm.js') + '\n';   // the WebAssembly core comes first, then its loader
-const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css') + '\n' + rd('apptime.css') + '\n' + rd('appheat.css');
+const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css') + '\n' + rd('apptime.css') + '\n' + rd('appheat.css') + '\n' + rd('appdraw3.css');
 // The calculation code of each part goes in a script element of its own with an id: the background worker (bg.js) is started
 // from the text of those elements, so the page holds that code once and still is a single file.
 const coreA = small(rd('femcore.js') + '\n' + rd('sea.js') + '\n' + rd('dyn.js') + '\n' + rd('core.js'));   // waves and time-stepping come before the core that uses them
@@ -24,6 +24,7 @@ const main = small(rd('bg.js') + '\n' + rd('ui.js'));
 const coreB = small(rd('core3d.js')), js3 = small(rd('ui3d.js'));   // the ready-made 3D floater
 const coreC = small(rd('core3s.js') + '\n' + rd('heat.js')), jsS = small(rd('models3s.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids, and their temperatures
 const jsH = small(rd('uiheat.js'));   // the Heat tool of plates, shells and solids
+const jsD = small(fs.readFileSync(path.join(__dirname, '..', 'sketch3d', 'shape.js'), 'utf8') + '\n' + rd('uidraw3.js'));   // Draw in 3D: the sketch pad and the shape guess
 const part = (id, code) => '\n</script>\n<script' + (id ? ' id="' + id + '"' : '') + '>\n' + code;
 const jsT = small(rd('uitime.js'));   // the response in time, on the sketch and on plates, shells and solids
 function build(headExtra, pre) {
@@ -31,11 +32,11 @@ function build(headExtra, pre) {
   return tpl.replace('<!--HEAD_EXTRA-->', () => headExtra)
     .replace('/*CSS*/', () => css)
     // the floater code goes in a script element of its own, so a fault in one part cannot stop the other from loading
-    .replace('/*JS*/', () => pre + wasm + part('femCoreA', coreA) + part('', main) + part('femCoreB', coreB) + part('', js3) + part('femCoreC', coreC) + part('', jsS) + part('', jsT) + part('', jsH));
+    .replace('/*JS*/', () => pre + wasm + part('femCoreA', coreA) + part('', main) + part('femCoreB', coreB) + part('', js3) + part('femCoreC', coreC) + part('', jsS) + part('', jsT) + part('', jsH) + part('', jsD));
 }
 fs.mkdirSync(path.join(out, 'pwa'), { recursive: true });
 const single = build('', '');
-if (/<\/script/i.test(wasm + coreA + main + coreB + js3 + coreC + jsS + jsT + jsH)) throw new Error('script close tag inside the sources');
+if (/<\/script/i.test(wasm + coreA + main + coreB + js3 + coreC + jsS + jsT + jsH + jsD)) throw new Error('script close tag inside the sources');
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
 // PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.

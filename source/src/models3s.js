@@ -357,10 +357,87 @@ var FEMSX = (function (F, H) {
       } };
   });
 
+  /* 9. A shape of the user's own, from Draw in 3D: a box, a sphere or an ellipsoid. x runs across, y into the picture, z up; sizes are full widths in m. */
+  var OWN = { k: 'box', x: 1, y: 0.25, z: 0.25 }, OWN_MIN = 0.01, OWN_MAX = 100;
+  /* the shape as it can be built, or null: every size between 10 mm and 100 m, a box no more than 20 times longer than it is thin, an ellipsoid no more than 5 */
+  function ownShape(p) {
+    if (!p || (p.k !== 'box' && p.k !== 'sphere' && p.k !== 'ellipsoid')) return null;
+    var x = +p.x, y = p.k === 'sphere' ? x : +p.y, z = p.k === 'sphere' ? x : +p.z, lo = Math.min(x, y, z), hi = Math.max(x, y, z);
+    if (!(lo >= OWN_MIN) || !(hi <= OWN_MAX) || hi > (p.k === 'box' ? 20 : 5) * lo * (1 + 1e-9)) return null;
+    return { k: p.k, x: x, y: y, z: z };
+  }
+  function setShape(p) { var q = ownShape(p); if (q) OWN = q; return !!q; }
+  function shape() { return { k: OWN.k, x: OWN.x, y: OWN.y, z: OWN.z }; }
+  function metres(v) { return String(+v.toPrecision(3)); }
+  function ownBox(level, mats) {
+    var d = [OWN.x, OWN.y, OWN.z], h = Math.cbrt(d[0] * d[1] * d[2] / [150, 700, 2000][level]), least = 2, M = new Mesh('solid');
+    var n = d.map(function (v) { return Math.max(least, Math.min(40, Math.round(v / h))); }), a = d[0] / 2, b = d[1] / 2, c = d[2] / 2;
+    M.brick('Block', lin(n[0]), lin(n[1]), lin(n[2]), function (s, r, t) { return [d[0] * (s - 0.5), d[1] * (r - 0.5), d[2] * (t - 0.5)]; }, 0);
+    var model = M.done(mats), skin = outside(model), slide = function (m) { return { k: 'sym', label: 'Symmetry (sliding)', m: m }; };
+    var regions = [
+      sface(model, skin, 'Left end', function (x) { return near(x, -a); }, { sup: [S_FIX, slide(UX)], loads: ['p', 'f'], n: [-1, 0, 0] }),
+      sface(model, skin, 'Right end', function (x) { return near(x, a); }, { sup: [S_FIX, slide(UX)], loads: ['f', 'p'], n: [1, 0, 0] }),
+      sface(model, skin, 'Top', function (x, y, z) { return near(z, c); }, { sup: [S_FIX, slide(UZ)], loads: ['f', 'p'], n: [0, 0, 1] }),
+      sface(model, skin, 'Bottom', function (x, y, z) { return near(z, -c); }, { sup: [S_FIX, slide(UZ)], loads: ['p', 'f'], n: [0, 0, -1] }),
+      sface(model, skin, 'Front', function (x, y) { return near(y, -b); }, { sup: [S_FIX, slide(UY)], loads: ['p', 'f'], n: [0, -1, 0] }),
+      sface(model, skin, 'Back', function (x, y) { return near(y, b); }, { sup: [S_FIX, slide(UY)], loads: ['p', 'f'], n: [0, 1, 0] })];
+    // held at one end of its longest side and pushed sideways at the other: along X, else up Z, else along Y
+    var ax = d[0] >= d[2] && d[0] >= d[1] ? 0 : d[2] >= d[1] ? 2 : 1, L = d[ax], dep = ax === 2 ? d[0] : d[2], wid = ax === 1 ? d[0] : d[1];
+    var held = ['Left end', 'Front', 'Bottom'][ax], pushed = ['Right end', 'Back', 'Top'][ax], dir = ax === 2 ? [1, 0, 0] : [0, 0, -1], half = [a, b, c];
+    var at = function (i, v) { var q = [0, 0, 0]; q[i] = v; return nearest(model, q[0], q[1], q[2]); };
+    var tip = at(ax, half[ax]), mid = ax === 2 ? at(0, -a) : at(2, c);
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
+      sub: 'Box ' + metres(d[0]) + ' x ' + metres(d[1]) + ' x ' + metres(d[2]) + ' m, from your sketch',
+      def: { sup: (function () { var o = {}; o[held] = 'fix'; return o; })(), loads: [{ r: pushed, k: 'f', v: 10e3, d: dir }], g: 0 },
+      text: 'Your box, held at one end of its longest side and pushed sideways at the other. For a bar, at least three times longer than it is deep and no more than twice as wide as deep, beam theory with shear is shown beside the result.',
+      checks: function (cfg, res, pick) {
+        var out = [], m = cfg.mats[0], f = load(cfg, pushed, 'f');
+        if (L < 3 * dep || wid > 2 * dep || !f || !onlyLoads(cfg, [pushed + ':f']) || f.d[0] !== dir[0] || f.d[1] !== dir[1] || f.d[2] !== dir[2]) return out;
+        for (var q in cfg.sup) if ((cfg.sup[q] || 'free') !== (q === held ? 'fix' : 'free')) return out;
+        if ((cfg.sup[held] || 'free') !== 'fix') return out;
+        var I = wid * dep * dep * dep / 12, G = m.E / (2 * (1 + m.nu)), kap = 10 * (1 + m.nu) / (12 + 11 * m.nu), P = f.v;
+        out.push({ label: ax === 2 ? 'Sway of the top' : 'Drop of the free end', fe: ax === 2 ? res.U[tip * 3] : -res.U[tip * 3 + 2], ref: P * L * L * L / (3 * m.E * I) + P * L / (kap * G * wid * dep), unit: 'mm' });
+        var arm = L / 2 - model.X[mid * 3 + ax];   // from the node the stress is read at to the pushed face
+        out.push({ label: 'Bending stress at mid-length', fe: abs(pick.solid(mid, ax)), ref: P * arm * (dep / 2) / I, unit: 'MPa' });
+        return out;
+      } };
+  }
+  /* A ball in seven blocks: a cube in the middle and one block behind each of its faces, pushed out to the round surface.
+     All seven take their steps from one table and their points from one formula, so the nodes they share come out the same to the last digit. */
+  var BALL_CORE = 0.45;
+  function ownBall(level, mats) {
+    var m = [4, 6, 8][level], nr = [2, 3, 4][level], hx = OWN.x / 2, hy = OWN.y / 2, hz = OWN.z / 2, T = [], ix = [], ir = [], i, M = new Mesh('solid');
+    for (i = 0; i <= m; i++) { T.push(i === 0 ? -1 : i === m ? 1 : 2 * i === m ? 0 : 2 * i < m ? Math.tan((2 * i / m - 1) * PI / 4) : 0); ix.push(i); }
+    for (i = 0; i <= m; i++) if (2 * i > m && i < m) T[i] = -T[m - i];
+    for (i = 0; i <= nr; i++) ir.push(i);
+    function pt(qx, qy, qz, t) { var s = t === 0 ? BALL_CORE : (1 - t) * BALL_CORE + t / sqrt(qx * qx + qy * qy + qz * qz); return [hx * s * qx, hy * s * qy, hz * s * qz]; }
+    M.brick('Core', ix, ix, ix, function (a, b, c) { return pt(T[a], T[b], T[c], 0); }, 0);
+    var sides = [
+      ['Top', function (a, b, t) { return pt(T[a], T[b], 1, t); }], ['Bottom', function (a, b, t) { return pt(T[b], T[a], -1, t); }],
+      ['Right', function (a, b, t) { return pt(1, T[a], T[b], t); }], ['Left', function (a, b, t) { return pt(-1, T[b], T[a], t); }],
+      ['Back', function (a, b, t) { return pt(T[b], 1, T[a], t); }], ['Front', function (a, b, t) { return pt(T[a], -1, T[b], t); }]];
+    sides.forEach(function (sd) { M.brick(sd[0] + ' block', ix, ix, ir, function (a, b, c) { return sd[1](a, b, c / nr); }, 0); });
+    var model = M.done(mats), skin = outside(model);
+    function patch(name, ax, sg) {
+      return sface(model, skin, name, function (x, y, z) { var u = [x / hx, y / hy, z / hz]; return sg * u[ax] >= Math.max(abs(u[0]), abs(u[1]), abs(u[2])) - 1e-9; }, { sup: [S_FIX], loads: ['f', 'p'] });
+    }
+    var regions = [patch('Top', 2, 1), patch('Bottom', 2, -1), patch('Left', 0, -1), patch('Right', 0, 1), patch('Front', 1, -1), patch('Back', 1, 1)];
+    var ball = OWN.k === 'sphere';
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
+      sub: (ball ? 'Sphere ' + metres(OWN.x) + ' m across' : 'Ellipsoid ' + metres(OWN.x) + ' x ' + metres(OWN.y) + ' x ' + metres(OWN.z) + ' m') + ', from your sketch',
+      def: { sup: { Bottom: 'fix' }, loads: [{ r: 'Top', k: 'f', v: 10e3, d: [0, 0, -1] }], g: 0 },
+      text: 'The surface is split into six patches to hold and to load. The edge of a held patch shows a sharp stress peak that is not real, because the hold stops abruptly there, so read the stress away from that edge. There is no textbook answer for this loading.',
+      checks: function () { return []; } };
+  }
+  add('own', 'My shape', 'solid', 'A box, a sphere or an ellipsoid with your own sizes, from Draw in 3D', function (level) {
+    var mats = [Object.assign({ name: 'Steel' }, STEEL)];
+    return OWN.k === 'box' ? ownBox(level, mats) : ownBall(level, mats);
+  });
+
   /* ---------- running an example ---------- */
   function build(id, level) {
     var it = LIST.filter(function (x) { return x.id === id; })[0]; if (!it) return null;
-    var ex = it.build(level === undefined ? 1 : level); ex.id = id; ex.title = it.title; ex.kind = it.kind; ex.sub = it.sub; ex.level = level === undefined ? 1 : level;
+    var ex = it.build(level === undefined ? 1 : level); ex.id = id; ex.title = it.title; ex.kind = it.kind; ex.sub = ex.sub || it.sub; ex.level = level === undefined ? 1 : level;
     ex.byName = {}; ex.regions.forEach(function (r, i) { r.index = i; ex.byName[r.name] = r; });
     return ex;
   }
@@ -881,6 +958,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, setShape: setShape, shape: shape, ownShape: ownShape, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

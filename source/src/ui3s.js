@@ -71,6 +71,7 @@
   function load() {
     try {
       var d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!d || d.v !== 1) return;
+      if (d.shape && FEMSX.setShape(d.shape)) S.shape = FEMSX.shape();   // the user's own shape from Draw in 3D
       if (FEMSX.LIST.some(function (x) { return x.id === d.id; })) S.id = d.id;
       S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = fieldOf(d.field === 's' ? 'vm' : d.field).id; S.face = d.face === -1 || d.face === 0 ? d.face : 1; S.open = !!d.open;
       S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS);
@@ -1439,8 +1440,9 @@
   }
   function syncSheet() {
     var h = '';
-    FEMSX.LIST.forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
+    FEMSX.LIST.forEach(function (x) { if (x.id !== 'own') h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
     $('exSList').innerHTML = h;
+    $('bSOwn').hidden = !S.shape; $('bSOwn').classList.toggle('cur', S.id === 'own'); $('bSOwnEdit').hidden = !S.shape;
     $('exSSub').textContent = EX.sub + '. ' + EX.text;
     each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
     $('meshSInfo').textContent = countLine() + '.';
@@ -1548,6 +1550,7 @@
   function vecRow(id, pre) { return '<div id="' + id + '" class="crow" hidden><span class="hint" id="' + pre + 'Lbl">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="' + pre + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="' + pre + 'Comp"></span></div>'; }
   function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + esc(b.getAttribute('data-ex')) + '">' + esc(b.textContent) + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
+  var DRAW3 = '<h3>Draw in 3D</h3><div class="btnrow"><button class="btn" data-d3="new">Draw a shape</button></div>';
   function mount() {
     var app = $('app'), top = $('top');
     stage = $('stage');
@@ -1590,6 +1593,7 @@
       '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
       '<h3>Examples</h3><div class="btnrow" id="exS2">' + ex2Html() + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D floater</button>' : '') + '</div>' +
       '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+      '<h3>Draw in 3D</h3><div class="btnrow"><button class="btn" data-d3="new">Draw a shape</button><button class="btn" id="bSOwn" hidden>My shape</button><button class="btn" id="bSOwnEdit" data-d3="edit" hidden>Change its sizes</button></div>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
@@ -1600,14 +1604,14 @@
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) {
       var h = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
-      FEMSX.LIST.forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
-      add(exRow.parentNode, h + '</div>', exRow.nextSibling);
+      FEMSX.LIST.forEach(function (x) { if (x.id !== 'own') h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(exRow.parentNode, h + '</div>' + DRAW3, exRow.nextSibling);
     }
     var m3 = $('model3'), row3 = m3 && (m3.querySelector('#ex3List') || m3.querySelector('.btnrow'));   // the floater's sheet lists the eight as well
     if (row3) {
       var h3 = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
-      FEMSX.LIST.forEach(function (x) { h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
-      add(m3, h3 + '</div>', row3.nextSibling);
+      FEMSX.LIST.forEach(function (x) { if (x.id !== 'own') h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      add(m3, h3 + '</div>' + DRAW3, row3.nextSibling);
     }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
@@ -1618,6 +1622,17 @@
     S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
     ui.dropped = 0; clearSel(); remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
+  }
+  /* Draw in 3D hands over a shape: { k: 'box' | 'sphere' | 'ellipsoid', x, y, z } in metres. False when it cannot be built. */
+  function ownShape(p) {
+    var was = FEMSX.shape(), had = !!S.shape;
+    if (!FEMSX.setShape(p)) return false;
+    var now = S.shape = FEMSX.shape(), same = had && was.k === now.k && was.x === now.x && was.y === now.y && was.z === now.z, lost = !same && !!S.cfg.own;
+    // another shape has other faces and other nodes, so what was held and loaded on the old one does not carry over
+    if (!same) delete S.cfg.own;
+    if (ui.on) pickExample('own'); else { S.id = 'own'; EX = null; camSaved = false; open(); }
+    if (lost) toast('The shape changed, so its supports and loads are back to the starting set-up.', '', 6000);
+    return true;
   }
   function droppedText() { return (ui.dropped === 1 ? 'A load on one element edge or face was' : ui.dropped + ' loads on element edges or faces were') + ' taken off, because the mesh changed and that edge or face is no longer there. Point forces moved to the nearest node.'; }
   function setLevel(lv) {
@@ -1789,6 +1804,7 @@
       if (b.hasAttribute('data-exs')) { closeSheets(); pickExample(b.getAttribute('data-exs')); return; }
       close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2'));   // a 2D example opens on the 2D screen
     });
+    on('bSOwn', 'click', function () { closeSheets(); pickExample('own'); });
     on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
     on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });
@@ -1852,7 +1868,7 @@
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { if (window.console) console.error(err); }
-  window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
+  window.FEMSketchS = { own: ownShape, shape: function () { return S.shape ? FEMSX.shape() : null; }, state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
     example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
     labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; },
     x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; },
