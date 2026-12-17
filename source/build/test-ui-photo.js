@@ -274,6 +274,49 @@ function off(p, S) {
   t.click('#phUndo');
   ok(lean(t.st().o) > 0.03, 'undo tilts it back');
   t.click('#phCancel');
+
+  // a busy photo: nothing stands out, so the middle is searched; parts are added by taps
+  pic = await picture('room');
+  t.ph().open(pic.img, pic.pic);
+  {
+    const T = truth.room.objects, far = (o, tr) => Math.max.apply(null, o.pts.map((q) => off(q, tr)));
+    ok(t.st().step === 'correct' && t.st().obj.picked && /middle of the photo/.test(t.text('phNote')), 'a busy photo starts on what lies in its middle, and says so', t.text('phNote'));
+    ok(far(t.st().o, T[0]) < 12, 'which here is the body of the mug', far(t.st().o, T[0]).toFixed(1));
+    ok(t.shown('phAdd') && t.text('phAdd') === 'Add a part', 'Add a part is offered');
+    const body = t.st().obj, sides = t.st().o.pts.length;
+    t.click('#phAdd');
+    ok(t.st().adding && t.text('phAdd') === 'Stop adding' && /Tap another part/.test(t.text('phHint')), 'it asks for a tap on another part');
+    t.ptap(t.st().o.pts[0]);
+    ok(t.st().o.pts.length === sides && t.st().sel === -1, 'while adding, a tap on a corner does not select it');
+    t.ptap([330, 259]);
+    ok(t.st().obj === body && /already inside/.test(t.text('phNote')), 'a tap inside the outline changes nothing and says why');
+    t.ptap([115, 192]);
+    ok(t.st().obj === body && /does not touch/.test(t.text('phNote')), 'a part that lies apart is not added');
+    t.ptap([330, 389]);
+    ok(t.st().obj !== body && t.st().adding && /Part added/.test(t.text('phNote')), 'a tap on the base adds the base', t.text('phNote'));
+    ok(far(t.st().o, T[2]) < 14 && box(t.st().o.pts).y1 > 400, 'and the outline now runs round body and base', far(t.st().o, T[2]).toFixed(1));
+    t.click('#phUndo');
+    ok(t.st().obj === body && box(t.st().o.pts).y1 < 400 && t.st().scan.objects.indexOf(body) >= 0, 'Undo takes the added part off again');
+    t.ptap([330, 389]);
+    ok(t.st().obj !== body && far(t.st().o, T[2]) < 14, 'and the part can be added once more');
+    t.click('#phNext');
+    ok(t.st().step === 'size' && !t.st().adding, 'going on ends the adding, so the length markers can be moved');
+    t.click('#phBack'); t.click('#phAdd');
+    ok(t.st().step === 'correct' && t.st().adding, 'back at the outline, adding can be switched on again');
+    t.click('#phAdd');
+    ok(!t.st().adding && t.text('phAdd') === 'Add a part' && /Drag a corner/.test(t.text('phHint')), 'Stop adding goes back to correcting');
+    ok(t.hidden('phWider') && t.hidden('phLess'), 'a joined outline offers no Take more or Take less');
+    t.click('#phBack');
+    ok(t.st().step === 'pick', 'Back leads to the choice');
+    ok(t.st().scan.objects.every((o) => !o.picked), 'and gives up the finds made by taps, so a new tap searches afresh');
+    t.ptap([115, 192]);
+    const stool = t.st().obj, gr = stool.grown;
+    ok(t.st().step === 'correct' && stool.box[2] < 180, 'a tap on another thing in the room picks that');
+    ok(t.shown('phWider') === (gr.k < gr.sp.list.length - 1) && t.shown('phLess') === (gr.k > 0), 'Take more and Take less show when there is a wider or a narrower find');
+    if (t.shown('phLess')) { t.click('#phLess'); ok(t.st().obj.area < stool.area, 'Take less gives a smaller find'); }
+    if (t.shown('phWider')) { const a = t.st().obj.area; t.click('#phWider'); ok(t.st().obj.area > a, 'Take more gives a larger find'); }
+  }
+  t.click('#phCancel');
   ok(t.errors.length === 0, 'no errors in the side roads', t.errors);
   t.close();
 
