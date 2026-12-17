@@ -16,9 +16,9 @@ scan.objects[0].outline                               // { pts: [[x, y], ...], s
 ## The other calls
 
 - `at(scan, x, y)`: the object under a point, or, when none is there, a search from that spot (`grow`, then `part`).
-- `grow(scan, x, y)`: the evenly coloured piece round a touched spot, bounded by the strong edges about it. It needs no plain background. The find is added to `scan.objects`.
-- `wider(scan, object, dir)`: the next wider (`dir` 1) or narrower (`dir` -1) find at the spot of an object that `grow` found, or `null`.
-- `join(scan, a, b)`: two objects that touch, as one. It takes their place in the list. `null` when they lie apart.
+- `grow(scan, x, y)`: the object round a touched spot. Where one closed edge stands all the way round the spot, seen from the frame of the picture inward, it is all that lies inside that edge, whatever its colours. Otherwise it is the evenly coloured piece round the spot, bounded by the strong edges about it. It needs no plain background. The find is added to `scan.objects`.
+- `wider(scan, object, dir)`: the next wider (`dir` 1) or narrower (`dir` -1) find at the spot of an object that `grow` found, or `null`. The evenly coloured pieces come first and the whole object inside its closed edge last.
+- `join(scan, a, b)`: two objects as one. They must touch, or face each other, one above the other or side by side, no further apart than a tenth of the picture; that gap is filled straight across and the result has `bridged` set. A part joined later against one side of such a gap widens the fill. The new object takes their place in the list. `null` when they lie further apart.
 - `part(scan, x, y)`: the piece that has the colour under the point. It parts two touching objects of different colours.
 - `fit(contour, tol, fine)`: fits a traced edge again, coarser or finer.
 - `square(outline)`: turns an outline that lies a little askew and sets nearly level or plumb sides exactly so.
@@ -30,6 +30,8 @@ scan.objects[0].outline                               // { pts: [[x, y], ...], s
 The picture is made small (400 pixels on its long side) and smoothed. The background is taken from a band along the picture's edge: one smooth surface for each colour when it is plain, or two to three colour groups with the uneven light divided out when it is patterned. Pixels that differ from the background form pieces. Small pieces, and pieces that run across the whole picture, are dropped. A shadow is peeled off where the colour is the background's own, only darker. Holes are filled and counted, the edge is traced and smoothed, and corners, lines and arcs are fitted to it.
 
 A busy picture has no background to take. There the search starts from a touched spot. Each pixel gets a cost: how steep the picture is there (the largest change over red, green and blue), or how far its colour lies from the colour at the spot, whichever is more, with brightness counting less where the colour is strong. The piece spreads from the spot over the cheapest pixels first. Where it stays nearly the same size over a range of costs and then bursts out, it has reached an edge, and the piece just before the burst is a find. The search runs once more, held to the colour range of that first find, so that shading across one surface does not stop it. Thin tails are cut off, and the piece is traced and fitted like any other.
+
+Before that search, another is tried from the other side. The steepness of the picture is spread inward from its frame, cheapest pixels first, so each pixel gets the lowest wall that must be crossed to reach it from outside. Round the touched spot, the piece that is not reached is looked at for rising walls. Where it keeps the same size over a long run, one closed edge stands all the way round it, and what lies inside is taken as the whole object, whatever its colours. A cluttered picture has no such run, and the search from the spot is used.
 
 ## Tests
 

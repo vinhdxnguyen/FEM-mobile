@@ -110,7 +110,7 @@
     if (s === 'busy') hint = 'Looking for the object in the photo...';
     if (s === 'pick') hint = n > 1 ? 'This photo shows ' + n + ' objects. Tap the one to use.' : n === 1 ? 'Tap the object to use, or another spot to look for an object there.' : 'No object stood out in this photo. Tap the object to look for it there.';
     if (s === 'correct') {
-      hint = st.adding ? 'Tap another part of the object, such as a lid or a base, to add it to the outline.' : 'Drag a corner to move it. Drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
+      hint = st.adding ? 'Tap another part of the object, such as a lid or a base, to add it to the outline.' : (st.obj.grown ? 'If the outline misses a part, such as a lid or a base, press Add a part and tap it. ' : '') + 'Drag a corner to move it. Drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
       note = o.pts.length + ' sides, ' + arcsIn(o) + (arcsIn(o) === 1 ? ' arc.' : ' arcs.');
       if (st.obj.cut) note += ' The edge of the photo cuts this object.';
       if (st.obj.holes) note += ' ' + (st.obj.holes === 1 ? 'A hole was seen; it is' : st.obj.holes + ' holes were seen; they are') + ' not taken into the outline.';
@@ -138,7 +138,7 @@
       $('phColor').hidden = !st.tap;
       var gr = st.obj.grown;
       $('phAdd').textContent = st.adding ? 'Stop adding' : 'Add a part';
-      $('phWider').hidden = !(gr && gr.k < gr.sp.list.length - 1);
+      $('phWider').hidden = !(gr && gr.k < gr.n - 1);
       $('phLess').hidden = !(gr && gr.k > 0);
     }
   }
@@ -275,8 +275,8 @@
     var q = toPic(x, y), had = st.scan.objects.length, ob = P.at(st.scan, q[0], q[1]), whole = ob && ob !== st.obj ? P.join(st.scan, st.obj, ob) : null, msg;
     if (!ob) msg = 'Nothing was found at that spot. Tap the middle of an evenly coloured part.';
     else if (ob === st.obj) msg = 'That spot is already inside the outline.';
-    else if (!whole) { msg = 'That part does not touch the outline. Tap a part that lies against it.'; if (st.scan.objects.length > had) drop(ob); }
-    else { choose(whole, null, true); msg = 'Part added. Tap another part, or go on with Stop adding. Undo takes it off again.'; }
+    else if (!whole) { msg = 'That part lies too far from the outline. Tap a part that lies against it or close to it.'; if (st.scan.objects.length > had) drop(ob); }
+    else { choose(whole, null, true); msg = (whole.bridged ? 'Part added, joined straight across the gap. ' : 'Part added. ') + 'Tap another part, or go on with Stop adding. Undo takes it off again.'; }
     st.adding = true; st.msg = msg; fresh();
   }
 
@@ -295,7 +295,7 @@
     phUndo: function () {
       var h = st.hist.pop(); if (!h) return;
       var was = JSON.parse(h.s); st.o = was.o; st.tol = was.tol; st.sel = -1;
-      if (h.obj !== st.obj) { st.obj = h.obj; st.A = st.B = null; st.marked = false; if (st.scan.objects.indexOf(h.obj) < 0) st.scan.objects.push(h.obj); }
+      if (h.obj !== st.obj) { drop(st.obj); st.obj = h.obj; st.A = st.B = null; st.marked = false; if (st.scan.objects.indexOf(h.obj) < 0) st.scan.objects.push(h.obj); }
     },
     phSimpler: function () { refit(1.6); },
     phMore: function () { refit(1 / 1.6); },

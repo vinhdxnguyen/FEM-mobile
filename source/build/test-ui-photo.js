@@ -291,7 +291,7 @@ function off(p, S) {
     t.ptap([330, 259]);
     ok(t.st().obj === body && /already inside/.test(t.text('phNote')), 'a tap inside the outline changes nothing and says why');
     t.ptap([115, 192]);
-    ok(t.st().obj === body && /does not touch/.test(t.text('phNote')), 'a part that lies apart is not added');
+    ok(t.st().obj === body && /too far from the outline/.test(t.text('phNote')), 'a part that lies apart is not added');
     t.ptap([330, 389]);
     ok(t.st().obj !== body && t.st().adding && /Part added/.test(t.text('phNote')), 'a tap on the base adds the base', t.text('phNote'));
     ok(far(t.st().o, T[2]) < 14 && box(t.st().o.pts).y1 > 400, 'and the outline now runs round body and base', far(t.st().o, T[2]).toFixed(1));
@@ -312,7 +312,7 @@ function off(p, S) {
     t.ptap([115, 192]);
     const stool = t.st().obj, gr = stool.grown;
     ok(t.st().step === 'correct' && stool.box[2] < 180, 'a tap on another thing in the room picks that');
-    ok(t.shown('phWider') === (gr.k < gr.sp.list.length - 1) && t.shown('phLess') === (gr.k > 0), 'Take more and Take less show when there is a wider or a narrower find');
+    ok(t.shown('phWider') === (gr.k < gr.n - 1) && t.shown('phLess') === (gr.k > 0), 'Take more and Take less show when there is a wider or a narrower find');
     if (t.shown('phLess')) { t.click('#phLess'); ok(t.st().obj.area < stool.area, 'Take less gives a smaller find'); }
     if (t.shown('phWider')) { const a = t.st().obj.area; t.click('#phWider'); ok(t.st().obj.area > a, 'Take more gives a larger find'); }
   }

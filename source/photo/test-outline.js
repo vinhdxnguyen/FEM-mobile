@@ -147,6 +147,54 @@ function arcs(o) { return o.sweep.filter((s) => s !== 0).length; }
     ok(near(topM[1], Math.max(...ys), 1e-9), 'toMetres: the top of the picture is the top of the drawing');
   })();
 
+  // ---- an object of many colours on an even, patterned surround: found whole, from the outside in ----
+  (function () {
+    const W = 400, H = 300, paint = (f) => { const d = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = f(x, y), i = 4 * (y * W + x); d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; } return { data: d, width: W, height: H }; };
+    const pack = paint((x, y) => {
+      if (x >= 100 && x < 300 && y >= 90 && y < 210) {
+        if (Math.hypot((x - 215) / 45, (y - 150) / 30) < 1) return [250, 250, 250];   // a white lid
+        if (x >= 112 && x < 150) return [200, 40, 40];                                   // a red band of print
+        if (x >= 265 && x < 290 && y >= 100 && y < 130) return [30, 150, 150];           // a teal patch
+        return [205, 225, 240];
+      }
+      return (x + y) % 20 < 2 || (x - y + 400) % 20 < 2 ? [188, 203, 178] : [200, 215, 190];   // a patterned cloth
+    });
+    const sc = P.scan(pack), o = P.grow(sc, 130, 150), full = 200 * 120;
+    ok(!!o && Math.abs(o.area - full) < 0.08 * full, 'printed pack: a touch on its red band finds the whole pack, not the band', o && (o.area / full).toFixed(3));
+    ok(o && o.box[0] > 92 && o.box[2] < 308 && o.box[1] > 82 && o.box[3] < 218, 'printed pack: and none of the cloth it lies on', o && JSON.stringify(o.box.map(Math.round)));
+    const less = o && P.wider(sc, o, -1);
+    ok(!!less && less.area < 0.5 * full, 'printed pack: Take less steps in to the band that was touched', less && (less.area / full).toFixed(3));
+    const back = less && P.wider(sc, less, 1);
+    ok(!!back && Math.abs(back.area - full) < 0.08 * full, 'printed pack: and Take more leads back out to the whole pack', back && (back.area / full).toFixed(3));
+  })();
+  // ---- parts that lie a little apart: joined straight across the gap ----
+  (function () {
+    const W = 400, H = 300, paint = (f) => { const d = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = f(x, y), i = 4 * (y * W + x); d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255; } return { data: d, width: W, height: H }; };
+    const sc = P.scan(paint((x, y) => {
+      if (x >= 150 && x < 250 && y >= 150 && y < 250) return [30, 40, 120];     // the body
+      if (x >= 190 && x < 250 && y >= 100 && y < 130) return [245, 245, 245];   // half of a lid, 20 above the body
+      if (x >= 150 && x < 190 && y >= 100 && y < 130) return [230, 140, 30];    // the other half, against the first
+      if (x >= 320 && x < 360 && y >= 30 && y < 60) return [20, 130, 40];       // something else, far off
+      if (x >= 140 && x < 260 && y >= 250 && y < 270) return [120, 20, 20];     // a base against the body
+      return [128, 128, 128];
+    }));
+    const stand = P.grow(sc, 200, 200), body = stand && P.wider(sc, stand, -1), lidAll = P.grow(sc, 220, 115), other = P.grow(sc, 340, 45);
+    ok(!!body && !!lidAll && !!other && Math.abs(body.area - 10000) < 400, 'apart: each part is found from a touch', body && body.area.toFixed(0));
+    ok(lidAll && Math.abs(lidAll.area - 3000) < 240, 'apart: two halves of different colour that touch are found as one', lidAll && lidAll.area.toFixed(0));
+    const lid = lidAll && P.wider(sc, lidAll, -1);
+    ok(!!lid && Math.abs(lid.area - 1800) < 200, 'apart: Take less gives the half that was touched', lid && lid.area.toFixed(0));
+    ok(P.join(sc, body, other) === null, 'apart: a part that lies far off is not joined');
+    const two = lid && P.join(sc, body, lid);
+    ok(!!two && two.bridged === true && Math.abs(two.area - 13000) < 520, 'apart: a part 20 above the body is joined, and the gap between them filled', two && two.area.toFixed(0));
+    const halfAll = P.grow(sc, 170, 115), half = halfAll && P.wider(sc, halfAll, -1);
+    ok(!!half && Math.abs(half.area - 1200) < 200, 'apart: the other half is found alone the same way', half && half.area.toFixed(0));
+    const all = two && half && P.join(sc, two, half);
+    ok(!!all && Math.abs(all.area - 15000) < 600, 'apart: a part added against the first widens the fill to match', all && all.area.toFixed(0));
+    ok(all && all.box[0] > 144 && all.box[2] < 256 && all.box[1] > 94 && all.box[3] < 256, 'apart: the whole is one outline round body and lid', all && JSON.stringify(all.box.map(Math.round)));
+    const baseAll = P.grow(sc, 200, 260), base = baseAll && P.wider(sc, baseAll, -1), stood = all && base && P.join(sc, all, base);
+    ok(!!stood && !stood.bridged && Math.abs(stood.area - 17400) < 700, 'apart: a base that touches the body is joined as it is, with nothing filled', stood && stood.area.toFixed(0) + ' ' + stood.bridged);
+  })();
+
   // ---- pictures with nothing to find ----
   (function () {
     const flat = { width: 320, height: 240, data: new Uint8ClampedArray(320 * 240 * 4).fill(200) };

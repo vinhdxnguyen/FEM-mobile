@@ -59,7 +59,7 @@ Undo, redo, three examples and the material settings are in the top bar and the 
 
 ## Start from a photo
 
-**Add photo**, on the Draw row, starts a sketch from a picture of a flat object, taken straight on, on the spot or from the library. Tap the object when the photo shows more than one, check its outline of straight sides and arcs by hand, give one length you know, and choose **2D sketch**. The outline joins the sketch as a closed frame of members along its edge, not a filled plate. The picture is read on the device and sent nowhere. A plain background works best. On a busy one, tap an evenly coloured part of the object and use **Add a part** for its other parts.
+**Add photo**, on the Draw row, starts a sketch from a picture of a flat object, taken straight on, on the spot or from the library. Tap the object when the photo shows more than one, check its outline of straight sides and arcs by hand, give one length you know, and choose **2D sketch**. The outline joins the sketch as a closed frame of members along its edge, not a filled plate. The picture is read on the device and sent nowhere. A plain or even background works best, and there an object of several colours is found whole. On a cluttered one, tap an evenly coloured part of the object and use **Add a part** for its other parts; they are joined into one outline.
 
 ## The 3D floater
 
