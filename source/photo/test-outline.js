@@ -52,6 +52,7 @@ function arcs(o) { return o.sweep.filter((s) => s !== 0).length; }
   for (const name of Object.keys(truth)) {
     const T = truth[name], e = T.expect, sc = P.scan(await pixels(name)); scans[name] = sc;
     ok(sc.version === 1 && sc.unit === 'px' && sc.width === T.width && sc.height === T.height, name + ': the result names its version, unit and size');
+    if (e.busy) continue;   // a busy picture is searched from a touched spot, further down
     ok(sc.objects.length === e.objects, name + ': ' + e.objects + ' object(s) found', 'found ' + sc.objects.length);
     if (e.merged) continue;
     T.objects.forEach((t, ti) => {
@@ -92,6 +93,39 @@ function arcs(o) { return o.sweep.filter((s) => s !== 0).length; }
     ok(block && block.box[2] < 380 && block.box[0] < 156, 'touch: and on the block gives the part of the block that shows', block && JSON.stringify(block.box));
     ok(sc.objects.length === before + 2, 'touch: both are added to the list');
     ok(P.part(sc, 20, 20) === null, 'touch: the colour of the bare table gives nothing');
+  })();
+
+  // ---- a busy picture: the object is found from a touched spot, by the edges round it, and built up from its parts ----
+  (function () {
+    const sc = scans.room, T = truth.room.objects, far = (o, t) => { const S = P.sample(o.outline, 96); return Math.max(apart(S, t), apart(t, S)) / Math.hypot(o.box[2] - o.box[0], o.box[3] - o.box[1]); };
+    const start = sc.objects.length, body = P.grow(sc, 330, 259);
+    ok(!!body && body.picked && !body.cut, 'room: a touch on the body of the mug finds it, whole');
+    ok(body && far(body, T[0]) < 0.03, 'room: its outline lies within 3% of the true one, for all the shading across it', body && (100 * far(body, T[0])).toFixed(2) + '%');
+    const again = P.grow(sc, 290, 300);
+    ok(again && Math.abs(again.area - body.area) < 0.04 * body.area, 'room: a touch elsewhere on the body finds the same piece', again && (again.area / body.area).toFixed(3));
+    sc.objects.splice(sc.objects.indexOf(again), 1);
+    const base = P.grow(sc, 330, 389);
+    ok(!!base && base.box[1] > 350 && base.box[3] < 420, 'room: a touch on the base finds the base alone', base && JSON.stringify(base.box.map(Math.round)));
+    ok(sc.objects.length === start + 2, 'room: each find is added to the list');
+    const stool = P.grow(sc, 115, 192);
+    ok(!!stool && stool.box[2] < 180, 'room: a touch on the stool behind finds the stool');
+    ok(P.join(sc, body, stool) === null && sc.objects.indexOf(stool) >= 0, 'room: two finds that lie apart are not joined');
+    const mug = P.join(sc, body, base);
+    ok(!!mug && far(mug, T[2]) < 0.03, 'room: body and base joined give the outline of both, within 3%', mug && (100 * far(mug, T[2])).toFixed(2) + '%');
+    ok(mug && sc.objects.indexOf(mug) >= 0 && sc.objects.indexOf(body) < 0 && sc.objects.indexOf(base) < 0, 'room: the joined object takes the place of its parts in the list');
+    ok(mug && P.at(sc, 330, 259) === mug && P.at(sc, 330, 389) === mug, 'room: a tap on either part now picks the whole');
+    ok(P.wider(sc, mug, 1) === null && P.wider(sc, mug, -1) === null, 'room: a joined object has no wider or narrower find');
+    const more = P.wider(sc, stool, 1), less = P.wider(sc, stool, -1);
+    ok((more === null || more.area > stool.area) && (less === null || less.area < stool.area), 'room: a wider find is larger and a narrower one smaller, where there is one');
+    ok(P.grow(sc, -5, 100) === null && P.grow(sc, 100, 9999) === null, 'room: a spot outside the picture finds nothing');
+  })();
+  // ---- the touched-spot search on plain drawn shapes: the steepest edge there is, and a thin object ----
+  (function () {
+    const W = 400, H = 300, plain = (inside) => { const d = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = inside(x, y) ? 15 : 245, i = 4 * (y * W + x); d[i] = d[i + 1] = d[i + 2] = v; d[i + 3] = 255; } return { data: d, width: W, height: H }; };
+    const disc = P.grow(P.scan(plain((x, y) => Math.hypot(x - 200, y - 150) < 70)), 200, 150), full = Math.PI * 70 * 70;
+    ok(!!disc && Math.abs(disc.area - full) < 0.06 * full, 'a black disc on white is found from a touch, though its edge is as steep as an edge gets', disc && (disc.area / full).toFixed(3));
+    const bar = P.grow(P.scan(plain((x, y) => x >= 80 && x < 320 && y >= 148 && y < 152)), 200, 150);
+    ok(!!bar && bar.box[2] - bar.box[0] > 220 && bar.box[3] - bar.box[1] < 12, 'a thin bar is found whole, not trimmed away as a tail', bar && JSON.stringify(bar.box.map(Math.round)));
   })();
 
   // ---- squaring up, and the outline in metres ----

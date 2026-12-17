@@ -110,5 +110,38 @@ PICS.forEach((pic) => {
   fs.writeFileSync(path.join(out, pic.name + '.jpg'), c.toBuffer('image/jpeg', 84));
   truth[pic.name] = { width: W, height: H, expect: pic.expect, objects: pic.objs.map((o) => o.P.map((p) => [+p[0].toFixed(2), +p[1].toFixed(2)])) };
 });
+
+// ---- a busy picture: a two-part mug on a wooden table in a room, shaded like a round body, with a pale lid against a pale wall ----
+(function () {
+  const body = [[250, 170], [410, 170], [410, 330], [392, 365], [268, 365], [250, 330]];
+  const base = [[266, 365], [394, 365], [392, 395], [370, 410], [290, 410], [268, 395]];
+  const both = [[250, 170], [410, 170], [410, 330], [392, 365], [394, 365], [392, 395], [370, 410], [290, 410], [268, 395], [266, 365], [268, 365], [250, 330]];
+  const R = new Float32Array(W * H), G = new Float32Array(W * H), B = new Float32Array(W * H);
+  const put = (m, f) => { for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const q = y * W + x, a = m[q]; if (!a) continue; const c = f(x, y); R[q] += a * (c[0] - R[q]); G[q] += a * (c[1] - G[q]); B[q] += a * (c[2] - B[q]); } };
+  const all = new Float32Array(W * H).fill(1);
+  put(all, (x, y) => { if (y < 255 + 0.05 * x) return [212, 210, 205]; const k = 1 + 0.28 * grainAt(x, y); return [140 * k, 92 * k, 50 * k]; });
+  put(mask(rect(470, 0, 170, 232)), (x, y) => (Math.floor(x / 34) + Math.floor(y / 46)) % 3 ? [58, 60, 66] : [120, 124, 122]);   // a doorway with shelves behind it
+  put(mask(rect(60, 150, 110, 108)), () => [34, 34, 38]);                                                                          // a stool
+  put(mask(rect(82, 108, 66, 42)), () => [236, 236, 230]);                                                                         // a box on it
+  put(mask(rot(rect(150, 96, 120, 5), 24, [150, 96])), () => [150, 150, 148]);                                                    // a cable
+  put(mask([[0, 268], [150, 262], [128, 480], [0, 480]]), (x, y) => (Math.hypot(x - 70, y - 380) < 26 ? [236, 190, 90] : [238, 235, 200]));   // a mat with a print
+  put(mask(rot(rect(540, 300, 130, 110), 14, [600, 350])), () => [40, 110, 190]);                                                  // a pack on the table
+  put(mask(rect(244, 138, 172, 32)), (x, y) => (y > 160 ? [196, 196, 190] : [236, 236, 230]));                                    // the lid
+  put(mask(rect(322, 80, 16, 58)), () => [226, 229, 232]);                                                                         // the straw
+  put(mask(body), (x) => { const k = 0.72 + 0.45 * Math.exp(-Math.pow((x - 318) / 60, 2)); return [200 * k, 180 * k, 30 + 40 * Math.min(1, Math.abs(x - 330) / 80)]; });
+  put(mask(base), (x) => { const k = 0.5 + 0.6 * Math.exp(-Math.pow((x - 350) / 50, 2)); return [215 * k, 95 * k, 15 * k]; });
+  [R, G, B].forEach((ch) => boxBlur(ch, W, H, 1));
+  const c = createCanvas(W, H), g = c.getContext('2d'), id = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const q = y * W + x, u = x / W - 0.5, v = y / H - 0.5, k = (1 + 0.12 * (u * 1.2 - v * 0.8)) * (1 - 0.1 * 4 * (u * u + v * v));
+    id.data[q * 4] = Math.max(0, Math.min(255, R[q] * k + 5 * gauss()));
+    id.data[q * 4 + 1] = Math.max(0, Math.min(255, G[q] * k + 5 * gauss()));
+    id.data[q * 4 + 2] = Math.max(0, Math.min(255, B[q] * k + 5 * gauss()));
+    id.data[q * 4 + 3] = 255;
+  }
+  g.putImageData(id, 0, 0);
+  fs.writeFileSync(path.join(out, 'room.jpg'), c.toBuffer('image/jpeg', 84));
+  truth.room = { width: W, height: H, expect: { busy: true }, objects: [body, base, both] };
+})();
 fs.writeFileSync(path.join(out, 'truth.json'), JSON.stringify(truth));
-console.log('wrote', PICS.length, 'pictures');
+console.log('wrote', PICS.length + 1, 'pictures');

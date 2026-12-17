@@ -107,7 +107,7 @@
   <h3>How to use</h3>
   <ol>
     <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
-    <li><b>Add photo</b> (optional): take or choose a picture of a flat object, taken straight on. Pick the object, check its outline, give one length you know, and its outline joins the sketch as members. The picture stays on this device.</li>
+    <li><b>Add photo</b> (optional): take or choose a picture of a flat object, taken straight on. Pick the object, check its outline, give one length you know, and its outline joins the sketch as members. On a busy background, tap an evenly coloured part of the object and use <b>Add a part</b> for the rest. The picture stays on this device.</li>
     <li><b>Select</b> (optional): pick Point, Member or Span, then tap them one by one or drag a box round them. A box takes only what lies fully inside it, and a second tap drops one again.</li>
     <li><b>Support</b>: pick a type, then tap a point on the structure, or press Put on to place it on every selected point.</li>
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on.</li>
@@ -179,6 +179,9 @@
       <button id="phSquare" class="chip">Square up</button>
       <button id="phDrop" class="chip danger">Remove point</button>
       <button id="phColor" class="chip" hidden>Only this colour</button>
+      <button id="phAdd" class="chip">Add a part</button>
+      <button id="phWider" class="chip" hidden>Take more</button>
+      <button id="phLess" class="chip" hidden>Take less</button>
     </div>
     <div id="phSize" class="orow" hidden>
       <label for="phLen">Length between the markers</label>

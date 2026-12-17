@@ -71,12 +71,15 @@
     st = { step: 'pick', W: img.width, H: img.height, pic: pic || null, scan: P.scan(img), obj: null, tap: null, o: null, hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm' };
     $('photo').hidden = false; $('phLen').value = ''; $('phUnit').value = 'm';
     cv = $('phCv'); g = cv.getContext('2d');
-    if (st.scan.objects.length === 1) choose(st.scan.objects[0], null); else go('pick');
+    var mid = st.scan.objects.length ? null : P.at(st.scan, st.W / 2, st.H / 2);   // nothing stood out: most photos have the object in the middle
+    if (mid) { choose(mid, null); st.msg = 'This is what lies in the middle of the photo. If it is not your object, go Back and tap your object.'; sync(); }
+    else if (st.scan.objects.length === 1) choose(st.scan.objects[0], null); else go('pick');
     resize();
   }
   function close() { st = null; $('photo').hidden = true; }
-  function choose(obj, tap) {
-    st.obj = obj; st.tap = tap; st.o = copy(obj.outline); st.tol = obj.tol; st.hist = []; st.sel = -1; st.msg = '';
+  function choose(obj, tap, more) {   // more: the same object grown or joined, so Undo leads back to what it was
+    if (more) keep(); else st.hist = [];
+    st.obj = obj; st.tap = tap; st.o = copy(obj.outline); st.tol = obj.tol; st.sel = -1; st.msg = ''; st.adding = false;
     st.A = st.B = null; st.marked = false; $('phLen').value = ''; go('correct');
   }
   /* The known length starts on the longest straight side, or right across where there is none. Markers that the user has not placed
@@ -90,7 +93,7 @@
     if (st.A && Math.max(dist(A, st.A), dist(B, st.B)) > 0.05 * len) $('phLen').value = '';
     st.A = A; st.B = B;
   }
-  function go(step) { st.step = step; if (step !== 'build') st.msg3 = ''; fresh(); }
+  function go(step) { st.step = step; if (step !== 'build') st.msg3 = ''; if (step !== 'correct') st.adding = false; fresh(); }
   /* the panel's height changes with its words and buttons, and the picture takes what is left: measure again after each change */
   function fresh() { sync(); resize(); }
 
@@ -107,7 +110,7 @@
     if (s === 'busy') hint = 'Looking for the object in the photo...';
     if (s === 'pick') hint = n > 1 ? 'This photo shows ' + n + ' objects. Tap the one to use.' : n === 1 ? 'Tap the object to use, or another spot to look for an object there.' : 'No object stood out in this photo. Tap the object to look for it there.';
     if (s === 'correct') {
-      hint = 'Drag a corner to move it. Drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
+      hint = st.adding ? 'Tap another part of the object, such as a lid or a base, to add it to the outline.' : 'Drag a corner to move it. Drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
       note = o.pts.length + ' sides, ' + arcsIn(o) + (arcsIn(o) === 1 ? ' arc.' : ' arcs.');
       if (st.obj.cut) note += ' The edge of the photo cuts this object.';
       if (st.obj.holes) note += ' ' + (st.obj.holes === 1 ? 'A hole was seen; it is' : st.obj.holes + ' holes were seen; they are') + ' not taken into the outline.';
@@ -133,6 +136,10 @@
       $('phUndo').disabled = !st.hist.length;
       $('phDrop').disabled = !(st.sel >= 0 && o.pts.length > 3);
       $('phColor').hidden = !st.tap;
+      var gr = st.obj.grown;
+      $('phAdd').textContent = st.adding ? 'Stop adding' : 'Add a part';
+      $('phWider').hidden = !(gr && gr.k < gr.sp.list.length - 1);
+      $('phLess').hidden = !(gr && gr.k > 0);
     }
   }
 
@@ -201,7 +208,7 @@
 
   /* ---------- fingers ---------- */
   function where(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  function keep() { st.hist.push(JSON.stringify({ o: st.o, tol: st.tol })); if (st.hist.length > 40) st.hist.shift(); }
+  function keep() { st.hist.push({ s: JSON.stringify({ o: st.o, tol: st.tol }), obj: st.obj }); if (st.hist.length > 40) st.hist.shift(); }
   function grab(x, y) {
     var o = st.o, best = null, k, s, d;
     if (st.step === 'correct') {
@@ -228,7 +235,7 @@
   function down(e) {
     if (!st || st.step === 'busy' || st.drag) return;
     var p = where(e); e.preventDefault();
-    st.drag = { x: p[0], y: p[1], x0: p[0], y0: p[1], moved: false, h: grab(p[0], p[1]), id: e.pointerId };
+    st.drag = { x: p[0], y: p[1], x0: p[0], y0: p[1], moved: false, h: st.step === 'correct' && st.adding ? null : grab(p[0], p[1]), id: e.pointerId };
     try { if (cv.setPointerCapture && e.pointerId !== undefined) cv.setPointerCapture(e.pointerId); } catch (err) { /* not every browser holds a finger for a canvas */ }
   }
   function move(e) {
@@ -246,6 +253,7 @@
     st.drag = null; var h = d.h, o = st.o;
     if (!d.moved) {
       if (st.step === 'pick') return tapPick(d.x0, d.y0);
+      if (st.step === 'correct' && st.adding) return addPart(d.x0, d.y0);
       if (st.step === 'correct' && h && h.kind === 'pt') st.sel = st.sel === h.k ? -1 : h.k;
       else if (st.step === 'correct' && h && h.kind === 'mid') {       // a tap on the small dot of a side puts a corner there
         keep(); var m = midOf(o, h.k), sw = o.sweep[h.k];
@@ -258,7 +266,18 @@
     if (x < view.ox || y < view.oy || x > view.ox + st.W * view.k || y > view.oy + st.H * view.k) return;
     var q = toPic(x, y), ob = P.at(st.scan, q[0], q[1]);
     if (ob) return choose(ob, ob.picked ? null : q);
-    st.msg = 'Nothing was found at that spot. Tap the middle of the object, or use a photo with a plainer background.'; fresh();
+    st.msg = 'Nothing was found at that spot. Tap the middle of an evenly coloured part of the object.'; fresh();
+  }
+  function drop(ob) { var i = st.scan.objects.indexOf(ob); if (i >= 0) st.scan.objects.splice(i, 1); }
+  /* A further part of the object, found at a tapped spot and joined to the outline. */
+  function addPart(x, y) {
+    if (x < view.ox || y < view.oy || x > view.ox + st.W * view.k || y > view.oy + st.H * view.k) return;
+    var q = toPic(x, y), had = st.scan.objects.length, ob = P.at(st.scan, q[0], q[1]), whole = ob && ob !== st.obj ? P.join(st.scan, st.obj, ob) : null, msg;
+    if (!ob) msg = 'Nothing was found at that spot. Tap the middle of an evenly coloured part.';
+    else if (ob === st.obj) msg = 'That spot is already inside the outline.';
+    else if (!whole) { msg = 'That part does not touch the outline. Tap a part that lies against it.'; if (st.scan.objects.length > had) drop(ob); }
+    else { choose(whole, null, true); msg = 'Part added. Tap another part, or go on with Stop adding. Undo takes it off again.'; }
+    st.adding = true; st.msg = msg; fresh();
   }
 
   /* ---------- buttons ---------- */
@@ -273,7 +292,11 @@
   }
   var ACT = {
     phCancel: function () { close(); },
-    phUndo: function () { var h = st.hist.pop(); if (h) { h = JSON.parse(h); st.o = h.o; st.tol = h.tol; st.sel = -1; } },
+    phUndo: function () {
+      var h = st.hist.pop(); if (!h) return;
+      var was = JSON.parse(h.s); st.o = was.o; st.tol = was.tol; st.sel = -1;
+      if (h.obj !== st.obj) { st.obj = h.obj; st.A = st.B = null; st.marked = false; if (st.scan.objects.indexOf(h.obj) < 0) st.scan.objects.push(h.obj); }
+    },
     phSimpler: function () { refit(1.6); },
     phMore: function () { refit(1 / 1.6); },
     phSquare: function () { keep(); st.o = P.square(st.o); },
@@ -281,6 +304,9 @@
       var o = st.o, k = st.sel, n = o.pts.length; if (k < 0 || n <= 3) return;
       keep(); o.pts.splice(k, 1); o.sweep.splice(k, 1); o.sweep[(k - 1 + n - 1) % (n - 1)] = 0; st.sel = -1;
     },
+    phAdd: function () { st.adding = !st.adding; st.sel = -1; },
+    phWider: function () { var ob = P.wider(st.scan, st.obj, 1); if (ob) choose(ob, null, true); else st.msg = 'There is no wider find at this spot.'; },
+    phLess: function () { var ob = P.wider(st.scan, st.obj, -1); if (ob) choose(ob, null, true); else st.msg = 'There is no narrower find at this spot.'; },
     phColor: function () {
       var ob = st.tap && P.part(st.scan, st.tap[0], st.tap[1]);
       if (ob) return choose(ob, null);
@@ -290,6 +316,7 @@
       st.msg = '';
       if (st.step === 'build') return go('size');
       if (st.step === 'size') return go('correct');
+      if (st.obj && st.obj.picked) { drop(st.obj); st.hist.forEach(function (h) { if (h.obj.picked) drop(h.obj); }); }   // a find from a tap is given up, so a new tap searches afresh
       return go('pick');
     },
     phNext: function () {

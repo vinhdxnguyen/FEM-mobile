@@ -517,7 +517,9 @@ var FEMPhoto = (function () {
     var s = solid(p, pc), raw = trace(s); if (raw.length < 8) return null;
     var f = p.f, C = smooth(raw).map(function (q) { return [(q[0] + pc.x0 - 1) * f, (q[1] + pc.y0 - 1) * f]; });
     var B = boxOf(C), tol = Math.max(1.6 * f, 0.012 * hyp(B[2] - B[0], B[3] - B[1])), o = fit(C, tol, f);
-    return { id: id, area: s.area * f * f, box: B, cut: pc.edges > 0, holes: s.holes, tol: tol, contour: C, outline: o, err: misfit(C, o).rms };
+    var d = { id: id, area: s.area * f * f, box: B, cut: pc.edges > 0, holes: s.holes, tol: tol, contour: C, outline: o, err: misfit(C, o).rms };
+    Object.defineProperty(d, 'px', { value: pc.px, enumerable: false });
+    return d;
   }
   function scan(img) {
     var p = shrink(img, SIDE), bg = background(p), n = p.w * p.h, out = { version: VERSION, unit: 'px', width: img.width, height: img.height, objects: [] };
@@ -545,7 +547,190 @@ var FEMPhoto = (function () {
   function at(sc, x, y) {
     var hit = null;
     sc.objects.forEach(function (o) { if (inside(o.contour, x, y) && (!hit || o.area < hit.area)) hit = o; });
-    return hit || part(sc, x, y);
+    return hit || grow(sc, x, y) || part(sc, x, y);
+  }
+
+  /* ---------- from a touched spot, by the edges around it ---------- */
+  /* How sharply the picture changes at each pixel: the steepest of the three colours. Kept with the scan. */
+  function steep(wk) {
+    if (wk.G) return wk.G;
+    var p = wk.p, w = p.w, h = p.h, G = new Float32Array(w * h), x, y, c;
+    for (y = 1; y < h - 1; y++) for (x = 1; x < w - 1; x++) {
+      var i = y * w + x, best = 0;
+      for (c = 0; c < 3; c++) {
+        var A = p.ch[c], gx = (A[i + 1 - w] + 2 * A[i + 1] + A[i + 1 + w] - A[i - 1 - w] - 2 * A[i - 1] - A[i - 1 + w]) / 4,
+          gy = (A[i + w - 1] + 2 * A[i + w] + A[i + w + 1] - A[i - w - 1] - 2 * A[i - w] - A[i - w + 1]) / 4, g = hyp(gx, gy);
+        if (g > best) best = g;
+      }
+      G[i] = best;
+    }
+    for (x = 0; x < w; x++) { G[x] = G[w + x]; G[(h - 1) * w + x] = G[(h - 2) * w + x]; }       // the rim takes its neighbour's value,
+    for (y = 0; y < h; y++) { G[y * w] = G[y * w + 1]; G[y * w + w - 1] = G[y * w + w - 2]; }   // or the search would run round the frame
+    wk.G = G; return G;
+  }
+  /* Lightness and two colour ratios that shading leaves nearly alone. */
+  function tint(p, i) {
+    var r = p.ch[0][i], g = p.ch[1][i], b = p.ch[2][i], S = r + g + b + 30;
+    return [(r + g + b) / 3, 255 * (r - g) / S, 255 * (r + g - 2 * b) / S];
+  }
+  var LEVELS = 256;   // the search rises in half steps of grey, up to 128
+
+  /* The search from one spot. It spreads over the picture, always taking next the pixel that is easiest to reach, where a pixel is hard
+     to reach when the picture changes sharply there (an edge) or when its colour is far from the spot's. So it fills the surface under
+     the spot first, however it is shaded, and breaks out over the edge late and all at once. Returns the order in which pixels were
+     reached, how many were reached by each level, which sides of the picture were touched by then, and the levels that stand just
+     before such a break, the likeliest first. */
+  function spread(wk, q0, like) {
+    var p = wk.p, w = p.w, h = p.h, n = w * h, G = steep(wk), i, c, dx, dy, m = [0, 0, 0], k = 0;
+    for (dy = -2; dy <= 2; dy++) for (dx = -2; dx <= 2; dx++) {
+      var x = q0 % w + dx, y = Math.floor(q0 / w) + dy; if (x < 0 || y < 0 || x >= w || y >= h) continue;
+      var t0 = tint(p, y * w + x); for (c = 0; c < 3; c++) m[c] += t0[c]; k++;
+    }
+    for (c = 0; c < 3; c++) m[c] /= k;
+    var wL = Math.max(0.3, Math.min(1, 1 - hyp(m[1], m[2]) / 80));   // a strong colour is known by its colour, a grey by its lightness
+    var cost = new Uint8Array(n);
+    for (i = 0; i < n; i++) {
+      var t = tint(p, i), d;
+      if (like) d = t[0] < like.lo[0] || t[0] > like.hi[0] || t[1] < like.lo[1] || t[1] > like.hi[1] || t[2] < like.lo[2] || t[2] > like.hi[2] ? LEVELS : Math.min(G[i], LEVELS / 2 - 3);
+      else d = Math.max(G[i], 0.25 * hyp(wL * (t[0] - m[0]), t[1] - m[1], t[2] - m[2]));
+      cost[i] = Math.min(LEVELS - 1, Math.round(2 * d));
+    }
+    var lev = new Int16Array(n).fill(-1), ord = new Int32Array(n), cnt = new Int32Array(LEVELS), side = new Uint8Array(LEVELS), done = 0, seen = 0;
+    var B = [], L; for (L = 0; L < LEVELS; L++) B.push([]);
+    B[0].push(q0);
+    for (L = 0; L < LEVELS; L++) {
+      var b = B[L];
+      while (b.length) {
+        var q = b.pop(); if (lev[q] >= 0) continue;
+        lev[q] = L; ord[done++] = q;
+        var qx = q % w, qy = (q - qx) / w;
+        if (qx === 0) seen |= 1; if (qy === 0) seen |= 2; if (qx === w - 1) seen |= 4; if (qy === h - 1) seen |= 8;
+        var nb = [qx > 0 ? q - 1 : -1, qx < w - 1 ? q + 1 : -1, qy > 0 ? q - w : -1, qy < h - 1 ? q + w : -1];
+        for (i = 0; i < 4; i++) { var r = nb[i]; if (r >= 0 && lev[r] < 0) B[Math.max(L, cost[r])].push(r); }
+      }
+      cnt[L] = done; side[L] = seen;
+    }
+    var least = Math.max(40, 0.002 * n), most = 0.7 * n, list = [], end = like ? LEVELS - 3 : LEVELS - 1;
+    function sides(v) { return (v & 1) + ((v >> 1) & 1) + ((v >> 2) & 1) + ((v >> 3) & 1); }
+    for (L = 1; L < end; L++) {   // without given colours the top level counts too: the edge of black on white is as steep as an edge gets
+      var A = cnt[L]; if (A < least || A > most || sides(side[L]) >= 3 || cnt[L + 1] === A) continue;
+      var ahead = Math.log(cnt[Math.min(LEVELS - 1, L + 2)] / A), behind = Math.log(A / Math.max(1, cnt[Math.max(0, L - 3)]));
+      var score = ahead - behind - 0.6 * sides(side[L]);
+      if (ahead < 0.14 || score < 0.2) continue;   // a break counts when the piece was at rest before it: bare ground never is
+      list.push({ level: L, score: score });
+    }
+    /* In a search that keeps to given colours, all that can be reached without leaving them is a find of its own: it has no break
+       after it, because the colours end there. */
+    if (like) {
+      L = LEVELS - 2; A = cnt[L];
+      var whole = Math.min(2, Math.log(n / A)) - Math.log(A / Math.max(1, cnt[L - 6])) - 0.6 * sides(side[L]);
+      if (A >= least && A <= most && sides(side[L]) < 3 && whole >= 0.2) list.push({ level: L, score: whole });
+    }
+    /* of levels that lie close together only the best stands */
+    list = list.filter(function (a) { return !list.some(function (o) { return o !== a && Math.abs(o.level - a.level) <= 3 && (o.score > a.score || (o.score === a.score && o.level > a.level)); }); });
+    return { ord: ord, cnt: cnt, lev: lev, cost: cost, m: m, wL: wL, list: list, q0: q0 };
+  }
+  /* The piece reached by a level, carried on up each edge to its crest, so that the outline lies on the edge and not short of it. */
+  function reach(wk, sp, level) {
+    var p = wk.p, w = p.w, h = p.h, n = w * h, G = wk.G, In = new Uint8Array(n), i, front = [], round;
+    for (i = 0; i < sp.cnt[level]; i++) In[sp.ord[i]] = 1;
+    for (i = 0; i < sp.cnt[level]; i++) front.push(sp.ord[i]);
+    for (round = 0; round < 3; round++) {
+      var next = [];
+      for (i = 0; i < front.length; i++) {
+        var q = front[i], x = q % w, y = (q - x) / w, nb = [x > 0 ? q - 1 : -1, x < w - 1 ? q + 1 : -1, y > 0 ? q - w : -1, y < h - 1 ? q + w : -1];
+        for (var k = 0; k < 4; k++) { var r = nb[k]; if (r >= 0 && !In[r] && G[r] >= G[q] && G[r] > 0.5 * level / 2) { In[r] = 1; next.push(r); } }
+      }
+      front = next;
+    }
+    var T0 = tidy(In, w, h), T = trim(T0, w, h, 2), n0 = 0, n1 = 0;
+    for (i = 0; i < n; i++) { n0 += T0[i]; n1 += T[i]; }
+    if (!T[sp.q0] || n1 < 0.85 * n0) T = T0;   // a thin object is all tail: it is left whole
+    T[sp.q0] = 1;
+    var mine = null; pieces(T, w, h).forEach(function (pc) { if (!mine && pc.px.indexOf(sp.q0) >= 0) mine = pc; });
+    return mine;
+  }
+  /* One pixel wider (on = 1) or narrower (on = 0). */
+  function swell(S, w, h, on) {
+    var O = new Uint8Array(S);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var q = y * w + x; if (S[q] === on) continue;
+      if ((x > 0 && S[q - 1] === on) || (x < w - 1 && S[q + 1] === on) || (y > 0 && S[q - w] === on) || (y < h - 1 && S[q + w] === on)) O[q] = on;
+    }
+    return O;
+  }
+  /* Takes thin tails off a mask: what is left when it is made r pixels narrower, grown back a little further and cut to the mask. Corners keep their shape. */
+  function trim(M, w, h, r) {
+    var C = M, i; for (i = 0; i < r; i++) C = swell(C, w, h, 0); for (i = 0; i < r + 2; i++) C = swell(C, w, h, 1);
+    for (i = 0; i < w * h; i++) if (!M[i]) C[i] = 0;
+    return C;
+  }
+  /* The colours of the piece that a first search found, as a range for the lightness and for each colour ratio. The range is the
+     middle four fifths of the values and as much again to each side (twice that for lightness, which shading spreads), so a part that
+     leaked in does not widen it. */
+  function colours(p, sp, level) {
+    var n = sp.cnt[level], step = Math.max(1, Math.floor(n / 4000)), V = [[], [], []], c, i, lo = [], hi = [];
+    for (i = 0; i < n; i += step) { var t = tint(p, sp.ord[i]); V[0].push(t[0]); V[1].push(t[1]); V[2].push(t[2]); }
+    for (c = 0; c < 3; c++) {
+      V[c].sort(function (x, y) { return x - y; });
+      var a = V[c][Math.floor(0.1 * (V[c].length - 1))], b = V[c][Math.floor(0.9 * (V[c].length - 1))], more = (c ? 0.5 : 1) * (b - a) + (c ? 4 : 10);
+      lo[c] = a - more; hi[c] = b + more;
+    }
+    return { lo: lo, hi: hi };
+  }
+  /* The break to take: the one that stands out most, and of breaks that stand out nearly as much the furthest out. */
+  function likeliest(sp) {
+    var best = 0; sp.list.forEach(function (c, i) { if (c.score > sp.list[best].score) best = i; });
+    var top = sp.list[best].score; sp.list.forEach(function (c, i) { if (c.score >= top - 0.25 && c.level > sp.list[best].level) best = i; });
+    return best;
+  }
+  function grown(sc, sp, k) {
+    var mine = reach(sc.work, sp, sp.list[k].level); if (!mine) return null;
+    var o = describe(sc.work.p, mine, sc.objects.length + 1); if (!o) return null;
+    o.picked = true;
+    Object.defineProperty(o, 'grown', { value: { sp: sp, k: k }, enumerable: false });
+    return o;
+  }
+  /* The object under a spot of a busy picture, found from the edges around the spot. Null where no edge closes in on it. */
+  function grow(sc, x, y) {
+    var wk = sc.work; if (!wk || !wk.p || wk.p.w < 16 || wk.p.h < 16) return null;
+    var p = wk.p, gx = Math.floor(x / p.f), gy = Math.floor(y / p.f); if (gx < 1 || gy < 1 || gx >= p.w - 1 || gy >= p.h - 1) return null;
+    var sp = spread(wk, gy * p.w + gx); if (!sp.list.length) return null;
+    /* a second search keeps to the colours of what the first one found, which shuts out a neighbour that the first leaked into */
+    var k1 = likeliest(sp), again = spread(wk, sp.q0, colours(p, sp, sp.list[k1].level)), o = null;
+    if (again.list.length) {
+      var k2 = likeliest(again), a1 = sp.cnt[sp.list[k1].level], a2 = again.cnt[again.list[k2].level];
+      /* where the first search stood out clearly and the second took in much more, the second ran into a neighbour of like colour */
+      if (!(sp.list[k1].score >= 1 && a2 > 1.4 * a1)) o = grown(sc, again, k2);
+    }
+    if (!o) o = grown(sc, sp, k1);
+    if (o) sc.objects.push(o);
+    return o;
+  }
+  /* The same search taken one break further out (dir > 0) or one back (dir < 0): for a find that stopped short or ran too far.
+     Returns the new object, which takes the place of the old one in the list, or null where there is no such break. */
+  function wider(sc, o, dir) {
+    if (!o || !o.grown) return null;
+    var k = o.grown.k + (dir > 0 ? 1 : -1); if (k < 0 || k >= o.grown.sp.list.length) return null;
+    var nw = grown(sc, o.grown.sp, k); if (!nw) return null;
+    var at = sc.objects.indexOf(o); nw.id = o.id; if (at >= 0) sc.objects[at] = nw; else sc.objects.push(nw);
+    return nw;
+  }
+  /* Two finds as one object: a body and its lid, say. They must touch or nearly touch. The new object takes the place of the first. */
+  function join(sc, a, b) {
+    var wk = sc.work; if (!wk || !a || !b || !a.px || !b.px) return null;
+    var p = wk.p, w = p.w, h = p.h, n = w * h, M = new Uint8Array(n), i, R = 2;
+    for (i = 0; i < a.px.length; i++) M[a.px[i]] = 1;
+    for (i = 0; i < b.px.length; i++) M[b.px[i]] = 1;
+    var C = M; for (i = 0; i < R; i++) C = swell(C, w, h, 1); for (i = 0; i < R; i++) C = swell(C, w, h, 0);
+    for (i = 0; i < n; i++) if (M[i]) C[i] = 1;
+    var q0 = a.px[0], mine = null; pieces(C, w, h).forEach(function (pc) { if (!mine && pc.px.indexOf(q0) >= 0) mine = pc; });
+    if (!mine || mine.px.indexOf(b.px[0]) < 0) return null;   // they lie apart
+    var o = describe(p, mine, a.id); if (!o) return null;
+    o.picked = true;
+    var at = sc.objects.indexOf(a); if (at >= 0) sc.objects[at] = o; else sc.objects.push(o);
+    at = sc.objects.indexOf(b); if (at >= 0) sc.objects.splice(at, 1);
+    return o;
   }
   /* The pixels that look more like the spot at (x, y) than like the background, as far as they hang together with it: an object
      the search missed, or one of two objects that touch and differ in colour. The new object is added to the list. */
@@ -571,6 +756,6 @@ var FEMPhoto = (function () {
     return o;
   }
 
-  return { VERSION: VERSION, scan: scan, at: at, part: part, fit: fit, square: square, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
+  return { VERSION: VERSION, scan: scan, at: at, part: part, grow: grow, wider: wider, join: join, fit: fit, square: square, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMPhoto;

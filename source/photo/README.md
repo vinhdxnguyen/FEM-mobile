@@ -15,7 +15,10 @@ scan.objects[0].outline                               // { pts: [[x, y], ...], s
 
 ## The other calls
 
-- `at(scan, x, y)`: the object under a point, or, when none is there, a search from that spot (`part`).
+- `at(scan, x, y)`: the object under a point, or, when none is there, a search from that spot (`grow`, then `part`).
+- `grow(scan, x, y)`: the evenly coloured piece round a touched spot, bounded by the strong edges about it. It needs no plain background. The find is added to `scan.objects`.
+- `wider(scan, object, dir)`: the next wider (`dir` 1) or narrower (`dir` -1) find at the spot of an object that `grow` found, or `null`.
+- `join(scan, a, b)`: two objects that touch, as one. It takes their place in the list. `null` when they lie apart.
 - `part(scan, x, y)`: the piece that has the colour under the point. It parts two touching objects of different colours.
 - `fit(contour, tol, fine)`: fits a traced edge again, coarser or finer.
 - `square(outline)`: turns an outline that lies a little askew and sets nearly level or plumb sides exactly so.
@@ -26,9 +29,11 @@ scan.objects[0].outline                               // { pts: [[x, y], ...], s
 
 The picture is made small (400 pixels on its long side) and smoothed. The background is taken from a band along the picture's edge: one smooth surface for each colour when it is plain, or two to three colour groups with the uneven light divided out when it is patterned. Pixels that differ from the background form pieces. Small pieces, and pieces that run across the whole picture, are dropped. A shadow is peeled off where the colour is the background's own, only darker. Holes are filled and counted, the edge is traced and smoothed, and corners, lines and arcs are fitted to it.
 
+A busy picture has no background to take. There the search starts from a touched spot. Each pixel gets a cost: how steep the picture is there (the largest change over red, green and blue), or how far its colour lies from the colour at the spot, whichever is more, with brightness counting less where the colour is strong. The piece spreads from the spot over the cheapest pixels first. Where it stays nearly the same size over a range of costs and then bursts out, it has reached an edge, and the piece just before the burst is a find. The search runs once more, held to the colour range of that first find, so that shading across one surface does not stop it. Thin tails are cut off, and the piece is traced and fitted like any other.
+
 ## Tests
 
 The tools come from `source/build` (`npm install` there once).
 
-- `node make-pictures.js` draws the 16 test pictures in `pictures/` and writes `pictures/truth.json` with the true outlines. The pictures are drawn by the script. None is a real photo.
-- `node test-outline.js` checks the fit on exact shapes and on every picture: how many objects, how far the outline lies from the true one, sides, arcs, holes, cut flags, picking by a point and the change to metres.
+- `node make-pictures.js` draws the 17 test pictures in `pictures/` and writes `pictures/truth.json` with the true outlines. The pictures are drawn by the script. None is a real photo. `room.jpg` is a busy scene with a shaded mug of three colours, for the search from a touched spot.
+- `node test-outline.js` checks the fit on exact shapes and on every picture: how many objects, how far the outline lies from the true one, sides, arcs, holes, cut flags, picking by a point, the search from a touched spot, joining parts and the change to metres.
