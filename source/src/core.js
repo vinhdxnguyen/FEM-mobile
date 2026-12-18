@@ -405,7 +405,8 @@ var FEM = (function () {
   var MSG = {
     empty: 'Draw a structure first: drag a finger to sketch a line or a circle.',
     nosupport: 'Add at least one support: choose Support, then tap a point on the structure.',
-    noload: 'Add a load: choose Load, then tap a point for a point load or a member for a surface load.',
+    coldonly: 'A run in time needs a load other than a change of temperature, which is left out of it. Add a point or surface load.',
+    noload: 'Add a load: choose Load, then tap a point for a point load or a member for a surface load or a change of temperature.',
     unstable: 'The structure can still slide or spin freely, so it has no single answer. Add a clamp, or more supports.',
     floating: 'One part of the sketch is not joined to anything that is supported. Join it to the rest, or give it its own support.',
     illcond: 'This sketch mixes very large and very small or very thin parts, so the numbers cannot be trusted. Remove tiny pieces or use a stiffer section.',
@@ -603,7 +604,7 @@ var FEM = (function () {
     var u1 = c * U[dof[0]] + s * U[dof[1]], v1 = -s * U[dof[0]] + c * U[dof[1]], r1 = U[dof[2]];
     var u2 = c * U[dof[3]] + s * U[dof[4]], v2 = -s * U[dof[3]] + c * U[dof[4]], r2 = U[dof[5]];
     var a = E * A / L, b = 12 * E * I / (L * L * L), d = 6 * E * I / (L * L), f = 4 * E * I / L, g = 2 * E * I / L;
-    var f0 = a * (u1 - u2) - el.p * L / 2;                                   // end forces on the element at end a: along x, along y, turning
+    var f0 = a * (u1 - u2) - el.p * L / 2 + (el.tn || 0);                    // end forces on the element at end a: along x, along y, turning; a warmed element that cannot grow is squeezed
     var f1 = b * (v1 - v2) + d * (r1 + r2) - el.q * L / 2;
     var f2 = d * (v1 - v2) + f * r1 + g * r2 - el.q * L * L / 12;
     for (k = 0; k <= NS; k++) {
@@ -628,10 +629,12 @@ var FEM = (function () {
   var SEA_DIV = 24, TIME_DIV = 32;
   /* The loads of a model as forces on the nodes of a mesh (three per node), in N and N·m. The loads along members are also left on the
      elements (p along, q across, N/m), where the inner forces need them; elements are cleared of earlier loads first.
-     seaQ: loads across the elements from the water (N/m), or null. */
-  function loadVec(model, mesh, seaQ) {
+     seaQ: loads across the elements from the water (N/m), or null.
+     A change of temperature of a member (a load along it with dir 'temp' and t in degrees) is left on its elements as tn = E A alpha t, the
+     force in N that holds a warmed element at its length, and pushes its two ends apart with that force. cold: leave the temperatures out. */
+  function loadVec(model, mesh, seaQ, cold) {
     var nodes = mesh.nodes, elems = mesh.elems, ND = 3 * nodes.length, lost = 0, i, j, el;
-    for (j = 0; j < elems.length; j++) { elems[j].p = 0; elems[j].q = 0; }
+    for (j = 0; j < elems.length; j++) { elems[j].p = 0; elems[j].q = 0; elems[j].tn = 0; }
     var F = new Float64Array(ND), any = false, sumFx = 0, sumFy = 0;
     for (i = 0; i < model.ploads.length; i++) {
       var pl = model.ploads[i], pn = mesh.find(pl.x, pl.y);
@@ -658,6 +661,23 @@ var FEM = (function () {
       }
     }
     if (seaQ) for (j = 0; j < elems.length; j++) if (seaQ[j]) { elems[j].q += seaQ[j]; any = true; }
+    var EAa = model.E * model.A * (model.alpha > 0 ? model.alpha : 0);
+    if (EAa && !cold) for (i = 0; i < model.dloads.length; i++) {
+      var tl = model.dloads[i]; if (tl.dir !== 'temp' || !isFinite(tl.t) || !tl.t || !byId[tl.prim]) continue;
+      for (j = 0; j < elems.length; j++) { el = elems[j]; if (el.prim !== tl.prim || el.dup) continue; el.tn += EAa * tl.t; any = true; }
+    }
+    if (EAa && !cold) {   // a warmed member drawn over another: where its own piece was dropped as a copy, the piece that was kept takes the change, unless it has one of its own
+      var kept = {}, own = {}, key = function (e2) { return e2.a < e2.b ? e2.a + ',' + e2.b : e2.b + ',' + e2.a; };
+      for (j = 0; j < elems.length; j++) if (!elems[j].dup) { kept[key(elems[j])] = elems[j]; if (elems[j].tn) own[key(elems[j])] = 1; }
+      for (i = 0; i < model.dloads.length; i++) {
+        tl = model.dloads[i]; if (tl.dir !== 'temp' || !isFinite(tl.t) || !tl.t || !byId[tl.prim]) continue;
+        for (j = 0; j < elems.length; j++) { el = elems[j]; if (el.prim !== tl.prim || !el.dup) continue; var tw = kept[key(el)]; if (tw && !own[key(el)] && !tw.tn) { tw.tn = EAa * tl.t; any = true; } }
+      }
+    }
+    for (j = 0; j < elems.length; j++) {
+      el = elems[j]; if (!el.tn) continue;
+      F[3 * el.a] -= el.tn * el.c; F[3 * el.a + 1] -= el.tn * el.s; F[3 * el.b] += el.tn * el.c; F[3 * el.b + 1] += el.tn * el.s;
+    }
     for (j = 0; j < elems.length; j++) {
       el = elems[j]; if (!el.p && !el.q) continue;
       var L = el.L, fa = el.p * L / 2, ft = el.q * L / 2, fm = el.q * L * L / 12;
@@ -669,7 +689,7 @@ var FEM = (function () {
     return { F: F, any: any, sumFx: sumFx, sumFy: sumFy, lost: lost };
   }
 
-  /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m), E (Pa), A (m²), I (m⁴), sea (optional: water, see sea.js; phase in degrees, or 'max'
+  /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m, or dir 'temp' with t in degrees), E (Pa), A (m²), I (m⁴), alpha (expansion per degree, optional), sea (optional: water, see sea.js; phase in degrees, or 'max'
      for the phase at which the wave pushes hardest along x)} */
   function solve(model) {
     if (!model.prims.length) return fail('empty');
@@ -780,10 +800,10 @@ var FEM = (function () {
     var S = assemble(mesh, fix, E, A, I, rhoA, ma), eq = S.eq, neq = S.neq, bw = S.bw, W = bw + 1;
     if (!neq) return fail('nomove');
     function toEq(F) { var x = new Float64Array(neq); for (var z = 0; z < ND; z++) if (eq[z] >= 0) x[eq[z]] = F[z]; return x; }
-    var LV = loadVec(model, mesh, null), Fs = toEq(LV.F), how;
+    var LV = loadVec(model, mesh, null, true), Fs = toEq(LV.F), how;   // a change of temperature is slow: it is left out of a run in time
     var ser = sea && (so.k > 0 || so.cur) ? SEA.series(mesh, sea, 48, 6, so) : null;
     if (ser) { var anyW = false; for (j = 0; j < ser.mean.length && !anyW; j++) anyW = ser.mean[j] !== 0 || (ser.cos.length && (ser.cos[0][j] !== 0 || ser.sin[0][j] !== 0)); if (!anyW) ser = null; }
-    if (!LV.any && !ser) return fail('noload');
+    if (!LV.any && !ser) return fail((model.dloads || []).some(function (d) { return d.dir === 'temp' && d.t; }) ? 'coldonly' : 'noload');
     how = o.how || (ser ? 'steady' : 'sudden');   // with water at work the drawn loads stay on and the wave passes
 
     /* the resting shape under a load, the first own frequency, and a load that stands for the whole run (for the comparison at rest) */

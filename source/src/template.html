@@ -50,7 +50,7 @@
       <button id="bSupSel" class="chip" hidden></button>
     </div>
     <div id="oLoad" class="orow" hidden>
-      <div class="seg"><button data-kind="point">Point load</button><button data-kind="surface">Surface load</button></div>
+      <div class="seg"><button data-kind="point">Point load</button><button data-kind="surface">Surface load</button><button data-kind="temp">Temperature</button></div>
       <label class="val"><input id="loadVal" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="loadUnit">kN</span></label>
       <div class="dirs" id="dirs">
         <button class="chip" data-dir="down" aria-label="Down">&#8595;</button>
@@ -63,6 +63,7 @@
         <button class="chip" data-dir="vec" aria-label="Along a direction vector of your own">Vector</button>
       </div>
       <div class="seg" id="pick2" role="group" aria-label="What a tap loads"><button data-pick="member">Whole member</button><button data-pick="span">One span</button></div>
+      <button id="bTempAll" class="chip" hidden>All members</button>
       <button id="bLoadSel" class="chip" hidden></button>
     </div>
     <div id="vec2" class="orow" hidden><span class="hint">Direction</span><label class="val vec"><span>x</span><input id="v2x" type="number" inputmode="decimal" step="any" aria-label="Direction vector x"></label><label class="val vec"><span>y</span><input id="v2y" type="number" inputmode="decimal" step="any" aria-label="Direction vector y"></label><span class="hint" id="v2Comp"></span></div>
@@ -108,7 +109,7 @@
     <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
     <li><b>Select</b> (optional): pick Point, Member or Span, then tap them one by one or drag a box round them. A box takes only what lies fully inside it, and a second tap drops one again.</li>
     <li><b>Support</b>: pick a type, then tap a point on the structure, or press Put on to place it on every selected point.</li>
-    <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on.</li>
+    <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on. <b>Temperature</b> warms or cools a member by the degrees you type (minus to cool), or all of them with All members.</li>
     <li><b>Erase</b>: tap a line, support or load to remove it. Choose Box and drag a box round many, or press On the selection, then pick Loads, Supports or Both and press Remove. Undo brings them back.</li>
     <li><b>Solve</b> shows the original shape in grey and the deformed shape in colour. The list beside the result picks what the colour shows: the movement, or a stress in the members.</li>
     <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. It uses the density below and ignores the loads. It also works with no supports.</li>
@@ -127,6 +128,7 @@
   <label class="field"><span>Second moment I</span><input id="inI" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm&#8308;</span></label>
   <label class="field"><span>Section depth h (for stresses)</span><input id="inH" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm</span></label>
   <label class="field"><span>Density (for Modes)</span><input id="inRho" type="number" inputmode="decimal" step="any" min="0"><span class="u">kg/m&sup3;</span></label>
+  <label class="field"><span>Thermal expansion (for Temperature)</span><input id="inAl" type="number" inputmode="decimal" step="any" min="0"><span class="u">10&#8315;&#8310;/&deg;C</span></label>
   <h3>Water and waves (offshore)</h3>
   <label class="switch"><span>Members stand in water</span><input id="swSea" type="checkbox"></label>
   <div id="seaBox" hidden>

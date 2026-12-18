@@ -85,8 +85,9 @@ var FEMTime = (function () {
   }
   function fill() {
     var s = SCR[cur], wave = s.wave(), pl = planNow, h = howOf(O.how), act = document.activeElement;
-    $('tmWhat').textContent = wave ? 'The wave from the menu runs through the structure, crest after crest, and the structure answers with its own weight and stiffness. Loads you drew stay on all the time.'
-      : 'The loads on the structure are put on in time, and the structure answers with its own weight and stiffness. The resting answer you see now is what it settles to.';
+    var cold = cur === '2d' && !!window.FEMSketch && window.FEMSketch.state().dloads.some(function (d) { return d.dir === 'temp' && d.t; });
+    $('tmWhat').textContent = wave ? 'The wave from the menu runs through the structure, crest after crest, and the structure answers with its own weight and stiffness. Loads you drew stay on all the time' + (cold ? ', but a change of temperature is left out.' : '.')
+      : 'The loads on the structure are put on in time, and the structure answers with its own weight and stiffness. ' + (cold ? 'A change of temperature is left out of the run, so it settles to the answer without it.' : 'The resting answer you see now is what it settles to.');
     $('tmHowBox').hidden = wave;
     Array.prototype.forEach.call(document.querySelectorAll('#tmHow button'), function (b) { b.classList.toggle('on', b.getAttribute('data-how') === O.how); });
     $('tmHowHint').textContent = h[2];

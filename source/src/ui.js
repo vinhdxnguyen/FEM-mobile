@@ -83,9 +83,9 @@ var FEMRange = (function () {
   var OPTSKEY = 'femmobile.controls';                                               // '0' when the controls under the drawing are hidden
 
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
-  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true, sea: FEMSea.clean(null) }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
+  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, al: 12, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true, sea: FEMSea.clean(null) }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
-  var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down', pick: 'member', vec: [1, 1], sel: { on: 'point', way: 'tap', P: [], E: [] }, box: null, rm: { way: 'tap', what: 'both', items: null, src: '' },
+  var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down', tVal: 30, pick: 'member', vec: [1, 1], sel: { on: 'point', way: 'tap', P: [], E: [] }, box: null, rm: { way: 'tap', what: 'both', items: null, src: '' },
     pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
     modes: null, mi: 0, mAmp: 1, play: true, phase: 0 };                           // vibration modes: results, which one, drawn size, moving or held
   var undo = [], redo = [], ver = 0, cache = { ver: -1, keys: [], J: [] };
@@ -93,8 +93,9 @@ var FEMRange = (function () {
   var ptrs = new Map(), gest = null, lock = false, stroke = null, toastTimer = null;
 
   var SUPN = { pin: 'Fixed support (pin)', clamp: 'Clamp', rollerY: 'Roller', rollerX: 'Side roller' };
-  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850, 5, 20], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850, 5, 10],
-    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700, 5, 5], ['Timber 100 x 200 mm', 11, 200, 6667, 420, 19, 20], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400, 3, 30]];   // name, E GPa, A cm2, I cm4, density kg/m3, E / (shear stiffness per area): only for the estimate of how far slender-beam theory is off, depth cm: the outer fibre is half of it from the centre
+  var PRESETS = [['Steel beam IPE 200', 210, 28.5, 1943, 7850, 5, 20, 12], ['Steel tube 100 x 100 x 5', 210, 18.7, 279, 7850, 5, 10, 12],
+    ['Aluminium tube 50 x 50 x 3', 70, 5.64, 20.8, 2700, 5, 5, 23], ['Timber 100 x 200 mm', 11, 200, 6667, 420, 19, 20, 5], ['Concrete 300 x 300 mm', 30, 900, 67500, 2400, 3, 30, 10]];   // name, E GPa, A cm2, I cm4, density kg/m3, E / (shear stiffness per area): only for the estimate of how far slender-beam theory is off, depth cm: the outer fibre is half of it from the centre, thermal expansion in millionths per degree
+  function alOf(E) { return E > 150 ? 12 : E > 50 ? 23 : E > 20 ? 10 : 5; }   // the expansion of a material known only by its stiffness: steel, aluminium, concrete, timber
   /* What a result can be coloured by. key: the value in FEM.beamStress, or 'u' for the movement. signed: the colours run from the most negative
      to the most positive value with 0 in the middle; otherwise from 0 to the largest. */
   var FIELDS = [
@@ -362,6 +363,8 @@ var FEMRange = (function () {
       if (d && d.S && Array.isArray(d.S.prims) && Array.isArray(d.S.supports) && Array.isArray(d.S.ploads) && Array.isArray(d.S.dloads)) S = d.S;
       if (d && d.cfg) ['E', 'A', 'I', 'grid'].forEach(function (k) { if (d.cfg[k] > 0) cfg[k] = +d.cfg[k]; });
       if (d && d.cfg) cfg.sea = FEMSea.clean(d.cfg.sea);
+      if (d && d.cfg && d.cfg.al > 0 && isFinite(d.cfg.al)) cfg.al = +d.cfg.al;
+      else if (d && d.cfg) { cfg.al = alOf(cfg.E); PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) cfg.al = p[7]; }); }   // saved before the expansion existed: take the preset's, or the usual one for a material this stiff
       if (d && d.cfg && d.cfg.rho > 0) { cfg.rho = +d.cfg.rho; cfg.rhoSet = d.cfg.rhoSet !== false; }
       else if (d && d.cfg) {      // saved before density existed: take the preset's, and if no preset fits, say so the first time Modes is used
         cfg.rhoSet = false;
@@ -464,7 +467,7 @@ var FEMRange = (function () {
     if (!(v > 0)) { toast('Enter a load value above zero first.'); return; }
     if (d === 'vec' && !vecOk(ui.vec)) { toast('The direction vector is zero. Give it at least one value that is not 0.'); return; }
     var sp = ui.pick === 'span' ? spanAt(g.prim, g.p) : null, dv = ui.vec.slice();
-    var ex = S.dloads.filter(function (q) { return q.prim === g.prim.id && sameSpan(q, sp); })[0];
+    var ex = S.dloads.filter(function (q) { return q.dir !== 'temp' && q.prim === g.prim.id && sameSpan(q, sp); })[0];
     if (ex && ex.dir === d && Math.abs(Math.abs(ex.w) - v) < 1e-12 && (d !== 'vec' || (ex.d && ex.d[0] === dv[0] && ex.d[1] === dv[1]))) {
       if (d !== 'normal') { toast('This load is already on that ' + (sp ? 'span' : 'member') + '. Use Erase to remove it.'); return; }
       commit(function () { ex.w = -ex.w; });
@@ -478,6 +481,30 @@ var FEMRange = (function () {
     var where = sp ? ' on the span from ' + trim(sp.s0, 2) + ' to ' + trim(sp.s1, 2) + ' m along the member' : ui.pick === 'span' ? ' on the whole member (it has no joints along it)' : '';
     toast('Surface load of ' + trim(v, 3) + ' kN/m' + (d === 'vec' ? ' along ' + vtxt(dv) + ' (' + partsText(v, dv, 'kN/m') + ')' : '') + ' added' + where + (d === 'normal' ? '. Tap again to flip its side.' : '.'), 'Undo', doUndo);
   }
+  /* A change of temperature of whole members: one entry per member among the loads along members, with dir 'temp' and t in degrees. */
+  function tempText(t) { return (t > 0 ? '+' : t < 0 ? '\u2212' : '') + trim(Math.abs(t), 2) + ' \u00b0C'; }
+  function isTemp(d) { return d.dir === 'temp'; }
+  function tempOn(ids, what) {
+    var v = ui.tVal;
+    if (!isFinite(v) || !v || Math.abs(v) > 2000) { toast('Enter a change of temperature first, such as 30 or -20, at most 2000 either way.'); return; }
+    if (!ids.length) { toast('Draw a member first.'); return; }
+    commit(function () {
+      ids.forEach(function (id) {
+        var q = S.dloads.filter(function (x) { return isTemp(x) && x.prim === id; })[0];
+        if (!q) { q = { id: S.nextId++, prim: id, dir: 'temp' }; S.dloads.push(q); }
+        q.t = v;
+      });
+    });
+    toast('Temperature change of ' + tempText(v) + ' put on ' + what + '. It stresses a member only where something stops it from growing or shrinking.', 'Undo', doUndo);
+  }
+  function tapTemp(w) {
+    var g = nearestGeom(w, 22 / view.s, true);
+    if (!g) { toast('Tap a line, arc or circle to warm or cool it.'); return; }
+    var ex = S.dloads.filter(function (q) { return isTemp(q) && q.prim === g.prim.id; })[0];
+    if (ex && ex.t === ui.tVal) { toast('This member already has that change of temperature. Use Erase to remove it.'); return; }
+    tempOn([g.prim.id], 'the member');
+  }
+  function tempAll() { tempOn(S.prims.map(function (p) { return p.id; }), S.prims.length === 1 ? 'the member' : 'all ' + nOf(S.prims.length, 'member')); }
   function tapErase(w) {
     var px = 1 / view.s, best = null;
     S.supports.forEach(function (s, i) { var d = hyp(s.x - w[0], s.y - w[1]); if (d <= 24 * px && (!best || d < best.d)) best = { d: d, t: 'sup', i: i }; });
@@ -492,8 +519,9 @@ var FEMRange = (function () {
     function hit(d) { return d.prim === g.prim.id && (d.s0 === undefined || FEM.inSpan(pos, d.s0 - 1e-9, d.s1 + 1e-9)); }
     var has = S.dloads.some(hit);
     if (has) {
+      var gone = S.dloads.filter(hit), onlyT = gone.every(isTemp), mixed = !onlyT && gone.some(isTemp);
       commit(function () { S.dloads = S.dloads.filter(function (d) { return !hit(d); }); });
-      toast('Surface load removed. Tap the member again to remove it too.', 'Undo', doUndo); return;
+      toast((onlyT ? 'Temperature change' : mixed ? 'Surface load and temperature change' : 'Surface load') + ' removed. Tap the member again to remove it too.', 'Undo', doUndo); return;
     }
     commit(function () { S.prims = S.prims.filter(function (p) { return p.id !== g.prim.id; }); cleanup(); });
     toast('Removed.', 'Undo', doUndo);
@@ -577,6 +605,11 @@ var FEMRange = (function () {
     toast(SUPN[ui.sup] + ' put on ' + nOf(P.length, 'point') + '.', 'Undo', doUndo);
   }
   function loadSel() {
+    if (ui.kind === 'temp') {
+      var ids = []; ui.sel.E.forEach(function (e) { if (ids.indexOf(e.prim) < 0) ids.push(e.prim); });
+      if (!ids.length) { needSel('members'); return; }
+      tempOn(ids, nOf(ids.length, 'member')); return;
+    }
     var pt = ui.kind === 'point', v = pt ? ui.pVal : ui.qVal, d = pt ? ui.pDir : ui.qDir, dv = ui.vec.slice(), P = ui.sel.P.slice(), E = ui.sel.E.slice();
     if (pt ? !P.length : !E.length) { needSel(pt ? 'points' : 'members or spans'); return; }
     if (!(v > 0)) { toast('Enter a load value above zero first.'); return; }
@@ -588,7 +621,7 @@ var FEMRange = (function () {
         setPL(l, v, d, dv);
       });
       else E.forEach(function (e) {
-        var sp = e.s0 === undefined ? null : e, q = S.dloads.filter(function (x) { return x.prim === e.prim && sameSpan(x, sp); })[0];
+        var sp = e.s0 === undefined ? null : e, q = S.dloads.filter(function (x) { return x.dir !== 'temp' && x.prim === e.prim && sameSpan(x, sp); })[0];
         if (!q) { q = { id: S.nextId++, prim: e.prim }; if (sp) { q.s0 = sp.s0; q.s1 = sp.s1; } S.dloads.push(q); }
         q.w = v; q.dir = d; if (d === 'vec') q.d = dv.slice(); else delete q.d;
       });
@@ -673,7 +706,7 @@ var FEMRange = (function () {
     var w = s2w(sp[0], sp[1]);
     if (ui.mode === 'select') tapSelect(w);
     else if (ui.mode === 'support') tapSupport(w);
-    else if (ui.mode === 'load') { if (ui.kind === 'point') tapPoint(w); else tapSurface(w); }
+    else if (ui.mode === 'load') { if (ui.kind === 'point') tapPoint(w); else if (ui.kind === 'temp') tapTemp(w); else tapSurface(w); }
     else if (ui.mode === 'erase') tapErase(w);
     else if (ui.mode === 'result') tapResult(sp);
   }
@@ -815,6 +848,7 @@ var FEMRange = (function () {
     S.dloads.forEach(function (d) {
       var pr = S.prims.filter(function (p) { return p.id === d.prim; })[0];
       if (!pr) return;
+      if (isTemp(d)) { var tp = w2s(ptAt(pr, primLen(pr) / 2)); label('\u0394T ' + tempText(d.t), tp[0], tp[1] - 15, pal.load); return; }   // a change of temperature: its value at the middle of the member
       var P = pr.pts, n = P.length, m = pr.closed ? n : n - 1, plen = primLen(pr) * view.s, span = d.s0 !== undefined, off = span ? d.s0 * view.s : 0;
       var total = span ? ((d.s1 >= d.s0 ? d.s1 - d.s0 : d.s1 + primLen(pr) - d.s0) * view.s) : plen, cnt = Math.max(2, Math.min(60, Math.round(total / 24))), whole = pr.closed && !span;
       var orient = pr.closed ? (FEM.signedArea(P) > 0 ? -1 : 1) : 1, sgn = d.w < 0 ? -1 : 1, H = 17, tails = [], dirs = [], j = 0, acc = 0, q;
@@ -1144,19 +1178,23 @@ var FEMRange = (function () {
     $('bRmSel').hidden = !(np + ne); $('bRm').hidden = !rl.length; $('bRm').textContent = 'Remove ' + rmWords(rl); $('bRmNo').hidden = !ui.rm.items;
     $('bSupSel').hidden = !np; $('bSupSel').textContent = 'Put on ' + nOf(np, 'point');
     var lp = ui.kind === 'point' ? np : ne;
-    $('bLoadSel').hidden = !lp; $('bLoadSel').textContent = 'Put on ' + (ui.kind === 'point' ? nOf(np, 'point') : selParts(false));
+    $('bLoadSel').hidden = !lp; $('bLoadSel').textContent = 'Put on ' + (ui.kind === 'point' ? nOf(np, 'point') : ui.kind === 'temp' ? 'the selected members' : selParts(false));
     $('bModes').classList.toggle('on', ui.mode === 'modes');
     $('tSnap').classList.toggle('on', cfg.gridSnap); $('tSnap').textContent = 'Grid snap ' + trim(cfg.grid, 2) + ' m';
     each('[data-sup]', function (b) { b.classList.toggle('on', b.getAttribute('data-sup') === ui.sup); });
     each('[data-kind]', function (b) { b.classList.toggle('on', b.getAttribute('data-kind') === ui.kind); });
     var dir = ui.kind === 'point' ? ui.pDir : ui.qDir;
     each('[data-dir]', function (b) { var f = b.getAttribute('data-for'); b.hidden = !!f && f !== ui.kind; b.classList.toggle('on', b.getAttribute('data-dir') === dir); });
-    $('loadUnit').textContent = ui.kind === 'surface' ? 'kN/m' : (dir === 'cw' || dir === 'ccw') ? 'kN·m' : 'kN';
-    var inp = $('loadVal'), val = ui.kind === 'point' ? ui.pVal : ui.qVal;
-    if (document.activeElement !== inp) inp.value = val > 0 ? String(val) : '';
+    var temp = ui.kind === 'temp';
+    $('dirs').hidden = temp; $('bTempAll').hidden = !temp;
+    $('loadUnit').textContent = temp ? '\u00b0C' : ui.kind === 'surface' ? 'kN/m' : (dir === 'cw' || dir === 'ccw') ? 'kN·m' : 'kN';
+    var inp = $('loadVal'), val = ui.kind === 'point' ? ui.pVal : temp ? ui.tVal : ui.qVal;
+    if (temp) inp.removeAttribute('min'); else inp.setAttribute('min', '0');   // a change of temperature may be a cooling
+    inp.setAttribute('aria-label', temp ? 'Change of temperature' : 'Load value');
+    if (document.activeElement !== inp) inp.value = (temp ? val : val > 0) ? String(val) : '';
     $('pick2').hidden = ui.kind !== 'surface';
     each('[data-pick]', function (b) { b.classList.toggle('on', b.getAttribute('data-pick') === ui.pick); });
-    $('vec2').hidden = !(ui.mode === 'load' && dir === 'vec');
+    $('vec2').hidden = !(ui.mode === 'load' && dir === 'vec' && !temp);
     if (document.activeElement !== $('v2x')) $('v2x').value = trim(ui.vec[0], 4);
     if (document.activeElement !== $('v2y')) $('v2y').value = trim(ui.vec[1], 4);
     vecLine();
@@ -1175,8 +1213,8 @@ var FEMRange = (function () {
       $('seaInfo').textContent = (wl > 0 ? 'The wave is ' + trim(wl, 1) + ' m long in ' + trim(so.h, 1) + ' m of water.' + (brk ? ' A wave this high would break there: linear wave theory no longer describes it.' : '') : 'No wave: the current alone loads the members.');
       $('seaInfo').className = brk ? 'warn' : ''; }
     $('swAsk').checked = cfg.askFit; $('swSnap').checked = cfg.gridSnap; $('selGrid').value = String(cfg.grid);
-    $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho; $('inH').value = cfg.h;
-    var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho && p[6] === cfg.h) pi = i; });
+    $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho; $('inH').value = cfg.h; $('inAl').value = cfg.al;
+    var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho && p[6] === cfg.h && p[7] === cfg.al) pi = i; });
     $('preset').value = String(pi);
   }
   function vecLine() {
@@ -1214,7 +1252,7 @@ var FEMRange = (function () {
     draw();
   }
   /* The sketch as the core takes it. The water goes with it only while it is switched on. */
-  function modelNow() { return { prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho, sea: cfg.sea && cfg.sea.on ? cfg.sea : null }; }
+  function modelNow() { return { prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, alpha: cfg.al * 1e-6, rho: cfg.rho, sea: cfg.sea && cfg.sea.on ? cfg.sea : null }; }
   /* A state from a run in time takes the place of the result on show. */
   function showState(r) {
     r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; addStress(r); if (r.sea && r.seaTau === undefined) r.seaTau = r.sea.phase * PI / 180;
@@ -1237,7 +1275,7 @@ var FEMRange = (function () {
       draw(); return;
     }
     hideToast();
-    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; addStress(r); if (r.sea) r.seaTau = r.sea.phase * PI / 180;   // the wave is drawn at the instant it was solved for
+    r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; r.al = cfg.al; r.nTemp = S.dloads.filter(function (d) { return isTemp(d) && d.t; }).length; addStress(r); if (r.sea) r.seaTau = r.sea.phase * PI / 180;   // the wave is drawn at the instant it was solved for
     ui.result = r; ui.modes = null; ui.readout = null; ui.readAt = null;
     ui.scale = r.maxDisp > 0 ? niceNear(Math.max(1e-6, 0.13 * Math.max(r.diag, 1e-9) / r.maxDisp)) : 1;
     ui.mode = 'result'; syncAll(); resize(); details(r); animate();
@@ -1339,6 +1377,9 @@ var FEMRange = (function () {
       '<b>Principal stresses</b> &sigma;1 and &sigma;3 are the largest and smallest of &sigma;xx and 0 at the outer fibres, where the shear is zero, and of the axial stress with the shear at the centre line. ' +
       '&sigma;yy, &sigma;zz, &tau;yz and &tau;zx are zero in a 2D frame: beam fibres act only along the member, and nothing twists it or loads it out of its plane. Peaks at joints, holes and load points are not shown.</p>';
     h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, depth h = ' + trim(r.h, 3) + ' cm for every member.</p>';
+    if (r.nTemp && !r.timeNote) h += '<h3>Temperature</h3><p>' + (r.nTemp === 1 ? '1 member has' : r.nTemp + ' members have') + ' a change of temperature. A member grows by ' + trim(r.al, 2) + ' millionths of its length for every degree it warms, and shrinks as much when it cools. ' +
+      'Where supports or other members stop that, it is squeezed or pulled, by up to E &times; expansion &times; change = ' + FEMRange.num(r.E * r.al * 1e-3) + ' MPa for every degree when it cannot move at all. A member that is free to grow moves and carries no stress from it. ' +
+      'The change is the same through the depth of the member, so it does not bend it by itself. A run in time leaves it out.</p>';
     $('detBody').innerHTML = h;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
@@ -1353,7 +1394,7 @@ var FEMRange = (function () {
       ploads: [{ id: 3, x: 0, y: 1.5, fx: 0, fy: -20, m: 0 }], dloads: [], nextId: 4 },
     /* offshore: a steel tube of 1 m across and 25 mm wall, fixed in the sea bed, standing 10 m out of 20 m of water */
     pile: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [0, 30]], closed: false }], supports: [{ id: 2, x: 0, y: 0, type: 'clamp' }], ploads: [], dloads: [], nextId: 3,
-      cfg: { E: 210, A: 765.8, I: 910600, rho: 7850, h: 100 }, sea: { on: true, swl: 20, bed: 0, H: 4, T: 8, cur: 0.5, dir: 1, D: 1, mg: 0, CD: 0.65, CM: 1.6, stretch: true } }
+      cfg: { E: 210, A: 765.8, I: 910600, rho: 7850, h: 100, al: 12 }, sea: { on: true, swl: 20, bed: 0, H: 4, T: 8, cur: 0.5, dir: 1, D: 1, mg: 0, CD: 0.65, CM: 1.6, stretch: true } }
   };
   function loadExample(name) {
     var ex = EX[name]; if (!ex) return;
@@ -1404,10 +1445,11 @@ var FEMRange = (function () {
     $('bRm').addEventListener('click', doRm);
     $('bRmNo').addEventListener('click', function () { rmCancel(); syncAll(); draw(); toast('Nothing was removed.'); });
     $('bLoadSel').addEventListener('click', function () { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); loadSel(); });
+    $('bTempAll').addEventListener('click', function () { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); tempAll(); });
     each('[data-sup]', function (b) { b.addEventListener('click', function () { ui.sup = b.getAttribute('data-sup'); syncAll(); toast('Tap a point on the structure to place it.'); }); });
-    each('[data-kind]', function (b) { b.addEventListener('click', function () { ui.kind = b.getAttribute('data-kind'); if (document.activeElement === $('loadVal')) $('loadVal').blur(); syncAll(); toast(ui.kind === 'point' ? 'Tap a point on the structure.' : 'Tap a line, arc or circle to load it along its length.'); }); });
+    each('[data-kind]', function (b) { b.addEventListener('click', function () { ui.kind = b.getAttribute('data-kind'); if (document.activeElement === $('loadVal')) $('loadVal').blur(); syncAll(); toast(ui.kind === 'point' ? 'Tap a point on the structure.' : ui.kind === 'temp' ? 'Type the change of temperature, then tap a member to warm or cool it, or press All members.' : 'Tap a line, arc or circle to load it along its length.'); }); });
     each('[data-dir]', function (b) { b.addEventListener('click', function () { if (ui.kind === 'point') ui.pDir = b.getAttribute('data-dir'); else ui.qDir = b.getAttribute('data-dir'); syncAll(); }); });
-    $('loadVal').addEventListener('input', function () { var v = parseFloat(this.value); v = v > 0 ? v : 0; if (ui.kind === 'point') ui.pVal = v; else ui.qVal = v; vecLine(); });
+    $('loadVal').addEventListener('input', function () { var v = parseFloat(this.value); if (ui.kind === 'temp') { ui.tVal = isFinite(v) ? v : 0; return; } v = v > 0 ? v : 0; if (ui.kind === 'point') ui.pVal = v; else ui.qVal = v; vecLine(); });
     each('[data-pick]', function (b) { b.addEventListener('click', function () { ui.pick = b.getAttribute('data-pick'); syncAll(); toast(ui.pick === 'span' ? 'Tap a member: the load goes on the span between the joints round that point.' : 'Tap a member: the load goes along all of it.'); }); });
     ['v2x', 'v2y'].forEach(function (id, i) { var el = $(id); el.addEventListener('input', function () { var v = parseFloat(el.value); ui.vec[i] = isFinite(v) && Math.abs(v) <= 1e6 ? v : 0; vecLine(); }); el.addEventListener('keydown', function (e) { if (e.key === 'Enter') el.blur(); }); });
     $('loadVal').addEventListener('keydown', function (e) { if (e.key === 'Enter') this.blur(); });
@@ -1438,8 +1480,8 @@ var FEMRange = (function () {
     PRESETS.forEach(function (p, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = p[0]; sel.appendChild(o); });
     var oc = document.createElement('option'); oc.value = '-1'; oc.textContent = 'Custom values'; sel.appendChild(oc);
     function again(massOnly) { if (ui.mode === 'modes') doModes(true); else if (ui.mode === 'result' && !massOnly) doSolve(); }   // a result on screen follows the new values; density plays no part in the static one
-    sel.addEventListener('change', function () { var p = PRESETS[+sel.value]; if (p) { cfg.E = p[1]; cfg.A = p[2]; cfg.I = p[3]; cfg.rho = p[4]; cfg.rhoSet = true; cfg.h = p[6]; cfg.hSet = true; save(); syncAll(); again(); } });
-    [['inE', 'E'], ['inA', 'A'], ['inI', 'I'], ['inRho', 'rho'], ['inH', 'h']].forEach(function (q) {
+    sel.addEventListener('change', function () { var p = PRESETS[+sel.value]; if (p) { cfg.E = p[1]; cfg.A = p[2]; cfg.I = p[3]; cfg.rho = p[4]; cfg.rhoSet = true; cfg.h = p[6]; cfg.hSet = true; cfg.al = p[7]; save(); syncAll(); again(); } });
+    [['inE', 'E'], ['inA', 'A'], ['inI', 'I'], ['inRho', 'rho'], ['inH', 'h'], ['inAl', 'al']].forEach(function (q) {
       $(q[0]).addEventListener('change', function () { var v = parseFloat(this.value); if (v > 0 && isFinite(v)) { cfg[q[1]] = v; if (q[1] === 'rho') cfg.rhoSet = true; if (q[1] === 'h') cfg.hSet = true; save(); } syncAll(); if (v > 0 && isFinite(v)) again(q[1] === 'rho'); });
     });
     $('swSea').addEventListener('change', function () { cfg.sea.on = this.checked; seaChanged(); });
