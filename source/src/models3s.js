@@ -274,6 +274,80 @@ var FEMSX = (function (F, H) {
       } };
   });
 
+  /* 6. Turbine blade: a hollow shell with a NACA four-digit section, one shear web, taper and twist */
+  /* The outline of a NACA four-digit section with a closed trailing edge, for a chord of 1: xc runs from the nose (0) to the tail (1).
+     m: largest camber, p: where it sits, tk: thickness, all as parts of the chord. Returns [x, z] on the upper (up = 1) or lower side. */
+  function naca4(m, p, tk, xc, up) {
+    var yt = 5 * tk * (0.2969 * sqrt(xc) - 0.1260 * xc - 0.3516 * xc * xc + 0.2843 * xc * xc * xc - 0.1036 * xc * xc * xc * xc), yc = 0, dy = 0;
+    if (m > 0 && p > 0) {
+      if (xc < p) { yc = m / (p * p) * (2 * p * xc - xc * xc); dy = 2 * m / (p * p) * (p - xc); }
+      else { yc = m / ((1 - p) * (1 - p)) * (1 - 2 * p + 2 * p * xc - xc * xc); dy = 2 * m / ((1 - p) * (1 - p)) * (p - xc); }
+    }
+    var th = Math.atan(dy), sg = up ? 1 : -1;
+    return [xc - sg * yt * Math.sin(th), yc + sg * yt * Math.cos(th)];
+  }
+  var BLADE = { L: 20, c0: 2.4, c1: 0.8, tw: 12, m: 0.04, p: 0.4, tk: 0.18, web: 0.3 };   // span, chord at root and tip (m), twist at the root (degrees, none at the tip), NACA 4418, web at 30 % of the chord
+  /* a point of the blade: r along the span (0 root, 1 tip), xc along the chord, on the upper or the lower side. The blade turns about the web line. */
+  function bladePt(r, xc, up) {
+    var B = BLADE, c = B.c0 + (B.c1 - B.c0) * r, a = B.tw * (1 - r) * PI / 180, q = naca4(B.m, B.p, B.tk, xc, up), y = (q[0] - B.web) * c, z = q[1] * c;
+    return [B.L * r, y * Math.cos(a) + z * Math.sin(a), -y * Math.sin(a) + z * Math.cos(a)];
+  }
+  /* chord stations from the tail to the nose, with the web on one of them and smaller steps round the nose */
+  function bladeStations(n) {
+    var nb = Math.max(2, Math.round(n / 3)), na = n - nb, xs = [], i;
+    for (i = 0; i < na; i++) xs.push(1 - (1 - BLADE.web) * i / na);
+    for (i = 0; i <= nb; i++) xs.push(BLADE.web * (1 - i / nb) * (1 - i / nb));
+    return { xs: xs, web: na };
+  }
+  /* Beam theory for the blade under a force P at the tip, straight down: the drop of the tip.
+     Each section is a thin wall (skin and web) with its own stiffness against bending in both directions; the sum runs along the span. */
+  function bladeBeam(P, skin, web) {
+    var B = BLADE, NS = 200, NC = 120, sum = 0, k, i;
+    for (k = 0; k < NS; k++) {
+      var r = (k + 0.5) / NS, pts = [], seg = [], A = 0, Sy = 0, Sz = 0, Jyy = 0, Jzz = 0, Jyz = 0;
+      for (i = 0; i <= NC; i++) pts.push(bladePt(r, 1 - i / NC, true));
+      for (i = 1; i <= NC; i++) pts.push(bladePt(r, i / NC, false));
+      for (i = 0; i + 1 < pts.length; i++) seg.push([pts[i], pts[i + 1], skin.E * skin.t]);
+      seg.push([bladePt(r, B.web, true), bladePt(r, B.web, false), web.E * web.t]);
+      seg.forEach(function (g) {
+        var dy = g[1][1] - g[0][1], dz = g[1][2] - g[0][2], l = Math.hypot(dy, dz), w = g[2] * l, my = (g[0][1] + g[1][1]) / 2, mz = (g[0][2] + g[1][2]) / 2;
+        A += w; Sy += w * my; Sz += w * mz; Jyy += w * (my * my + dy * dy / 12); Jzz += w * (mz * mz + dz * dz / 12); Jyz += w * (my * mz + dy * dz / 12);
+      });
+      var cy = Sy / A, cz = Sz / A; Jyy -= A * cy * cy; Jzz -= A * cz * cz; Jyz -= A * cy * cz;
+      var arm = B.L * (1 - r);
+      sum += P * arm * arm / (Jzz - Jyz * Jyz / Jyy) * B.L / NS;
+    }
+    return sum;
+  }
+  add('blade', 'Turbine blade', 'shell', 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root', function (level) {
+    var B = BLADE, n = [6, 12, 16][level], nL = [16, 40, 56][level], st = bladeStations(n), xs = st.xs, nw = [2, 3, 4][level];
+    var GLASS = { E: 25e9, nu: 0.3, rho: 1900 }, mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS)], M = new Mesh('shell');
+    function at(s) { return xs[Math.round(s * n)]; }
+    var up = M.sheet('Upper skin', lin(n), lin(nL), function (s, r) { return bladePt(r, at(s), true); }, 0);
+    var lo = M.sheet('Lower skin', lin(n), lin(nL), function (s, r) { return bladePt(r, at(1 - s), false); }, 0);
+    M.sheet('Web', lin(nw), lin(nL), function (s, r) { var a = bladePt(r, B.web, false), b = bladePt(r, B.web, true); return [a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]; }, 1);
+    var model = M.done(mats);
+    var regions = [
+      edge(model, 'Root', function (x) { return near(x, 0); }, { sup: [S_FIX, S_PIN] }),
+      edge(model, 'Tip', function (x) { return near(x, B.L); }, { loads: ['f'] }),
+      surface(model, 'Upper skin', [up], -1, { loads: ['p'] }),
+      surface(model, 'Lower skin', [lo], -1, { loads: ['p'] })];
+    var tip = nodesWhere(model, function (x) { return near(x, B.L); });
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6],   // a glass-fibre laminate conducts heat poorly
+      def: { sup: { Root: 'fix' }, loads: [{ r: 'Tip', k: 'f', v: 2e3, d: [0, 0, -1] }, { r: 'Lower skin', k: 'p', v: 0 }], g: 0 },
+      text: 'A simple blade, not a real one: the same NACA 4418 section from root to tip, the chord narrowing from 2.4 m to 0.8 m, 12 degrees of twist at the root and none at the tip, and one shear web at 30 % of the chord. The check is beam theory with the bending stiffness of each thin-walled section; the shell model moves a little more because its walls also shear and the section can change shape.',
+      checks: function (cfg, res) {
+        var out = [], f = load(cfg, 'Tip', 'f');
+        if ((cfg.sup.Root || 'free') !== 'fix' || cfg.g || placed(cfg) || !f) return out;
+        var live = cfg.loads.filter(function (l) { return l.v !== 0; });
+        if (live.length === 1 && live[0] === f && f.d[0] === 0 && f.d[1] === 0 && f.d[2] === -1) {
+          var drop = 0; tip.forEach(function (i) { drop -= res.U[i * 6 + 2]; });
+          out.push({ label: 'Drop of the tip', fe: drop / tip.length, ref: bladeBeam(f.v, cfg.mats[0], cfg.mats[1]), unit: 'mm' });
+        }
+        return out;
+      } };
+  });
+
   /* 6. Solid cantilever */
   add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {
     var L = 2, b = 0.2, h = 0.4, n = [[10, 1, 2], [20, 2, 4], [30, 3, 6]][level], mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid');
@@ -762,7 +836,7 @@ var FEMSX = (function (F, H) {
      The density is the one of the materials. A shell is taken as one temperature through its thickness; its faces cool on one side. */
   var HEATK = { T: 'Temperature', q: 'Heat flow', h: 'Fluid' };
   function heatDefaults(ex) {
-    var E = ex.mats[0].E, m = E > 150e9 ? [45, 480, 12e-6] : E > 50e9 ? [160, 900, 23e-6] : [1.7, 880, 10e-6];   // steel, aluminium, concrete
+    var E = ex.mats[0].E, m = ex.heat || (E > 150e9 ? [45, 480, 12e-6] : E > 50e9 ? [160, 900, 23e-6] : [1.7, 880, 10e-6]);   // the example's own values, else steel, aluminium, concrete
     return { on: 0, t0: 20, tref: 20, k: m[0], c: m[1], al: m[2], q: 0, bc: {} };
   }
   function heatOf(ex, cfg) { return cfg.heat || (cfg.heat = heatDefaults(ex)); }
@@ -881,6 +955,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, defaults: defaults, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
