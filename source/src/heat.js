@@ -25,8 +25,8 @@ var FEMHeat = (function () {
   };
   function fail(code) { var c = CODE[code] || 'illcond'; return { ok: false, error: c, msg: MSG[c] || MSG.illcond }; }
   function meth(o) { return o && o.method ? Math.max(0, SOLVER.indexOf(o.method)) : 0; }
-  /* Beams, rods, springs and links carry no heat and do not grow with it yet: a model that has them is turned away, not half worked out. */
-  function lined(model) { return model.lines && model.lines.length ? { ok: false, error: 'lines', msg: FS.MSG.lines } : null; }
+  /* Beams, rods, springs, links and the things on single nodes carry no heat and do not grow with it yet: a model that has them is turned away, not half worked out. */
+  function lined(model) { return FS.hasParts(model) ? { ok: false, error: 'lines', msg: FS.MSG.lines } : null; }
   /* the core's copy of the heat model; free it with W.x.ht_free */
   function make(model, hc, mats, pv) {
     var D = FS.dims(model), m = mats || hc.mats;

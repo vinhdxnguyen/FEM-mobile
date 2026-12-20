@@ -23,7 +23,8 @@ pub struct Model3s {
     pub x: Vec<f64>, pub conn: Vec<u32>, pub emat: Vec<u32>, pub mats: Vec<Mat>, pub kd: f64,
     pub modes: Option<ModesState>,
     pub bad: std::cell::Cell<bool>,
-    /// Parts that are not elements of the mesh: beams, rods, springs and stiff links between two nodes.
+    /// Parts that are not elements of the mesh: beams, rods, springs and stiff links between two nodes,
+    /// and springs from one node to the ground.
     pub ext: Vec<Ext>,
 }
 
@@ -272,7 +273,8 @@ impl Model3s {
         if nn == 0 || (self.ne() == 0 && self.ext.is_empty()) { return Err((Fail::Empty, -1, 0.0)); }
         let (mut held, mut loaded, mut any) = (0, false, false);
         for i in 0..nt { if f[i] != 0.0 { any = true; } if fix[i] != 0 { held += 1; } else if f[i] != 0.0 { loaded = true; } }
-        if held == 0 { return Err((Fail::NoSupport, -1, 0.0)); }
+        // springs to the ground hold a model too: whether they hold it in every direction shows when it is factored
+        if held == 0 && !self.ext.iter().any(|x| x.nodes.len() == 1) { return Err((Fail::NoSupport, -1, 0.0)); }
         if !loaded { return Err((if any { Fail::Held } else { Fail::NoLoad }, -1, 0.0)); }
         crate::amg::trace("solve");
         let g = self.graph();
@@ -538,6 +540,24 @@ mod tests {
             assert!((r.u[3] - f0 / k1).abs() < 1e-12 && (r.u[6] - f0 / k1 - f0 / k2).abs() < 1e-12, "{:?}", r.u);
             assert!((r.r[0] + f0).abs() < 1e-9, "{:?}", r.r);
         }
+    }
+    /// Springs to the ground hold a model with nothing else held: two nodes joined by a spring, each on its own spring to the ground.
+    #[test]
+    fn held_by_ground_springs() {
+        let (kg, kj, f0) = (1000.0, 4000.0, 60.0);
+        for method in [1, 2] {
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+            m.ext.push(Ext { nodes: vec![0, 1], k: spring(kj, [1.0, 0.0, 0.0]) });
+            let ground = vec![kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg];
+            m.ext.push(Ext { nodes: vec![0], k: ground.clone() }); m.ext.push(Ext { nodes: vec![1], k: ground });
+            let fix = vec![0u8; 6]; let f = vec![0.0, 0.0, 0.0, f0, 0.0, 0.0];
+            let r = m.solve(&fix, &f, &Opts { cap: 0.0, method, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true).ok().expect("solves");
+            // the load splits between the near ground spring and the way through the joining spring and the far one
+            let far = 1.0 / (1.0 / kj + 1.0 / kg); let u1 = f0 / (kg + far); let u0 = u1 * far / kg;
+            assert!((r.u[3] - u1).abs() < 1e-12 && (r.u[0] - u0).abs() < 1e-12, "{:?}", r.u);
+        }
+        let m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+        assert!(matches!(m.solve(&[0u8; 6], &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &Opts { cap: 0.0, method: 0, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true), Err((Fail::Empty, _, _))));
     }
     /// A model with such parts is always factored, whatever solver is asked for, and its modes wait for their own step.
     #[test]
