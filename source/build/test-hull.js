@@ -177,6 +177,21 @@ const modes = {}, drops = {};
   ok(near0 === 0 && nearFar === 0, tag + 'beside a joint no rigid ring holds the wall of a pontoon, at the centre column or at an outer one: the plates carry the joints', near0 + ' ' + nearFar);
 });
 
+// ---------- 3e. the ties of the joined hull: every mass, spring and push of the water reaches the plates ----------
+[0, 1, 2].forEach((lv) => {
+  const ex = X.build('hull', lv, { hull: 'plates' }), m = ex.model, nn = m.X.length / 3, up = new Int32Array(nn).map((_, i) => i), tag = 'plates, level ' + lv + ': ';
+  const root = (a) => { while (up[a] !== a) { up[a] = up[up[a]]; a = up[a]; } return a; }, join = (a, b) => { up[root(a)] = root(b); };
+  for (let i = 0; i < m.conn.length / 4; i++) for (let k = 1; k < 4; k++) join(m.conn[4 * i], m.conn[4 * i + k]);
+  m.lines.forEach((l) => join(l.a, l.b));
+  const hull = root(m.conn[0]), Fv = new Float64Array(nn * 6); ex.afloat(Fv);
+  const loaded = new Set(); m.points.forEach((p) => loaded.add(p.n)); for (let i = 0; i < nn; i++) if (Fv[6 * i + 2]) loaded.add(i);
+  let off = 0; loaded.forEach((n) => { if (root(n) !== hull) off++; });
+  ok(loaded.size > 20 && off === 0, tag + 'every node that carries ballast, a water spring, a mooring spring or the push of the water is tied into the plates', loaded.size + ' ' + off);
+  // the ballast and the push of the water at each end of a pontoon sit at the wall of its column, on the link to the column's ring at the level of the pontoons
+  const at = ex.hull.at, c0 = at['c0:1'], ends = Object.keys(ex.hull.share).map(Number).filter((n) => m.lines.some((l) => l.kind === 'link' && ((l.a === n && l.b === c0) || (l.b === n && l.a === c0))));
+  ok(ends.length === 3 && ends.every((n) => Math.abs(Math.hypot(m.X[3 * n], m.X[3 * n + 1]) - B3.GEO.rc) < 1e-9), tag + 'the share of each pontoon next to the centre column sits at the wall of that column', ends.length);
+});
+
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
