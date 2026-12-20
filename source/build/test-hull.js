@@ -24,7 +24,7 @@ const modes = {}, drops = {};
   const beams = m.lines.filter((l) => l.kind === 'beam').length, cells = m.solids ? m.solids.conn.length / 8 : 0;
   ok(m.conn.length / 4 === (k === 'plates' ? SHELLS[lv] : 0) && cells === (k === 'solid' ? CELLS[lv] : 0) && beams === 3 * nS + (k === 'beam' ? 4 * 6 + 3 * nP : 0), tag + 'plates, cells and beams are counted as its kind says', m.conn.length / 4 + ' ' + cells + ' ' + beams);
   ok(cfg.mats.length === 1 && cfg.mats[0].name === 'Floater wall' && cfg.mats[0].t === 0.05 && !!cfg.mats[0].fixed === (k !== 'plates'), tag + 'one steel for the wall, typed only where it is plates');
-  ok(ex.hull.joints.length === (k === 'beam' ? 0 : 4 * 7 + 3 * (nP + (k === 'solid' ? 1 : 0))) && Object.keys(cfg.sup).length === 0 && ex.regions.length === 7 && ex.regions.filter((r) => r.sup.length === 1).length === 4, tag + 'bulkhead rings where there is a wall, nothing held fast, four columns that can be');
+  ok(ex.hull.joints.length === (k === 'beam' ? 0 : 4 * 7 + 3 * (nP + (k === 'solid' ? 1 : -1))) && Object.keys(cfg.sup).length === 0 && ex.regions.length === 7 && ex.regions.filter((r) => r.sup.length === 1).length === 4, tag + 'bulkhead rings where there is a wall, nothing held fast, four columns that can be');
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, RHOW * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away at 20 m draft');
   ok(ex.ballast > 16e6 && ex.ballast < 17e6, tag + 'about 16,500 t of ballast, more than under the turbine', ex.ballast);
@@ -57,8 +57,8 @@ const modes = {}, drops = {};
 // ---------- 3. the three kinds against each other ----------
 [0, 1, 2].forEach((lv) => {
   const b = drops['beam' + lv], p = drops['plates' + lv], s = drops['solid' + lv];
-  // the plates are one piece with the centre column and carry the joint themselves, where a beam has a rigid arm: they give a little more
-  ok(p / b > 1.0 && p / b < 1.12, 'level ' + lv + ': an outer column pushed down sinks on plates a little more than on beams, within 12 %', (p / b).toFixed(4));
+  // the plates are one piece with the columns and carry the joints themselves, where a beam has a rigid arm at each end: they give more
+  ok(p / b > 1.1 && p / b < 1.25, 'level ' + lv + ': an outer column pushed down sinks on plates more than on beams, by 10 to 25 %', (p / b).toFixed(4));
   ok(s / b > 0.93 && s / b < 1.02, 'level ' + lv + ': and on solid cells within 7 %', (s / b).toFixed(4));
   if (lv === 2) return;
   ['plates', 'solid'].forEach((k) => ok(modes[k + lv] && modes['beam' + lv] && modes[k + lv].slice(0, 6).every((f, i) => Math.abs(f - modes['beam' + lv][i]) < 0.03 * modes['beam' + lv][i]), 'level ' + lv + ': the six slow modes on ' + k + ' are those on beams, within 3 %', (modes[k + lv] || []).slice(0, 6).map((f) => f.toFixed(4)).join(' ')));
@@ -151,8 +151,12 @@ const modes = {}, drops = {};
   ok(ex.regions.filter((r) => /Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length === box.ne + (ex.blocks.filter((b) => b.name === r.name).reduce((sum, b) => sum + b.ne, 0) - box.ne)) && ex.blocks.filter((b) => b.name === 'Pontoon 1').length === 14, tag + 'the decks, the keels, the sides and the bulkhead at both columns belong to their pontoon');
   // the mouth of a pontoon holds no ring any more: no link of a bulkhead ends on a node of the wall within 8 m of the middle, outside the column
   const tied = new Set(); m.lines.forEach((l) => { if (l.kind === 'link' && l.inside) { tied.add(l.a); tied.add(l.b); } });
-  let near0 = 0; tied.forEach((n) => { const r = Math.hypot(P[3 * n], P[3 * n + 1]); if (r > rm + 1e-3 && r < 8 && P[3 * n + 2] <= zd + 1e-9) near0++; });
-  ok(near0 === 0, tag + 'beside the joint no rigid ring holds the wall of a pontoon: the plates carry the joint', near0);
+  let near0 = 0, nearFar = 0; const ax0 = axes[0];
+  tied.forEach((n) => {
+    const r = Math.hypot(P[3 * n], P[3 * n + 1]), rf = Math.hypot(P[3 * n] - ax0[0], P[3 * n + 1] - ax0[1]); if (P[3 * n + 2] > zd + 1e-9) return;
+    if (r > rm + 1e-3 && r < 8) near0++; if (rf > rmo + 1e-3 && rf < 9) nearFar++;
+  });
+  ok(near0 === 0 && nearFar === 0, tag + 'beside a joint no rigid ring holds the wall of a pontoon, at the centre column or at an outer one: the plates carry the joints', near0 + ' ' + nearFar);
 });
 
 // ---------- 4. on the page ----------

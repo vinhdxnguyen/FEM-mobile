@@ -652,7 +652,7 @@ var FEMSX = (function (F, H) {
         blocks[name].push(M.sheet(name, lin(ns), lin(nh), function (s, r) { var a = Math.round(s * ns), u = sideXY(far ? a : ns - a, far); return [u[0], u[1], zLow[Math.round(r * nh)]]; }, mat));
       });
     })(k);
-    return { rings: rings, blocks: blocks, joined: true };   // joined: the pontoons are one piece with the centre column
+    return { rings: rings, blocks: blocks, joined: true };   // joined: the pontoons are one piece with the columns at both ends
   }
   /* A block of solid cells beside a shell mesh: ni x nj x nk bricks whose nodes go into M and whose corners are added to sconn.
      fn(s, r, t) must be right-handed. Returns the block, laid out as Mesh.brick lays one out. */
@@ -737,8 +737,8 @@ var FEMSX = (function (F, H) {
     var joints = [];
     if (skin) {
       fl.nodes.forEach(function (q) { if (skin.rings[q.key] && q.key.charAt(0) === 'c') joints.push(F.joint(model, at[q.key], skin.rings[q.key], { k: kLink })); });
-      /* where the wall of a pontoon is one piece with the centre column, its first node holds no ring: the plates carry the joint themselves */
-      [0, 1, 2].forEach(function (k) { runs['Pontoon ' + (k + 1)].forEach(function (n, j) { if (j || !skin.joined) joints.push(F.joint(model, n, skin.rings['p' + k + ':' + j], { k: kLink })); }); });
+      /* where the wall of a pontoon is one piece with its columns, its first node and its last hold no ring: the plates carry the joints themselves */
+      [0, 1, 2].forEach(function (k) { runs['Pontoon ' + (k + 1)].forEach(function (n, j, run) { if (!skin.joined || (j && j < run.length - 1)) joints.push(F.joint(model, n, skin.rings['p' + k + ':' + j], { k: kLink })); }); });
       joints.forEach(function (jt) { jt.lines.forEach(function (q) { model.lines[q].inside = true; }); });   // bulkheads, hidden by the wall
     }
     var springs = [0, 1, 2, 3].map(function (c) { return { n: at['c' + c + ':4'], k: [0, 0, B3.waterSpring(c, AFLOAT.rhoW), 0, 0, 0] }; });
