@@ -64,6 +64,24 @@ const modes = {}, drops = {};
   ['plates', 'solid'].forEach((k) => ok(modes[k + lv] && modes['beam' + lv] && modes[k + lv].slice(0, 6).every((f, i) => Math.abs(f - modes['beam' + lv][i]) < 0.03 * modes['beam' + lv][i]), 'level ' + lv + ': the six slow modes on ' + k + ' are those on beams, within 3 %', (modes[k + lv] || []).slice(0, 6).map((f) => f.toFixed(4)).join(' ')));
 });
 
+// ---------- 3a. the plates between two hulls of beams: one with a rigid arm at each end of a pontoon, one with none ----------
+{
+  const whole = B3.floater, e = B3.arm(0);
+  const give = (k, lv, d, soft) => {
+    let ex; B3.floater = soft ? (o) => whole(Object.assign({}, o, { rigid: false })) : whole;
+    try { ex = X.build('hull', lv, { hull: k }); } finally { B3.floater = whole; }
+    const q = X.defaults(ex); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }];
+    const r = X.run(ex, q), n = ex.hull.at['c1:6'];
+    return r.ok ? d[0] * r.U[6 * n] + d[1] * r.U[6 * n + 1] + d[2] * r.U[6 * n + 2] : NaN;
+  };
+  [0, 1, 2].forEach((lv) => [['down', [0, 0, -1]], ['sideways', [-e[1], e[0], 0]], ['along its pontoon', [e[0], e[1], 0]]].forEach(([nm, d]) => {
+    const stiff = give('beam', lv, d), soft = give('beam', lv, d, true), p = give('plates', lv, d), tag = 'level ' + lv + ', an outer column pushed ' + nm + ': ';
+    ok(soft > 1.2 * stiff, tag + 'without rigid arms the hull of beams gives at least a fifth more than with them', (soft / stiff).toFixed(3));
+    if (nm === 'along its pontoon') ok(p > 0.98 * stiff && p < 1.05 * stiff, tag + 'the plates are as stiff as the beams with rigid arms, within 5 %', (p / stiff).toFixed(3));
+    else ok(p > 1.05 * stiff && p < 0.95 * soft, tag + 'the plates give between the two hulls of beams: their joints are not rigid, and no soft path is left', (p / stiff).toFixed(3) + ' ' + (soft / stiff).toFixed(3));
+  }));
+}
+
 // ---------- 3b. the picture of the hull of beams: one body, with no gap between a pontoon and its columns ----------
 [0, 1, 2].forEach((lv) => {
   const G = B3.GEO, m = X.build('hull', lv, { hull: 'beam' }).model, sk = F.partSkin(m, 0.1), tag = 'beams, level ' + lv + ': ';
