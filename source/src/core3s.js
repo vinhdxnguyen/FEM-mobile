@@ -70,10 +70,40 @@ var FEMS = (function () {
      model: { kind: 'shell' | 'solid', X: Float64Array(3*nn), conn: Int32Array(nen*ne), mat: [{E, nu, rho, t}], emat: Uint8Array(ne) }
      A shell node has six unknowns (three movements, three rotations), a brick node three. The core keeps a copy of the
      last model it was given; it is made again whenever the nodes, elements or materials change. */
-  function dims(model) { var nen = model.kind === 'shell' ? 4 : 8; return { nen: nen, nd: model.kind === 'shell' ? 6 : 3, nn: model.X.length / 3, ne: model.conn.length / nen }; }
+  function dims(model) { var nen = model.kind === 'shell' ? 4 : 8; return { nen: nen, nd: model.kind === 'shell' || model.kind === 'joined' ? 6 : 3, nn: model.X.length / 3, ne: model.conn.length / nen }; }
+  /* Shells and bricks in one model (kind 'joined'): every row of conn has eight nodes. A brick fills its row; a shell has its four nodes
+     twice. The material tells them apart: a shell's has a thickness, a brick's has none. Every node has six unknowns, as in a shell
+     model, so beams, links and joints work on it as they do there. A brick moves its nodes and does not turn them: the turns of a
+     node that no shell, beam or link reaches have no stiffness, and solve and the modes hold them (see `turnsHeld`).
+     join({ X, shells: nodes four by four, solids: nodes eight by eight, mat: [...], smat: material of each shell, bmat: of each brick }). */
+  function join(o) {
+    var sh = o.shells || [], so = o.solids || [], ns = sh.length / 4, nb = so.length / 8, conn = new Int32Array(8 * (ns + nb)), emat = new Uint8Array(ns + nb), i, k;
+    for (i = 0; i < ns; i++) { for (k = 0; k < 8; k++) conn[8 * i + k] = sh[4 * i + (k & 3)]; emat[i] = o.smat ? o.smat[i] : 0; if (!(Number(o.mat[emat[i]].t) > 0)) throw new Error('join: a shell needs a material with a thickness'); }
+    for (i = 0; i < nb; i++) { for (k = 0; k < 8; k++) conn[8 * (ns + i) + k] = so[8 * i + k]; emat[ns + i] = o.bmat ? o.bmat[i] : 0; if (Number(o.mat[emat[ns + i]].t) > 0) throw new Error('join: a brick takes a material without a thickness'); }
+    return { kind: 'joined', X: o.X, conn: conn, emat: emat, mat: o.mat, nShell: ns, nSolid: nb };
+  }
+  function isShell(model, e) { return model.kind === 'shell' || (model.kind === 'joined' && Number(model.mat[model.emat ? model.emat[e] : 0].t) > 0); }
+  /* In a joined model: which nodes can turn (1), because a shell, a beam or a stiff link reaches them. A beam or a link gives its
+     end a stiffness against turning only through its other end, so one that stands alone on a node of bricks is hinged there and
+     can spin about its own line: join it to the bricks with a joint over several nodes (`joint`, `seam`). */
+  function turning(model) {
+    var D = dims(model), on = new Uint8Array(D.nn), e, k, i;
+    for (e = 0; e < D.ne; e++) if (isShell(model, e)) for (k = 0; k < 4; k++) on[model.conn[8 * e + k]] = 1;
+    for (i = 0; i < nLines(model); i++) { var l = model.lines[i]; if (l && (l.kind === 'beam' || l.kind === 'link') && l.a >= 0 && l.a < D.nn && l.b >= 0 && l.b < D.nn) { on[l.a] = 1; on[l.b] = 1; } }
+    return on;
+  }
+  /* The supports of a joined model with the turns that nothing stiffens held as well; any other model: fix as it is. */
+  function turnsHeld(model, fix) {
+    if (model.kind !== 'joined') return fix;
+    var on = turning(model), out = Uint8Array.from(fix), free = {}, n, k, i;
+    // a spring to the ground that resists a turn frees that one turn of its node
+    for (i = 0; i < nPoints(model); i++) { var p = model.points[i], ks = p && pointSpring(p, 6); if (ks) for (k = 3; k < 6; k++) if (ks[k] > 0) free[6 * p.n + k] = true; }
+    for (n = 0; n < on.length; n++) if (!on[n]) for (k = 3; k < 6; k++) if (!free[6 * n + k]) out[6 * n + k] = 1;
+    return out;
+  }
   function elemX(model, e, nen) {
-    var X = new Float64Array(3 * nen), c = model.conn, P = model.X;
-    for (var i = 0; i < nen; i++) { var n = c[e * nen + i]; X[3 * i] = P[3 * n]; X[3 * i + 1] = P[3 * n + 1]; X[3 * i + 2] = P[3 * n + 2]; }
+    var X = new Float64Array(3 * nen), c = model.conn, P = model.X, row = dims(model).nen;   // a shell of a joined model sits on the first four of its row of eight
+    for (var i = 0; i < nen; i++) { var n = c[e * row + i]; X[3 * i] = P[3 * n]; X[3 * i + 1] = P[3 * n + 1]; X[3 * i + 2] = P[3 * n + 2]; }
     return X;
   }
   var last = null;
@@ -86,9 +116,9 @@ var FEMS = (function () {
   }
   function makeModel(model) {
     var D = dims(model), mats = [];
-    model.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), Number(m.t), Number(m.rho)); });
+    model.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), model.kind === 'joined' ? Number(m.t) || 0 : Number(m.t), Number(m.rho)); });
     var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
-    var h = W.x.m3s_new(model.kind === 'shell' ? 0 : 1, D.nn, D.ne, px, pc, pe, model.mat.length, pm, model.kd === undefined ? KD : Number(model.kd));
+    var h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : 1, D.nn, D.ne, px, pc, pe, model.mat.length, pm, model.kd === undefined ? KD : Number(model.kd));
     W.done();
     var n = nLines(model);
     if (n) {
@@ -184,6 +214,13 @@ var FEMS = (function () {
   function linkRef(model) {
     var r = 0, i, X = model.X;
     if (model.conn.length && model.kind === 'shell') model.mat.forEach(function (m) { r = Math.max(r, Number(m.E) * Number(m.t)); });
+    if (model.conn.length && model.kind === 'joined') {   // a shell counts as E t, a brick as E times the length of its first edge
+      var c = model.conn, ne = c.length / 8;
+      for (i = 0; i < ne; i++) {
+        var mt = model.mat[model.emat ? model.emat[i] : 0], a = c[8 * i], b = c[8 * i + 1];
+        r = Math.max(r, Number(mt.E) * (Number(mt.t) > 0 ? Number(mt.t) : Math.hypot(X[3 * b] - X[3 * a], X[3 * b + 1] - X[3 * a + 1], X[3 * b + 2] - X[3 * a + 2])));
+      }
+    }
     for (i = 0; i < nLines(model); i++) {
       var l = model.lines[i], L = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]);
       if (l.kind === 'spring') r = Math.max(r, Number(l.k));
@@ -283,7 +320,7 @@ var FEMS = (function () {
   /* Tie the node `centre` to every node of `ring` with stiff links (shell models). A ring node that sits on the centre itself
      cannot take a link and is refused. Gives { centre, lines: the numbers of the links in model.lines }. opt.k sets their stiffness. */
   function joint(model, centre, ring, opt) {
-    if (dims(model).nd !== 6) throw new Error('joint: a joint needs nodes that can turn, so it is for shell models');
+    if (dims(model).nd !== 6) throw new Error('joint: a joint needs nodes that can turn, so it is for shell and joined models');
     if (!ring || !ring.length) throw new Error('joint: there is no node to tie to');
     if (!model.lines) model.lines = [];
     var out = { centre: centre, lines: [] }, X = model.X, seen = {}, i;
@@ -296,6 +333,41 @@ var FEMS = (function () {
       out.lines.push(model.lines.length); model.lines.push(l);
     }
     if (!out.lines.length) throw new Error('joint: there is no node to tie to');
+    return out;
+  }
+  /* Where a shell meets bricks in a joined model, sharing nodes alone leaves a hinge: the bricks hold the shell's edge in place and
+     do not stop it turning. A seam closes it: every node of `nodes` (nodes of the shell's edge) is tied by stiff links to the brick
+     nodes that lie under the shell's own thickness there, in line with its normal; where the bricks are larger than that, to the
+     nearest one on each side. So the edge turns as the solid under it does, and hands its moment to the whole depth it covers.
+     opt.reach limits how far such a node may be (default: no limit), opt.k sets the stiffness. Gives the joints, one a node. */
+  function seam(model, nodes, opt) {
+    if (model.kind !== 'joined') throw new Error('seam: it joins a shell to bricks, so it is for joined models');
+    opt = opt || {};
+    var X = model.X, c = model.conn, ne = c.length / 8, nn = X.length / 3, nrm = new Float64Array(3 * nn), thick = new Float64Array(nn), solid = new Uint8Array(nn), e, k, out = [];
+    for (e = 0; e < ne; e++) {
+      if (!isShell(model, e)) { for (k = 0; k < 8; k++) solid[c[8 * e + k]] = 1; continue; }
+      var a = c[8 * e], b = c[8 * e + 1], d = c[8 * e + 2], f = c[8 * e + 3], te = Number(model.mat[model.emat ? model.emat[e] : 0].t);
+      var p = [X[3 * d] - X[3 * a], X[3 * d + 1] - X[3 * a + 1], X[3 * d + 2] - X[3 * a + 2]], q = [X[3 * f] - X[3 * b], X[3 * f + 1] - X[3 * b + 1], X[3 * f + 2] - X[3 * b + 2]];
+      var n = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], s = Math.hypot(n[0], n[1], n[2]) || 1;
+      for (k = 0; k < 4; k++) { var m = c[8 * e + k], sg = nrm[3 * m] * n[0] + nrm[3 * m + 1] * n[1] + nrm[3 * m + 2] * n[2] < 0 ? -1 : 1; nrm[3 * m] += sg * n[0] / s; nrm[3 * m + 1] += sg * n[1] / s; nrm[3 * m + 2] += sg * n[2] / s; if (te > thick[m]) thick[m] = te; }
+    }
+    for (var i = 0; i < nodes.length; i++) {
+      var A = nodes[i], nl = Math.hypot(nrm[3 * A], nrm[3 * A + 1], nrm[3 * A + 2]), best = [-1, -1], bd = [Infinity, Infinity], under = [], foot = 0.525 * thick[A];
+      if (!(nl > 0)) throw new Error('seam: node ' + A + ' is not on a shell');
+      for (var B = 0; B < nn; B++) {
+        if (!solid[B] || B === A) continue;
+        var r = [X[3 * B] - X[3 * A], X[3 * B + 1] - X[3 * A + 1], X[3 * B + 2] - X[3 * A + 2]], L = Math.hypot(r[0], r[1], r[2]);
+        if (!(L > 0) || (opt.reach && L > opt.reach)) continue;
+        var cs = (r[0] * nrm[3 * A] + r[1] * nrm[3 * A + 1] + r[2] * nrm[3 * A + 2]) / (L * nl), side = cs > 0 ? 0 : 1;
+        if (!(Math.abs(cs) > 0.9)) continue;
+        if (L <= foot) under.push(B);
+        if (L < bd[side]) { bd[side] = L; best[side] = B; }
+      }
+      // the nearest on each side, unless it is far beyond the other side's: then that side has no brick next to the shell
+      var near = Math.min(bd[0], bd[1]), ring = under.slice(); best.forEach(function (v, sd) { if (v >= 0 && !(bd[sd] <= foot) && bd[sd] <= 2.5 * near) ring.push(v); });
+      if (!ring.length) throw new Error('seam: no brick node lies beside node ' + A + ' along the normal of its shell');
+      out.push(joint(model, A, ring, opt));
+    }
     return out;
   }
   /* What a joint passes on for nodal values U: the force and the moment about its centre that its links put on the ring together,
@@ -401,7 +473,7 @@ var FEMS = (function () {
     return last.h;
   }
   function checked(h) { if (W.x.m3s_bad(h)) bad(); }
-  function massTable(model, e) { var nen = dims(model).nen, p = W.put(elemX(model, e, nen), 'f64'); W.x.elem_mm(nen === 4 ? 0 : 1, p); W.done(); return W.out(0); }
+  function massTable(model, e) { var sh = isShell(model, e), p = W.put(elemX(model, e, sh ? 4 : 8), 'f64'); W.x.elem_mm(sh ? 0 : 1, p); W.done(); return W.out(0); }
   function elemK(model, e) {
     var h = handle(model); W.x.m3s_elem(h, e); checked(h);
     var m = W.out(2);
@@ -448,6 +520,7 @@ var FEMS = (function () {
   function fail(code, extra) { var r = { ok: false, error: code, msg: MSG[code] }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
   var CODE = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped', null, 'lines'];
   MSG.stopped = 'The calculation was stopped.';
+  MSG.joined = 'A model of shells and solids together cannot take part in this kind of run yet.';
   MSG.lines = 'Beams, rods, springs, links, point masses and springs to the ground cannot take part in this kind of run yet.';
   MSG.badline = 'A beam, rod, spring or link cannot be used as it is set.';
   MSG.badpoint = 'A point mass or a spring to the ground cannot be used as it is set.';
@@ -462,7 +535,12 @@ var FEMS = (function () {
     var D = dims(model);
     if (!D.nn || (!D.ne && !hasParts(model))) return fail('empty');
     var no = linesRefused(model); if (no) return no;
-    var h = handle(model), pf = W.put(fix, 'u8'), pF = W.put(F, 'f64');
+    if (model.kind === 'joined') {   // the turns held for the bricks are no support: a model nothing else holds is told so
+      var heldAny = false, i; for (i = 0; i < fix.length && !heldAny; i++) if (fix[i]) heldAny = true;
+      for (i = 0; i < nPoints(model) && !heldAny; i++) if (pointSpring(model.points[i], 6)) heldAny = true;
+      if (!heldAny) return fail('nosupport');
+    }
+    var h = handle(model), pf = W.put(turnsHeld(model, fix), 'u8'), pF = W.put(F, 'f64');
     var code = W.x.m3s_solve(h, pf, pF, opt.cap || 0, METHOD.indexOf(opt.method || null) > 0 ? METHOD.indexOf(opt.method) : 0, opt.mem || MEM, opt.rtol || 0);
     W.done(); checked(h);
     var s = W.out(2);
@@ -480,27 +558,27 @@ var FEMS = (function () {
   /* Pressure on shell elements: p(x, y, z) in Pa, acting along the element's own normal (its local z). 2x2 points, so a pressure that varies is taken properly. */
   function shellPressure(model, elems, p, F) {
     for (var q = 0; q < elems.length; q++) {
-      var e = elems[q], X = elemX(model, e, 4), f = frame4(X), n = [f.R[6], f.R[7], f.R[8]], g, i;
+      var e = elems[q], X = elemX(model, e, 4), f = frame4(X), n = [f.R[6], f.R[7], f.R[8]], g, i, row = dims(model).nen;
       for (g = 0; g < 4; g++) {
         var s = sh4(XI[g] * GP, ET[g] * GP, f.x, f.y), pt = [0, 0, 0];
         for (i = 0; i < 4; i++) { pt[0] += s.N[i] * X[3 * i]; pt[1] += s.N[i] * X[3 * i + 1]; pt[2] += s.N[i] * X[3 * i + 2]; }
         var pv = (typeof p === 'function' ? p(pt[0], pt[1], pt[2]) : p) * s.det;
-        for (i = 0; i < 4; i++) { var nd = model.conn[e * 4 + i] * 6; F[nd] += s.N[i] * pv * n[0]; F[nd + 1] += s.N[i] * pv * n[1]; F[nd + 2] += s.N[i] * pv * n[2]; }
+        for (i = 0; i < 4; i++) { var nd = model.conn[e * row + i] * 6; F[nd] += s.N[i] * pv * n[0]; F[nd + 1] += s.N[i] * pv * n[1]; F[nd + 2] += s.N[i] * pv * n[2]; }
       }
     }
   }
   /* A force per unit area with a fixed direction on shell elements (for example the weight of a roof per square metre): w = [wx, wy, wz] in Pa. */
   function shellArea(model, elems, w, F) {
     for (var q = 0; q < elems.length; q++) {
-      var e = elems[q], mm = massTable(model, e), i, j;   // the integrals of Ni*Nj
-      for (i = 0; i < 4; i++) { var s = 0; for (j = 0; j < 4; j++) s += mm[i * 4 + j]; var nd = model.conn[e * 4 + i] * 6; F[nd] += s * w[0]; F[nd + 1] += s * w[1]; F[nd + 2] += s * w[2]; }
+      var e = elems[q], mm = massTable(model, e), i, j, row = dims(model).nen;   // the integrals of Ni*Nj
+      for (i = 0; i < 4; i++) { var s = 0; for (j = 0; j < 4; j++) s += mm[i * 4 + j]; var nd = model.conn[e * row + i] * 6; F[nd] += s * w[0]; F[nd + 1] += s * w[1]; F[nd + 2] += s * w[2]; }
     }
   }
   /* The four corner nodes of face f (0..5) of a brick, in an order that turns anticlockwise seen from outside. */
   var FACE = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [3, 7, 6, 2], [0, 4, 7, 3], [1, 2, 6, 5]];
   /* Load on brick faces. faces: [[element, face], ...]. kind 'p': pressure p (Pa, or a function of x, y, z) pushing into the solid; kind 't': a force per unit area [tx, ty, tz]. Returns the area. */
   function solidFace(model, faces, kind, val, F) {
-    var area = 0;
+    var area = 0, nd = dims(model).nd;
     for (var q = 0; q < faces.length; q++) {
       var e = faces[q][0], fc = FACE[faces[q][1]], n = [], P = [], g, i, k;
       for (i = 0; i < 4; i++) { n.push(model.conn[e * 8 + fc[i]]); P.push([model.X[3 * n[i]], model.X[3 * n[i] + 1], model.X[3 * n[i] + 2]]); }
@@ -512,7 +590,7 @@ var FEMS = (function () {
         }
         var c = cross(a, b), dA = sqrt(dot(c, c)), t;
         if (kind === 'p') { var pv = typeof val === 'function' ? val(pt[0], pt[1], pt[2]) : val; t = [-pv * c[0], -pv * c[1], -pv * c[2]]; } else t = [val[0] * dA, val[1] * dA, val[2] * dA];
-        for (i = 0; i < 4; i++) for (k = 0; k < 3; k++) F[n[i] * 3 + k] += N[i] * t[k];
+        for (i = 0; i < 4; i++) for (k = 0; k < 3; k++) F[n[i] * nd + k] += N[i] * t[k];
         area += dA;
       }
     }
@@ -564,7 +642,7 @@ var FEMS = (function () {
     if (!D.nn || (!D.ne && !hasParts(model))) return fail('empty');
     var no = linesRefused(model); if (no) return no;
     opt = opt || {};
-    var h = makeModel(model), pf = W.put(fix, 'u8');
+    var h = makeModel(model), pf = W.put(turnsHeld(model, fix), 'u8');
     var code = W.x.m3s_modes_begin(h, pf, want || 10, opt.cap || 0, METHOD.indexOf(opt.method || null) > 0 ? METHOD.indexOf(opt.method) : 0, opt.mem || MEM, opt.tol || 1e-6, opt.maxIt || 40);
     W.done();
     if (W.x.m3s_bad(h)) { W.x.m3s_free(h); bad(); }
@@ -600,7 +678,7 @@ var FEMS = (function () {
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
-    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, isShell: isShell, turning: turning, turnsHeld: turnsHeld, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

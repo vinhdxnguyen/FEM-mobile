@@ -75,7 +75,7 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
 /// 1 when an element met in the last call was too badly shaped to use.
 #[no_mangle] pub extern "C" fn m3s_bad(h: usize) -> i32 { M3S.with(|m| m.borrow()[h].as_ref().unwrap().bad.get() as i32) }
 
-/// kind 0 shell, 1 solid. mats: 4 numbers each (E, nu, t, rho). emat may be null.
+/// kind 0 shell, 1 solid, 2 shells and solids joined (rows of eight nodes; a shell repeats its four). mats: 4 numbers each (E, nu, t, rho). emat may be null.
 #[no_mangle] pub unsafe extern "C" fn m3s_new(kind: i32, nn: usize, ne: usize, x: *const f64, conn: *const u32, emat: *const u32, nmat: usize, mats: *const f64, kd: f64) -> usize {
     let nen = if kind == 0 { 4 } else { 8 };
     let ms: Vec<Mat> = sl(mats, nmat * 4).chunks(4).map(|c| Mat { e: c[0], nu: c[1], t: c[2], rho: c[3] }).collect();
@@ -177,8 +177,10 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
         let (nen, nd) = (m.nen(), m.nd()); let mut f = vec![0.0; m.nn() * nd]; let mut mass = 0.0; let mut xe = [0.0; 24];
         for e in 0..m.ne() {
             m.elem_x(e, &mut xe); let mt = m.mat(e);
-            let (mm, rho): (Vec<f64>, f64) = if nd == 6 { (crate::elem3s::shell_mm(&xe[..12]).to_vec(), mt.rho * mt.t) } else { (crate::elem3s::solid_mm(&xe).to_vec(), mt.rho) };
-            for i in 0..nen { let mut s = 0.0; for j in 0..nen { s += mm[i * nen + j]; } s *= rho; mass += s; let q = m.conn[e * nen + i] as usize * nd; f[q] += s * g0; f[q + 1] += s * g1; f[q + 2] += s * g2; }
+            // a joined model keeps a shell on the first four nodes of its row of eight
+            let shell = nd == 6 && (nen == 4 || mt.t > 0.0); let ns = if shell { 4 } else { 8 };
+            let (mm, rho): (Vec<f64>, f64) = if shell { (crate::elem3s::shell_mm(&xe[..12]).to_vec(), mt.rho * mt.t) } else { (crate::elem3s::solid_mm(&xe).to_vec(), mt.rho) };
+            for i in 0..ns { let mut s = 0.0; for j in 0..ns { s += mm[i * ns + j]; } s *= rho; mass += s; let q = m.conn[e * nen + i] as usize * nd; f[q] += s * g0; f[q + 1] += s * g1; f[q + 2] += s * g2; }
         }
         put(0, f); put(1, vec![mass]);
     })

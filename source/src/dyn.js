@@ -102,6 +102,7 @@ var FEMDyn = (function () {
   function m3s(FS, model, fix, F, o) {
     o = o || {};
     if (FS.hasParts(model)) return { ok: false, error: 'lines', msg: FS.MSG.lines };
+    if (model.kind === 'joined') return { ok: false, error: 'joined', msg: FS.MSG.joined };
     var D = FS.dims(model), nd = D.nd, nn = D.nn, nt = nn * nd, i, k, U = o.U;
     if (!U) { var st = FS.solve(model, fix, F, { method: o.method, mem: o.mem }); if (!st.ok) return st; U = st.U; }
     var mF = new Float64Array(nt); FS.weight(model, [1, 0, 0], mF);

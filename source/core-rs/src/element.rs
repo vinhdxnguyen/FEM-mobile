@@ -57,7 +57,40 @@ impl Element for Brick8 {
     fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] { elem3s::solid_centre(x, ue, m.e, m.nu) }
 }
 
-/// The element registry: kind 0 is the flat shell, 1 the brick.
+/// Shells and bricks in one model: eight nodes a row and six unknowns a node. A row whose material has a thickness is the flat
+/// shell on its first four nodes (the other four repeat them). A row without one is the brick: it moves its nodes and does not
+/// turn them, so the turns of a node that only bricks meet have no stiffness and are held by whoever builds the model.
+pub struct Joined8;
+impl Element for Joined8 {
+    fn nen(&self) -> usize { 8 }
+    fn nd(&self) -> usize { 6 }
+    fn compute(&self, x: &[f64], m: &Mat, kd: f64) -> ElemOut {
+        let mut k = vec![0.0; 48 * 48]; let mut mm = vec![0.0; 64];
+        if m.t > 0.0 {
+            let s = elem3s::shell_k(&x[..12], m.e, m.nu, m.t, kd);
+            for a in 0..24 { k[a * 48..a * 48 + 24].copy_from_slice(&s.k[a * 24..a * 24 + 24]); }
+            for a in 0..4 { mm[a * 8..a * 8 + 4].copy_from_slice(&s.mm[a * 4..a * 4 + 4]); }
+            ElemOut { k, mm, mt: m.rho * m.t, mr: m.rho * m.t * m.t * m.t / 12.0, nz: [s.f.r[6], s.f.r[7], s.f.r[8]], size: s.area, warp: s.f.warp, ok: s.ok }
+        } else {
+            let b = elem3s::solid_k(x, m.e, m.nu);
+            for a in 0..8 { for c in 0..3 { for j in 0..8 { let (r, q) = ((a * 6 + c) * 48 + j * 6, (a * 3 + c) * 24 + j * 3); k[r..r + 3].copy_from_slice(&b.k[q..q + 3]); } } }
+            mm.copy_from_slice(&b.mm);
+            ElemOut { k, mm, mt: m.rho, mr: 0.0, nz: [0.0; 3], size: b.vol, warp: 0.0, ok: b.ok }
+        }
+    }
+    fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] {
+        if m.t > 0.0 {
+            let (n, mo, _, _) = elem3s::shell_centre(&x[..12], &ue[..24], m.e, m.nu, m.t);
+            [n[0], n[1], n[2], mo[0], mo[1], mo[2]]
+        } else {
+            let mut u = [0.0; 24];
+            for a in 0..8 { u[3 * a..3 * a + 3].copy_from_slice(&ue[6 * a..6 * a + 3]); }
+            elem3s::solid_centre(x, &u, m.e, m.nu)
+        }
+    }
+}
+
+/// The element registry: kind 0 is the flat shell, 1 the brick, 2 shells and bricks in one model.
 pub fn by_kind(kind: i32) -> Box<dyn Element> {
-    match kind { 0 => Box::new(ShellQ4), _ => Box::new(Brick8) }
+    match kind { 0 => Box::new(ShellQ4), 2 => Box::new(Joined8), _ => Box::new(Brick8) }
 }
