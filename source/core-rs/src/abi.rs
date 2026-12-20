@@ -84,11 +84,16 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
     M3S.with(|s| { let mut s = s.borrow_mut(); if let Some(i) = s.iter().position(|v| v.is_none()) { s[i] = Some(Box::new(m)); i } else { s.push(Some(Box::new(m))); s.len() - 1 } })
 }
 /// Add parts that are not elements of the mesh, all on the same number of nodes (1 or 2): `count` of them, their nodes one
-/// after the other, then their stiffness matrices one after the other (each square over nodes x unknowns per node).
-#[no_mangle] pub unsafe extern "C" fn m3s_ext(h: usize, count: usize, per: usize, nodes: *const u32, k: *const f64) {
+/// after the other, then their stiffness matrices one after the other (each square over nodes x unknowns per node),
+/// and their mass matrices in the same layout (null when none of them has mass; a part whose table is all zero has none).
+#[no_mangle] pub unsafe extern "C" fn m3s_ext(h: usize, count: usize, per: usize, nodes: *const u32, k: *const f64, mass: *const f64) {
     with_m(h, |m| {
         let nx = per * m.nd(); let (ns, ks) = (sl(nodes, count * per), sl(k, count * nx * nx));
-        for i in 0..count { m.ext.push(crate::model3s::Ext { nodes: ns[i * per..(i + 1) * per].to_vec(), k: ks[i * nx * nx..(i + 1) * nx * nx].to_vec() }); }
+        let ms: &[f64] = if mass.is_null() { &[] } else { sl(mass, count * nx * nx) };
+        for i in 0..count {
+            let mm = if ms.is_empty() { Vec::new() } else { let v = &ms[i * nx * nx..(i + 1) * nx * nx]; if v.iter().any(|&x| x != 0.0) { v.to_vec() } else { Vec::new() } };
+            m.ext.push(crate::model3s::Ext { nodes: ns[i * per..(i + 1) * per].to_vec(), k: ks[i * nx * nx..(i + 1) * nx * nx].to_vec(), m: mm });
+        }
     })
 }
 #[no_mangle] pub extern "C" fn m3s_free(h: usize) { M3S.with(|s| { let mut s = s.borrow_mut(); if h < s.len() { s[h] = None; } while let Some(None) = s.last() { s.pop(); } }); }

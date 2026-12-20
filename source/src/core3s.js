@@ -92,22 +92,29 @@ var FEMS = (function () {
     W.done();
     var n = nLines(model);
     if (n) {
-      var nx = 2 * D.nd, nodes = new Uint32Array(2 * n), ks = new Float64Array(n * nx * nx), ref = linkRef(model);
-      for (var i = 0; i < n; i++) { var q = linePart(model, model.lines[i], ref); nodes[2 * i] = q.a; nodes[2 * i + 1] = q.b; ks.set(q.K, i * nx * nx); }
-      W.x.m3s_ext(h, n, 2, W.put(nodes, 'u32'), W.put(ks, 'f64')); W.done();
+      var nx = 2 * D.nd, nodes = new Uint32Array(2 * n), ks = new Float64Array(n * nx * nx), ms = null, ref = linkRef(model);
+      for (var i = 0; i < n; i++) {
+        var q = linePart(model, model.lines[i], ref); nodes[2 * i] = q.a; nodes[2 * i + 1] = q.b; ks.set(q.K, i * nx * nx);
+        if (q.M) { if (!ms) ms = new Float64Array(n * nx * nx); ms.set(q.M, i * nx * nx); }
+      }
+      W.x.m3s_ext(h, n, 2, W.put(nodes, 'u32'), W.put(ks, 'f64'), ms ? W.put(ms, 'f64') : 0); W.done();
     }
-    var sp = []; for (var p = 0; p < nPoints(model); p++) if (pointSpring(model.points[p], D.nd)) sp.push(model.points[p]);
-    if (sp.length) {
-      var nd = D.nd, pn = new Uint32Array(sp.length), pk = new Float64Array(sp.length * nd * nd);
-      sp.forEach(function (pt, j) { var k = pointSpring(pt, nd); pn[j] = pt.n; for (var d = 0; d < nd; d++) pk[j * nd * nd + d * (nd + 1)] = k[d]; });
-      W.x.m3s_ext(h, sp.length, 1, W.put(pn, 'u32'), W.put(pk, 'f64')); W.done();
+    var np = nPoints(model);
+    if (np) {
+      var nd = D.nd, pn = new Uint32Array(np), pk = new Float64Array(np * nd * nd), pm = new Float64Array(np * nd * nd);
+      model.points.forEach(function (pt, j) {
+        var k = pointSpring(pt, nd), mi = pointMass(pt, nd), d; pn[j] = pt.n;
+        for (d = 0; d < nd; d++) { if (k) pk[j * nd * nd + d * (nd + 1)] = k[d]; pm[j * nd * nd + d * (nd + 1)] = mi[d]; }
+      });
+      W.x.m3s_ext(h, np, 1, W.put(pn, 'u32'), W.put(pk, 'f64'), W.put(pm, 'f64')); W.done();
     }
     return h;
   }
 
   /* ---------- things on a single node: a mass, and springs to the ground ----------
-     model.points: [{ n (node number), m (kg), k }]. Either may be left out.
-       m  a mass that rides on the node: it weighs m times g under own weight, and has no size of its own.
+     model.points: [{ n (node number), m (kg), I, k }]. Each may be left out.
+       m  a mass that rides on the node: it weighs m times g under own weight, and swings with the node in the vibration modes.
+       I  on a shell model, how hard the mass is to turn (kg m2): one number for all three axes, or [Ix, Iy, Iz]. Without it the mass has no size.
        k  springs from the node to the ground along the model's axes, in N/m: one number for all three directions, or [kx, ky, kz].
           On a shell model [kx, ky, kz, krx, kry, krz] also holds the node's turning (N m per radian).
      Springs to the ground hold a model as supports do; a model may stand on them alone. */
@@ -121,17 +128,32 @@ var FEMS = (function () {
     else for (d = 0; d < nd && d < k.length; d++) { out[d] = Number(k[d]) || 0; if (out[d] > 0) any = true; }
     return any ? out : null;
   }
+  /* The mass of a point over the nd unknowns of its node: m on the three movements, I on the three turnings of a shell node. */
+  function pointMass(pt, nd) {
+    var out = new Float64Array(nd), m = Number(pt.m) || 0, d;
+    out[0] = out[1] = out[2] = m;
+    if (nd === 6 && pt.I !== undefined && pt.I !== null) for (d = 0; d < 3; d++) out[3 + d] = typeof pt.I === 'number' ? pt.I : Number(pt.I[d]) || 0;
+    return out;
+  }
   function pointFault(model, pt) {
     var D = dims(model), d;
     if (!pt || !(pt.n >= 0 && pt.n < D.nn) || pt.n % 1) return 'it must sit on a node of the model';
-    if (pt.m !== undefined && !(pt.m >= 0 && isFinite(pt.m))) return 'a mass cannot be below zero';
+    if (pt.m !== undefined && !(typeof pt.m === 'number' && pt.m >= 0 && isFinite(pt.m))) return 'a mass is a number, not below zero';
     if (pt.k !== undefined && pt.k !== null) {
       if (typeof pt.k === 'number') { if (!(pt.k >= 0 && isFinite(pt.k))) return 'a spring cannot be below zero'; }
+      else if (typeof pt.k !== 'object') return 'its springs are one number, three or six';
       else {
         if (!(pt.k.length === 3 || pt.k.length === 6)) return 'its springs are one number, three or six';
         if (pt.k.length === 6 && D.nd !== 6 && (pt.k[3] || pt.k[4] || pt.k[5])) return 'a node of a solid does not turn, so a spring cannot hold its turning';
         for (d = 0; d < pt.k.length; d++) if (!(pt.k[d] >= 0 && isFinite(pt.k[d]))) return 'a spring cannot be below zero';
       }
+    }
+    if (pt.I !== undefined && pt.I !== null) {
+      if (D.nd !== 6) return 'a node of a solid does not turn, so a mass on it has no turning inertia';
+      if (typeof pt.I === 'number') { if (!(pt.I >= 0 && isFinite(pt.I))) return 'a turning inertia cannot be below zero'; }
+      else if (typeof pt.I !== 'object') return 'its turning inertia is one number or three';
+      else { if (pt.I.length !== 3) return 'its turning inertia is one number or three'; for (d = 0; d < 3; d++) if (!(pt.I[d] >= 0 && isFinite(pt.I[d]))) return 'a turning inertia cannot be below zero'; }
+      if (!(pt.m > 0)) return 'a turning inertia needs a mass';
     }
     return pt.m > 0 || pointSpring(pt, D.nd) ? null : 'it needs a mass or a spring';
   }
@@ -186,6 +208,7 @@ var FEMS = (function () {
   }
   /* Everything about one line part: its length and axes, and its stiffness K over the unknowns of its two nodes in the model's axes.
      Beams and links also keep kl (the 12 by 12 in their own axes) and B (own end values = B times the nodes' values).
+     A beam or a rod with a density also gives M, its mass in the layout of K; springs and links weigh nothing.
      ref: what linkRef gives for this model, when the caller has it already. */
   function linePart(model, l, ref) {
     var why = lineFault(model, l); if (why) throw new Error('line part: ' + why);
@@ -199,12 +222,19 @@ var FEMS = (function () {
         K[i * nx + j] = v; K[(nd + i) * nx + nd + j] = v; K[i * nx + nd + j] = -v; K[(nd + i) * nx + j] = -v;
       }
       out.k = k;
+      if (l.kind === 'rod' && l.rho > 0) {   // its mass moves with the straight line between its ends, in all three directions
+        var mt = Number(l.rho) * Number(l.A) * L, M = out.M = new Float64Array(nx * nx);
+        for (i = 0; i < 3; i++) { M[i * nx + i] = mt / 3; M[(nd + i) * nx + nd + i] = mt / 3; M[i * nx + nd + i] = mt / 6; M[(nd + i) * nx + i] = mt / 6; }
+      }
       return out;
     }
     var B3 = beams(), Z = [0, 0, 0], R = B3.rotOf(ax, l.up || [0, 0, 1]), kl;
-    if (l.kind === 'beam') kl = B3.kLocal(L, Number(l.E), l.G !== undefined ? Number(l.G) : Number(l.E) / (2 * (1 + (l.nu === undefined ? 0.3 : Number(l.nu)))), l.sec).k;
-    else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }).k; out.k = kk; }
-    out.R = R; out.B = B3.elemB(R, Z, Z); out.kl = kl;
+    out.R = R; out.B = B3.elemB(R, Z, Z);
+    if (l.kind === 'beam') {
+      var kb = B3.kLocal(L, Number(l.E), l.G !== undefined ? Number(l.G) : Number(l.E) / (2 * (1 + (l.nu === undefined ? 0.3 : Number(l.nu)))), l.sec); kl = kb.k;
+      if (l.rho > 0) out.M = B3.btab(out.B, B3.mLocal(L, Number(l.rho), l.sec, kb.py, kb.pz));
+    } else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }).k; out.k = kk; }
+    out.kl = kl;
     K.set(B3.btab(out.B, kl));
     return out;
   }
@@ -292,7 +322,7 @@ var FEMS = (function () {
   function fail(code, extra) { var r = { ok: false, error: code, msg: MSG[code] }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
   var CODE = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped', null, 'lines'];
   MSG.stopped = 'The calculation was stopped.';
-  MSG.lines = 'Beams, rods, springs, links and point masses cannot take part in this kind of run yet.';
+  MSG.lines = 'Beams, rods, springs, links, point masses and springs to the ground cannot take part in this kind of run yet.';
   MSG.badline = 'A beam, rod, spring or link cannot be used as it is set.';
   MSG.badpoint = 'A point mass or a spring to the ground cannot be used as it is set.';
   var METHOD = [null, 'profile', 'sparse', 'cg', 'mixed', 'multigrid'];
@@ -388,8 +418,8 @@ var FEMS = (function () {
     for (e = 0; e < nPoints(model); e++) {
       var pt = model.points[e];
       if (!(pt.m > 0) || pointFault(model, pt)) continue;
-      mass += pt.m;
-      for (d = 0; d < 3; d++) F[nd * pt.n + d] += pt.m * g[d];
+      mass += Number(pt.m);
+      for (d = 0; d < 3; d++) F[nd * pt.n + d] += Number(pt.m) * g[d];
     }
     return mass;
   }
@@ -405,8 +435,8 @@ var FEMS = (function () {
      so a screen can stay alive between rounds. modes() runs them in one go. The state lives in the core. */
   function modesBegin(model, fix, want, opt) {
     var D = dims(model);
-    if (!D.nn || !D.ne) return fail('empty');
-    if (hasParts(model)) return fail('lines');
+    if (!D.nn || (!D.ne && !hasParts(model))) return fail('empty');
+    var no = linesRefused(model); if (no) return no;
     opt = opt || {};
     var h = makeModel(model), pf = W.put(fix, 'u8');
     var code = W.x.m3s_modes_begin(h, pf, want || 10, opt.cap || 0, METHOD.indexOf(opt.method || null) > 0 ? METHOD.indexOf(opt.method) : 0, opt.mem || MEM, opt.tol || 1e-6, opt.maxIt || 40);

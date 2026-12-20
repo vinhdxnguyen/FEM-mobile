@@ -253,10 +253,8 @@ function strip(L, b, nx, ny, t) {
   const loose = F.solve(shellOf(row([0, 0, 0], [2, 0, 0], 2), [{ kind: 'beam', a: 0, b: 1, sec: sec, E: E }]), new Uint8Array(18).fill(0).map((v, i) => i < 6 ? 1 : 0), (() => { const f = new Float64Array(18); f[8] = 1; return f; })());
   ok(!loose.ok && loose.error === 'unstable', 'a node that nothing holds or joins is reported as loose', loose.error);
   ok(F.solve(shellOf(X, []), fix6, f6).error === 'empty', 'a model with neither elements nor parts is empty');
-  // vibration modes with such parts wait for their own step
+  // runs in time and heat with such parts wait for their own steps
   const m = strip(1, 0.2, 4, 1, 0.01); m.lines = [{ kind: 'spring', a: 0, b: 5, k: 100 }];
-  const md = F.modes(m, new Uint8Array(6 * m.nn), 3);
-  ok(!md.ok && md.error === 'lines' && md.msg, 'vibration modes with such parts are refused for now', md.error);
   const DYN = require('../src/dyn.js'), fx = new Uint8Array(6 * m.nn); hold(fx, 0, 6); hold(fx, 1, 6);
   const fl = new Float64Array(6 * m.nn); fl[6 * (m.nn - 1) + 2] = -10;
   const tr = DYN.m3s(F, m, fx, fl, { planOnly: true });

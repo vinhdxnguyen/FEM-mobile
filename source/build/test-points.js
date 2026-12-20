@@ -131,7 +131,7 @@ function hold(fix, node, nd) { for (let d = 0; d < nd; d++) fix[nd * node + d] =
   no({ n: 0, k: 0 }, 'a spring of zero alone is refused');
   const fine = base(); fine.points = [{ n: 1, k: [0, 0, 0, 0, 0, 0], m: 2 }];
   ok(F.solve(fine, new Uint8Array([1, 1, 1, 0, 1, 1]), new Float64Array([0, 0, 0, 1, 0, 0])).ok, 'a mass with springs of zero is a mass');
-  // modes, runs in time and heat wait for their own steps
+  // runs in time and heat wait for their own steps
   const nx = 4, nn = 2 * (nx + 1), Xs = new Float64Array(3 * nn), conn = new Int32Array(4 * nx);
   for (let i = 0; i <= nx; i++) for (let j = 0; j < 2; j++) { Xs[3 * (2 * i + j)] = i / nx; Xs[3 * (2 * i + j) + 1] = 0.2 * j; }
   for (let i = 0; i < nx; i++) conn.set([2 * i, 2 * i + 2, 2 * i + 3, 2 * i + 1], 4 * i);
@@ -139,10 +139,9 @@ function hold(fix, node, nd) { for (let d = 0; d < nd; d++) fix[nd * node + d] =
   const fx = new Uint8Array(6 * nn); hold(fx, 0, 6); hold(fx, 1, 6);
   const fl = new Float64Array(6 * nn); fl[6 * (nn - 1) + 2] = -10;
   ok(F.solve(m, fx, fl).ok, 'a strip with a mass on it solves');
-  const md = F.modes(m, fx, 3);
-  ok(!md.ok && md.error === 'lines' && /point masses/.test(md.msg), 'vibration modes with a point mass are refused for now', md.error);
   const DYN = require('../src/dyn.js'), HT = require('../src/heat.js');
-  ok(DYN.m3s(F, m, fx, fl, { planOnly: true }).error === 'lines', 'a run in time with a point mass is refused for now');
+  const tr = DYN.m3s(F, m, fx, fl, { planOnly: true });
+  ok(tr.error === 'lines' && /point masses/.test(tr.msg), 'a run in time with a point mass is refused for now', tr.error);
   ok(HT.load(m, { t0: 20, alpha: [12e-6], even: 60 }, new Float64Array(6 * nn)).error === 'lines', 'a temperature load with a point mass is refused for now');
   delete m.points;
   ok(F.modes(m, fx, 3).ok && DYN.m3s(F, m, fx, fl, { planOnly: true }).ok, 'and all of them run without it');
