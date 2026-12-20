@@ -129,7 +129,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
 // ---------- 4c. the floater as plates: columns and pontoons meshed, a bulkhead ring at every node of the frame ----------
 [0, 1, 2].forEach((lv) => ['beam', 'solid'].forEach((tw) => {
   if (lv > 0 && tw === 'solid') return;
-  const ex = X.build('turbine', lv, { tower: tw, floater: 'plates' }), cfg = X.defaults(ex), m = ex.model, c = m.conn, tag = 'plates, ' + tw + ' tower, level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv], np = 2 * ([4, 6, 8][lv] + [2, 4, 5][lv]);
+  const ex = X.build('turbine', lv, { tower: tw, floater: 'plates' }), cfg = X.defaults(ex), m = ex.model, c = m.conn, tag = 'plates, ' + tw + ' tower, level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv], np = 2 * ([4, 6, 8][lv] + [3, 4, 6][lv]);
   const ref = X.build('turbine', lv, { tower: tw, floater: 'beam' });
   // the mesh of the hull: closed but for the two ends of each pontoon, where it meets a column
   const cnt = new Map(); let hullE = 0, bad = 0;
@@ -139,7 +139,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
     for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4], key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
   }
   let free = 0, many = 0; cnt.forEach((v) => { if (v === 1) free++; if (v > 2) many++; });
-  ok(hullE === [856, 2040, 3808][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
+  ok(hullE === [1404, 2232, 6144][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
   ok(free === 6 * np && many === 0, tag + 'its mesh is closed but for the ends of the pontoons, and no edge is shared by three', free + ' ' + many);
   ok(cfg.mats.length === 5 && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].t === 0.05 && cfg.mats[4].E === ex.hull.fl.E && ex.hull.fl.secs[0].t === 0.05, tag + 'its wall is the 50 mm steel of the frame, a material of its own');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;

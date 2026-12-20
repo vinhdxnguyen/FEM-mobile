@@ -7,7 +7,7 @@ let pass = 0, fail = 0;
 function ok(c, name, extra) { if (c) pass++; else { fail++; console.log('FAIL', name, extra === undefined ? '' : extra); } }
 function near(a, b, rel, name) { ok(Math.abs(a - b) <= rel * Math.abs(b) + 1e-12, name, 'got ' + a + ' want ' + b); }
 async function until(f) { for (let i = 0; i < 3000; i++) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; }
-const KINDS = ['plates', 'beam', 'solid'], RHOW = 1025, MOOR = 25e3, SHELLS = [856, 2040, 3808], CELLS = [984, 2232, 4064];
+const KINDS = ['plates', 'beam', 'solid'], RHOW = 1025, MOOR = 25e3, SHELLS = [1404, 2232, 6144], CELLS = [984, 2232, 4064];
 
 // ---------- 1. the example and its choice ----------
 {
@@ -90,6 +90,30 @@ const modes = {}, drops = {};
   ['plates', 'solid'].forEach((k) => ok(X.build('hull', 0, { hull: k }).model.lines.every((l) => !l.draw || l.sec.kind !== 'box'), 'as ' + k + ' the pontoons are walls, and no beam is drawn in their place'));
 }
 
+// ---------- 3c. the mesh of the hull of plates: columns and pontoons laid out so that their nodes can meet ----------
+[0, 1, 2].forEach((lv) => {
+  const G = B3.GEO, ex = X.build('hull', lv, { hull: 'plates' }), m = ex.model, tag = 'plates, level ' + lv + ': ', zd = G.zp + G.ph / 2, P = m.X;
+  const zOf = (b) => Array.from(new Set(Array.from(b.nodes).map((n) => Math.round(P[3 * n + 2] * 1e6) / 1e6))).sort((x, y) => x - y);
+  const walls = ex.blocks.filter((b) => b.wrap && /column/.test(b.name)), boxes = ex.blocks.filter((b) => b.wrap && /Pontoon/.test(b.name));
+  ok(walls.length === 4 && boxes.length === 3, tag + 'four walls of columns and three boxes of pontoons', walls.length + ' ' + boxes.length);
+  const rows = zOf(walls[0]), lowRows = rows.filter((z) => z <= zd + 1e-9);
+  ok(walls.every((b) => b.dim[0] % 12 === 0 && zOf(b).join() === rows.join()) && rows.indexOf(zd) > 0 && G.colz.every((z) => rows.indexOf(z) >= 0), tag + 'round a column the count divides by twelve, and every column has a row at the deck of the pontoons and at each level of the frame', walls.map((b) => b.dim[0]).join() + ' | ' + rows.join(' '));
+  ok(boxes.every((b) => zOf(b).join() === lowRows.join()) && lowRows[0] === G.zk && lowRows[lowRows.length - 1] === zd, tag + 'the keel of a pontoon is level with the keel of the columns, and the rows up its sides are the rows of a column', zOf(boxes[0]).join(' ') + ' | ' + lowRows.join(' '));
+  const nb = boxes[0].dim[0] / 2 - (lowRows.length - 1), third = walls[0].dim[0] / 3 - nb, half = walls[1].dim[0] / 2 - nb;
+  ok(nb >= 2 && third >= 2 && third % 2 === 0 && half >= 2 && half % 2 === 0, tag + 'a third of the centre column and half an outer column have as many elements as a pontoon is wide, and an even number over for its sides', nb + ' ' + third + ' ' + half);
+  // the lines where they will meet are lines of nodes
+  const has = (b, x, y) => Array.from(b.nodes).some((n) => Math.abs(P[3 * n + 2] - zd) < 1e-6 && Math.hypot(P[3 * n] - x, P[3 * n + 1] - y) < 1e-4);
+  const rc = Math.hypot(P[3 * walls[0].nodes[0]], P[3 * walls[0].nodes[0] + 1]);
+  let lines = 0;
+  [0, 1, 2].forEach((k) => {
+    const e = B3.arm(k), w = walls[k + 1], n0 = w.nodes[0], ro = Math.hypot(P[3 * n0] - G.R * e[0], P[3 * n0 + 1] - G.R * e[1]);
+    if (has(walls[0], -rc * e[0], -rc * e[1])) lines++;                                   // between the two other pontoons
+    if (has(w, G.R * e[0] - ro * e[1], G.R * e[1] + ro * e[0])) lines++;                 // where a side of the pontoon touches its outer column
+    if (has(w, G.R * e[0] + ro * e[1], G.R * e[1] - ro * e[0])) lines++;
+  });
+  ok(lines === 9, tag + 'the centre column has a line of nodes between each two pontoons, and an outer column where each side of its pontoon touches it', lines);
+});
+
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
@@ -99,7 +123,7 @@ const modes = {}, drops = {};
   t.click('#bSExamples'); await t.wait(10);
   const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
   ok(!parts(t).hidden && rows.join() === 'Struts:Beam,Ballast:Mass,Water and mooring:Springs,Columns and pontoons:Plates*/Beam/Solid cells', 'the list of parts names the struts, the ballast and the springs, and offers the hull three ways', rows.join());
-  ok(/^2,040 shell elements/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')) && /Floater wall thickness/.test(t.text('matS')), 'as plates the mesh line counts its shell elements, and its wall can be typed', t.text('meshSInfo'));
+  ok(/^2,232 shell elements/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')) && /Floater wall thickness/.test(t.text('matS')), 'as plates the mesh line counts its shell elements, and its wall can be typed', t.text('meshSInfo'));
   t.click('#modelS [data-xs]');
   for (const k of KINDS) {
     if (t.ex().opt.hull !== k) { t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="hull:' + k + '"]'); t.click('#modelS [data-xs]'); }

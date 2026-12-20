@@ -539,13 +539,21 @@ var FEMSX = (function (F, H) {
      where a bulkhead holds it in shape; floaterParts ties each ring to its node. Returns { rings: by the key of the frame's node, or
      'p' + pontoon + ':' + station for a pontoon, blocks: by the name of the member }. */
   function floaterSkin(M, fl, level, mat) {
-    var GEO = B3.GEO, t = AFLOAT.wall, nc = [16, 24, 32][level], step = [7.5, 3.75, 2.5][level], al = 2 * PI / nc, fat = Math.pow(Math.sin(al) / al * (2 + Math.cos(al)) / 3, -0.25);
-    var rings = {}, blocks = {}, cz = GEO.colz, nq = nc / 4, i, j, c, k;
+    /* Round a column the count divides by twelve: a pontoon is as wide as an outer column, so its sides touch that column a quarter turn
+       off its own direction, and the three pontoons split the centre column in thirds; with twelve to a turn all of these lines are lines
+       of nodes. Up a column there is a row of nodes at the deck of the pontoons, and the rows below it are the rows of a pontoon's side. */
+    var GEO = B3.GEO, t = AFLOAT.wall, nc = [24, 24, 48][level], step = [7.5, 3.75, 2.5][level], low = [3.5, 1.75, 1.25][level], al = 2 * PI / nc, fat = Math.pow(Math.sin(al) / al * (2 + Math.cos(al)) / 3, -0.25);
+    var rings = {}, blocks = {}, cz = GEO.colz, nq = nc / 4, i, j, c, k, zd = GEO.zp + GEO.ph / 2, lev = cz.slice();
+    if (lev.indexOf(zd) < 0) { lev.push(zd); lev.sort(function (a, b) { return a - b; }); }
+    var zs = [lev[0]], row = [0];   // the rows of every column, and the row of each level of the frame
+    for (j = 1; j < lev.length; j++) {
+      var nr = Math.max(1, Math.round((lev[j] - lev[j - 1]) / (lev[j] <= zd ? low : step)));
+      for (i = 1; i <= nr; i++) zs.push(i === nr ? lev[j] : lev[j - 1] + (lev[j] - lev[j - 1]) * i / nr);
+      if (cz.indexOf(lev[j]) >= 0) row.push(zs.length - 1);
+    }
+    var zLow = zs.filter(function (z) { return z <= zd; });   // from the keel to the deck of the pontoons
     for (c = 0; c < 4; c++) (function (c) {
       var e = c ? B3.arm(c - 1) : [0, 0, 0], cx = c ? GEO.R * e[0] : 0, cy = c ? GEO.R * e[1] : 0, rm = ((c ? GEO.ro : GEO.rc) - t / 2) * fat, name = c ? 'Outer column ' + c : 'Centre column';
-      /* rows: every level of the frame, and as many between two levels as keep the elements near square */
-      var zs = [cz[0]], row = [0];
-      for (j = 1; j < cz.length; j++) { var n = Math.max(1, Math.round((cz[j] - cz[j - 1]) / step)); for (i = 1; i <= n; i++) zs.push(cz[j - 1] + (cz[j] - cz[j - 1]) * i / n); row.push(zs.length - 1); }
       var H = cz[cz.length - 1] - cz[0], R = zs.map(function (z) { return (z - cz[0]) / H; });
       var wall = M.sheet(name, lin(nc), R, function (s, r) { var a = al * (Math.round(s * nc) % nc), z = zs[Math.round(r * H * 1e6) / 1e6 === 0 ? 0 : nearestIx(zs, cz[0] + r * H)]; return [cx + rm * Math.cos(a), cy + rm * Math.sin(a), z]; }, mat, { wrap: true });
       blocks[name] = [wall];
@@ -563,17 +571,18 @@ var FEMSX = (function (F, H) {
         })(q);
       });
     })(c);
-    var nb = [4, 6, 8][level], nh = [2, 4, 5][level], np = 2 * (nb + nh), nP = [3, 5, 8][level], sub = 2, bm = GEO.pb - t, hm = GEO.ph - t;
-    function around(ix) {   // the corner of the box's wall number ix, anticlockwise seen against the pontoon's own direction
+    /* a pontoon: its keel and its deck lie on rows of the columns, the keel level with theirs, and its sides have the columns' rows between */
+    var nb = [4, 6, 8][level], nh = zLow.length - 1, np = 2 * (nb + nh), nP = [3, 5, 8][level], sub = 2, bm = GEO.pb - t;
+    function around(ix) {   // the point number ix round the box's wall, anticlockwise seen against the pontoon's own direction: how far to the side, and how high
       ix %= np;
-      if (ix <= nb) return [-bm / 2 + bm * ix / nb, -hm / 2];
-      if (ix <= nb + nh) return [bm / 2, -hm / 2 + hm * (ix - nb) / nh];
-      if (ix <= 2 * nb + nh) return [bm / 2 - bm * (ix - nb - nh) / nb, hm / 2];
-      return [-bm / 2, hm / 2 - hm * (ix - 2 * nb - nh) / nh];
+      if (ix <= nb) return [-bm / 2 + bm * ix / nb, zLow[0]];
+      if (ix <= nb + nh) return [bm / 2, zLow[ix - nb]];
+      if (ix <= 2 * nb + nh) return [bm / 2 - bm * (ix - nb - nh) / nb, zLow[nh]];
+      return [-bm / 2, zLow[nh - (ix - 2 * nb - nh)]];
     }
     for (k = 0; k < 3; k++) (function (k) {
       var e = B3.arm(k), r1 = GEO.rc, r2 = GEO.R - GEO.ro, name = 'Pontoon ' + (k + 1), na = nP * sub;
-      var box = M.sheet(name, lin(np), lin(na), function (s, r) { var q = around(Math.round(s * np)), d = r1 + (r2 - r1) * Math.round(r * na) / na; return [d * e[0] - q[0] * e[1], d * e[1] + q[0] * e[0], GEO.zp + q[1]]; }, mat, { wrap: true });
+      var box = M.sheet(name, lin(np), lin(na), function (s, r) { var q = around(Math.round(s * np)), d = r1 + (r2 - r1) * Math.round(r * na) / na; return [d * e[0] - q[0] * e[1], d * e[1] + q[0] * e[0], q[1]]; }, mat, { wrap: true });
       blocks[name] = [box];
       for (j = 0; j <= nP; j++) { var ring = []; for (i = 0; i < np; i++) ring.push(box.nodes[j * sub * (np + 1) + i]); rings['p' + k + ':' + j] = ring; }
     })(k);
