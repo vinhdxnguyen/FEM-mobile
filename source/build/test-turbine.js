@@ -12,7 +12,7 @@ const HT = 130, STEEL_RHO = 7850, SHELLS = [744, 3456, 6432], HUB = [24, 192, 45
 // ---------- 1. the list knows the parts ----------
 {
   const it = X.LIST.filter((x) => x.id === 'turbine')[0];
-  ok(it && it.title === 'Wind turbine' && it.opts.length === 2 && it.opts[0].key === 'tower' && it.opts[0].choices.map((c) => c[0]).join() === 'beam,solid' && it.opts[1].key === 'floater' && it.opts[1].choices.map((c) => c[0]).join() === 'beam,none', 'the turbine is in the list, with a choice for its tower and for its floater');
+  ok(it && it.title === 'Wind turbine' && it.opts.length === 2 && it.opts[0].key === 'tower' && it.opts[0].choices.map((c) => c[0]).join() === 'beam,solid' && it.opts[1].key === 'floater' && it.opts[1].choices.map((c) => c[0]).join() === 'beam,plates,none', 'the turbine is in the list, with a choice for its tower and for its floater');
   ok(it.parts.map((p) => p.join(':')).join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass', 'and names the kind of its other parts');
   ok(X.build('turbine', 0).opt.floater === 'beam' && X.build('turbine', 0, { floater: 'none' }).opt.floater === 'none' && X.build('turbine', 0).opt.tower === 'beam' && X.build('turbine', 0, { tower: 'solid' }).opt.tower === 'solid' && X.build('turbine', 0, { tower: 'paper', roof: 1 }).opt.tower === 'beam', 'a choice that is not offered falls back to the first one');
   ok(X.LIST.filter((x) => x.opts).length === 1 && JSON.stringify(X.build('plate', 1).opt) === '{}', 'the other examples have no such choice');
@@ -126,6 +126,45 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   ok(s2.conv && m20.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - m20.modes[i].f) < 1e-3 * z.f), tag + 'twenty modes begin with the same ten, the slow drift among them', m20.modes.slice(0, 3).map((z) => z.f.toFixed(5)).join(' '));
 }));
 
+// ---------- 4c. the floater as plates: columns and pontoons meshed, a bulkhead ring at every node of the frame ----------
+[0, 1, 2].forEach((lv) => ['beam', 'solid'].forEach((tw) => {
+  if (lv > 0 && tw === 'solid') return;
+  const ex = X.build('turbine', lv, { tower: tw, floater: 'plates' }), cfg = X.defaults(ex), m = ex.model, c = m.conn, tag = 'plates, ' + tw + ' tower, level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv], np = 2 * ([4, 6, 8][lv] + [2, 4, 5][lv]);
+  const ref = X.build('turbine', lv, { tower: tw, floater: 'beam' });
+  // the mesh of the hull: closed but for the two ends of each pontoon, where it meets a column
+  const cnt = new Map(); let hullE = 0, bad = 0;
+  for (let i = 0; i < c.length / 4; i++) {
+    if (m.emat[i] !== 4) continue; hullE++;
+    const q = [c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]; if (new Set(q).size < 4) bad++;
+    for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4], key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
+  }
+  let free = 0, many = 0; cnt.forEach((v) => { if (v === 1) free++; if (v > 2) many++; });
+  ok(hullE === [856, 2040, 3808][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
+  ok(free === 6 * np && many === 0, tag + 'its mesh is closed but for the ends of the pontoons, and no edge is shared by three', free + ' ' + many);
+  ok(cfg.mats.length === 5 && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].t === 0.05 && cfg.mats[4].E === ex.hull.fl.E && ex.hull.fl.secs[0].t === 0.05, tag + 'its wall is the 50 mm steel of the frame, a material of its own');
+  const beams = m.lines.filter((l) => l.kind === 'beam').length;
+  ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP + 1), tag + 'only the struts of the floater are beams, and every node of the frame holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
+  ok(ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true && m.lines[q].kind === 'link')) && ex.regions.filter((r) => /column|Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length > 0), tag + 'the bulkheads stay out of the picture, and columns and pontoons are faces to load');
+  const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
+  near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
+  ok(ex.ballast > 13.5e6 && ex.ballast < ref.ballast, tag + 'a little less ballast than with beams, for the decks and keel plates', ex.ballast + ' ' + ref.ballast);
+  const r = X.run(ex, cfg);
+  ok(r.ok && r.checks.length === 3 && r.residual < 5e-6, tag + 'it solves on its springs', r.ok ? r.residual : r.error);
+  if (!r.ok) return;
+  ok(Math.abs(r.checks[0].diff) < 1e-3 && Math.abs(r.checks[1].diff) < 1e-3 && Math.abs(r.checks[2].diff) < tolTip[lv], tag + 'drift, tilt and blade tips as with beams', r.checks.map((q) => (q.diff * 100).toFixed(3)).join(' '));
+  ok([0, 1, 2].every((d) => Math.abs(r.load[d] + r.react[d]) < 1e-4 * r.gross), tag + 'the springs carry the load');
+  if (lv === 2 || tw === 'solid') return;
+  // the hull of plates against the hull of beams: the centre column held, an outer column pushed down and sideways
+  const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
+  near(drop(ex, [0, 0, -1]), drop(ref, [0, 0, -1]), 0.03, tag + 'an outer column pushed down sinks as on the hull of beams, within 3 %');
+  near(drop(ex, [0, 1, 0]), drop(ref, [0, 1, 0]), 0.07, tag + 'and pushed sideways it gives way as on the hull of beams, within 7 %');
+  const md = X.runModes(ex, cfg, 10), mr = X.runModes(ref, X.defaults(ref), 10);
+  ok(md.ok && mr.ok && md.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - mr.modes[i].f) < 0.02 * mr.modes[i].f), tag + 'its ten slowest modes are those of the hull of beams, within 2 %', md.ok ? md.modes.map((z) => z.f.toFixed(4)).join(' ') : md.error);
+  if (lv > 0) return;
+  const c2 = X.defaults(ex); c2.g = 1; c2.loads.forEach((l) => { l.v = 0; }); const r2 = X.run(ex, c2);
+  ok(r2.ok && Math.abs(r2.load[2]) < 1e-6 * r2.gross && Math.abs(r2.U[ex.hull.at['c0:4'] * 6 + 2]) < 0.2, tag + 'under its own weight the push of the water balances it', r2.ok ? r2.load[2] + ' of ' + r2.gross : r2.error);
+}));
+
 // ---------- 5. the modes ----------
 function modes(tw, lv, want) {
   const ex = X.build('turbine', lv, { tower: tw, floater: 'none' }), bc = X.conditions(ex, X.defaults(ex)), st = F.modesBegin(ex.model, bc.fix, want); let r;
@@ -163,7 +202,7 @@ function modes(tw, lv, want) {
   t.click('#partsS [data-po="floater:none"]');
   ok(t.ex().opt.floater === 'none' && t.cfg().sup['Tower foot'] === 'fix', 'a tap on None takes the floater away and holds the foot of the tower');
   const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
-  ok(!parts(t).hidden && rows.join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass,Tower:Beam*/Solid cells,Floater:Beam/None*', 'the sheet lists the parts, each with its kind of element, and the choice for the tower', rows.join());
+  ok(!parts(t).hidden && rows.join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass,Tower:Beam*/Solid cells,Floater:Beam/Plates/None*', 'the sheet lists the parts, each with its kind of element, and the choice for the tower', rows.join());
   ok(/3,456 shell elements/.test(t.text('meshSInfo')) && /17 beams/.test(t.text('meshSInfo')) && /192 solid cells/.test(t.text('meshSInfo')) && /1 mass/.test(t.text('meshSInfo')), 'the mesh line counts plates, beams, solid cells and the mass', t.text('meshSInfo'));
   ok(t.doc.querySelectorAll('#matS [data-mat^="t"]').length === 4 && /Tower wall at the foot/.test(t.doc.getElementById('matS').textContent), 'the wall of the tower can be typed');
   t.click('#modelS [data-xs]');
@@ -223,6 +262,14 @@ function modes(tw, lv, want) {
   t.click('#detailsS [data-xs]');
   ok(t.api().modes(10) === true && t.ui().mode === 'modes' && Math.abs(t.ui().modes.list[0].f - 0.0096) < 0.0004 && t.ui().modes.list.length === 10 && t.ui().modes.nRigid === 0, 'Modes shows ten modes, the slow drift on the mooring first', toast(t) + ' ' + (t.ui().modes ? t.ui().modes.list.map((z) => z.f.toFixed(4)).join(' ') : ''));
   t.frame(); ok(t.errors.length === 0, 'and draws it', t.errors.join('|'));
+  // the floater as plates on the page
+  t.click('#partsS [data-po="floater:plates"]');
+  ok(t.ex().opt.floater === 'plates' && /Floater wall/.test(t.text('matS')) && /stiff links/.test(t.text('meshSInfo')) && t.errors.length === 0, 'a tap on Plates meshes the floater, with a wall of its own to type', t.text('meshSInfo') + t.errors.join('|'));
+  t.click('#modelS [data-xs]'); t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'on plates it solves on the page', toast(t));
+  ok(t.ui().result && t.ui().result.checks.length === 3 && Math.abs(t.ui().result.checks[0].diff) < 1e-3 && Math.abs(t.ui().result.checks[1].diff) < 1e-3, 'with the same drift and tilt');
+  t.frame(); ok(t.errors.length === 0, 'and draws it', t.errors.join('|'));
+  t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="floater:beam"]'); t.click('#modelS [data-xs]');
+  ok(t.ex().opt.floater === 'beam' && t.cfg().mats.length === 4, 'a tap on Beam brings the frame back');
   // a column held fast: the checks of a floating body step aside, and it still solves
   t.cfg().sup['Centre column'] = 'fix'; t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'with the centre column held it solves', toast(t));
   ok(t.ui().result && t.ui().result.checks.length === 0 && Math.abs(t.ui().result.U[t.ex().hull.at['c0:4'] * 6 + 1]) < 1e-12, 'and the column stays where it is');

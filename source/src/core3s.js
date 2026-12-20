@@ -429,6 +429,7 @@ var FEMS = (function () {
     }
     for (i = 0; i < nLines(model); i++) {
       var l = model.lines[i]; if (lineFault(model, l)) continue;
+      if (l.inside) continue;   // a link inside a closed part, such as the ring of a bulkhead in a hull of plates, is not drawn
       if (l.kind === 'beam') {
         var s = l.sec;
         if (s.kind === 'box') tubeOf(l, i, [[s.b / 2, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [s.b / 2, -s.h / 2]], 0);
