@@ -408,16 +408,20 @@ var FEMS = (function () {
      Gives { nv, V (the points, 3 each), node (the node each point rides on), quad (4 points each, anticlockwise from outside),
      ql (the line part of each face, or -1 - point number), kind (0 beam or rod, 1 link, 2 spring, 3 mass, 4 leg, per face),
      end (0 or 1: which end of its part a point sits on), wy, wz (where on the section's wall a beam's point sits) }.
-     thin: the half width of sticks, legs and blocks, in metres (they have no size of their own). */
+     thin: the half width of sticks, legs and blocks, in metres (they have no size of their own).
+     A beam may say how its body is drawn past its two nodes, where it runs on into another part: draw { a, b } lengthens it by so many
+     metres beyond each end, and { va, vb } shorten that by so much for each metre a point sits off the middle of the section, which
+     cuts the end to a point as where three boxes meet. This changes the picture only. */
   function partSkin(model, thin) {
     var X = model.X, nd = dims(model).nd, V = [], node = [], end = [], wy = [], wz = [], quad = [], ql = [], kind = [], NS = 12, i, k;
     function pt(n, off, e, y, z) { V.push(X[3 * n] + off[0], X[3 * n + 1] + off[1], X[3 * n + 2] + off[2]); node.push(n); end.push(e); wy.push(y || 0); wz.push(z || 0); return node.length - 1; }
     function tubeOf(l, i, ring, kd) {   // ring: [[y, z], ...] round the section, anticlockwise seen from end b
       var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]); if (!(L > 0)) return;
-      var R = beams().rotOf([d[0] / L, d[1] / L, d[2] / L], l.up || [0, 0, 1]), A = [], Bv = [], q;
+      var R = beams().rotOf([d[0] / L, d[1] / L, d[2] / L], l.up || [0, 0, 1]), A = [], Bv = [], q, dr = l.draw;
       for (q = 0; q < ring.length; q++) {
         var y = ring[q][0], z = ring[q][1], off = [R[3] * y + R[6] * z, R[4] * y + R[7] * z, R[5] * y + R[8] * z];
-        A.push(pt(l.a, off, 0, y, z)); Bv.push(pt(l.b, off, 1, y, z));
+        var ea = dr ? (Number(dr.a) || 0) - (Number(dr.va) || 0) * Math.abs(y) : 0, eb = dr ? (Number(dr.b) || 0) - (Number(dr.vb) || 0) * Math.abs(y) : 0;
+        A.push(pt(l.a, [off[0] - ea * d[0] / L, off[1] - ea * d[1] / L, off[2] - ea * d[2] / L], 0, y, z)); Bv.push(pt(l.b, [off[0] + eb * d[0] / L, off[1] + eb * d[1] / L, off[2] + eb * d[2] / L], 1, y, z));
       }
       for (q = 0; q < ring.length; q++) { var r = (q + 1) % ring.length; quad.push(A[q], A[r], Bv[r], Bv[q]); ql.push(i); kind.push(kd); }
     }
@@ -432,7 +436,7 @@ var FEMS = (function () {
       if (l.inside) continue;   // a link inside a closed part, such as the ring of a bulkhead in a hull of plates, is not drawn
       if (l.kind === 'beam') {
         var s = l.sec;
-        if (s.kind === 'box') tubeOf(l, i, [[s.b / 2, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [s.b / 2, -s.h / 2]], 0);
+        if (s.kind === 'box') tubeOf(l, i, l.draw && (l.draw.va || l.draw.vb) ? [[s.b / 2, s.h / 2], [0, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [0, -s.h / 2], [s.b / 2, -s.h / 2]] : [[s.b / 2, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [s.b / 2, -s.h / 2]], 0);
         else tubeOf(l, i, round(s.kind === 'tube' ? s.D / 2 : Math.sqrt(s.A / Math.PI), NS), 0);
       }
       else if (l.kind === 'rod') tubeOf(l, i, round(Math.max(thin, Math.sqrt(Number(l.A) / Math.PI)), 8), 0);

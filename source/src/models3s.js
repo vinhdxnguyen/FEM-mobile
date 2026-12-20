@@ -644,9 +644,17 @@ var FEMSX = (function (F, H) {
       if (!off || !(off[0] || off[1] || off[2])) return ids[n];
       var q = fl.nodes[n], m = F.addNode(model, [q.x + off[0], q.y + off[1], q.z + off[2]]); model.lines.push({ kind: 'link', a: ids[n], b: m, k: kLink }); return m;
     }
+    var first = {}, last = {};
+    fl.elems.forEach(function (e) { if (!first[e.member]) first[e.member] = e; last[e.member] = e; });
     fl.elems.forEach(function (e) {
       var sc = fl.secs[e.sec], E = sc.E || fl.E, G = sc.G || fl.G, a = end(e.a, e.ra), b = end(e.b, e.rb), mem = fl.members[e.member], run = runs[mem.name] || (runs[mem.name] = []);
-      if (!skin || mem.type === 'strut') model.lines.push({ kind: 'beam', a: a, b: b, sec: sc, E: E, nu: E / (2 * G) - 1, rho: sc.rho || fl.rho, up: e.vref });
+      if (!skin || mem.type === 'strut') {
+        var ln = { kind: 'beam', a: a, b: b, sec: sc, E: E, nu: E / (2 * G) - 1, rho: sc.rho || fl.rho, up: e.vref };
+        /* the picture: a pontoon runs on to the middle of the column at each end, and the three meet in a point at the centre; a strut runs a little way into its columns */
+        if (mem.type === 'pon') { if (e === first[mem.id]) ln.draw = { a: Math.hypot(e.ra[0], e.ra[1]), va: 1 / Math.sqrt(3) }; if (e === last[mem.id]) ln.draw = Object.assign(ln.draw || {}, { b: Math.hypot(e.rb[0], e.rb[1]) }); }
+        else if (mem.type === 'strut') ln.draw = { a: e === first[mem.id] ? 0.5 : 0, b: e === last[mem.id] ? 0.5 : 0 };
+        model.lines.push(ln);
+      }
       if (!run.length) run.push(a); run.push(b);
       if (mem.type === 'pon') { var X = model.X, l = Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]); lenP += l; share[a] = (share[a] || 0) + l / 2; share[b] = (share[b] || 0) + l / 2; }
     });

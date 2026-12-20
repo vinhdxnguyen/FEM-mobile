@@ -63,6 +63,33 @@ const modes = {}, drops = {};
   ['plates', 'solid'].forEach((k) => ok(modes[k + lv] && modes['beam' + lv] && modes[k + lv].slice(0, 6).every((f, i) => Math.abs(f - modes['beam' + lv][i]) < 0.03 * modes['beam' + lv][i]), 'level ' + lv + ': the six slow modes on ' + k + ' are those on beams, within 3 %', (modes[k + lv] || []).slice(0, 6).map((f) => f.toFixed(4)).join(' ')));
 });
 
+// ---------- 3b. the picture of the hull of beams: one body, with no gap between a pontoon and its columns ----------
+[0, 1, 2].forEach((lv) => {
+  const G = B3.GEO, m = X.build('hull', lv, { hull: 'beam' }).model, sk = F.partSkin(m, 0.1), tag = 'beams, level ' + lv + ': ';
+  const pon = m.lines.map((l, i) => (l.kind === 'beam' && l.sec.kind === 'box' ? i : -1)).filter((i) => i >= 0), isPon = new Set(pon), pts = new Set();
+  for (let q = 0; q < sk.ql.length; q++) if (isPon.has(sk.ql[q])) for (let k = 0; k < 4; k++) pts.add(sk.quad[4 * q + k]);
+  let rMin = 1e9, rMax = 0, cut = 0, flat = 0, zLo = 1e9, zHi = -1e9;
+  pts.forEach((v) => {
+    const x = sk.V[3 * v], y = sk.V[3 * v + 1], z = sk.V[3 * v + 2], r = Math.hypot(x, y);
+    rMin = Math.min(rMin, r); rMax = Math.max(rMax, r); zLo = Math.min(zLo, z); zHi = Math.max(zHi, z);
+    if (Math.abs(r - G.pb / Math.sqrt(3)) < 1e-4) cut++;                 // a corner where two pontoons meet, 7.22 m out
+    if (Math.abs(r - Math.hypot(G.R, G.pb / 2)) < 1e-4) flat++;          // a corner of the flat end at the middle of an outer column
+  });
+  ok(rMin < 1e-4, tag + 'the three pontoons are drawn to the middle of the centre column', rMin);
+  ok(cut === 12 && flat === 12, tag + 'they meet each other along three corners, and each ends flat on the middle of its outer column', cut + ' ' + flat);
+  ok(Math.abs(rMax - Math.hypot(G.R, G.pb / 2)) < 1e-4 && Math.abs(zLo - G.zk) < 1e-4 && Math.abs(zHi - (G.zp + G.ph / 2)) < 1e-4, tag + 'and they reach no further out, up or down than the hull does', rMax + ' ' + zLo + ' ' + zHi);
+  const drawn = m.lines.filter((l) => l.draw), struts = drawn.filter((l) => l.sec.kind !== 'box');
+  ok(drawn.length - struts.length === (pon.length === 3 ? 3 : 6) && struts.every((l) => (l.draw.a || 0) <= 0.5 && (l.draw.b || 0) <= 0.5), tag + 'only the end of a pontoon or of a strut is drawn past its node', drawn.length + ' ' + struts.length);
+  for (let v = 0; v < sk.nv; v++) if (!isFinite(sk.V[3 * v]) || !isFinite(sk.V[3 * v + 1]) || !isFinite(sk.V[3 * v + 2])) { ok(false, tag + 'every point of the picture has a place'); break; }
+});
+{
+  /* the picture alone changed: the model of beams solves to the same numbers with and without it */
+  const ex = X.build('hull', 1, { hull: 'beam' }), cfg = X.defaults(ex), r1 = X.run(ex, cfg); ex.model.lines.forEach((l) => { delete l.draw; });
+  const r2 = X.run(ex, cfg); let d = 0; for (let i = 0; i < r1.U.length; i++) d = Math.max(d, Math.abs(r1.U[i] - r2.U[i]));
+  ok(r1.ok && r2.ok && d === 0, 'how a beam is drawn changes no number of the answer', d);
+  ['plates', 'solid'].forEach((k) => ok(X.build('hull', 0, { hull: k }).model.lines.every((l) => !l.draw || l.sec.kind !== 'box'), 'as ' + k + ' the pontoons are walls, and no beam is drawn in their place'));
+}
+
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
