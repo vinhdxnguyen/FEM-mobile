@@ -554,15 +554,15 @@ var FEMSX = (function (F, H) {
   /* 8. Wind turbine: the rotor grown to blades of 117 m, on a shaft at the top of a steel tower, with the nacelle as a mass.
      Each part has its own kind of element: plates for the blades, solid cells for the hub, a beam for the shaft, and beams or solid
      cells for the tower, as chosen. The tower stands on the z axis, the hub sits upwind of it, and the wind blows along y. */
-  var TURBINE = { sL: 5.85, sc: 2.4, H: 130, D0: 10, D1: 6.5, t0: 0.06, t1: 0.03, over: 12, mass: 630.888e3, wall: 0.026, fit: 0.08, shaft: [3, 0.1], push: 2e3, hub: { Rh: 1.92, D: 5.5, Lt: 2.05 }, hubMass: 190e3 };   // scales of the blade's span and section; the tower's height, width and wall at the foot and at the top; from the tower's axis to the middle of the hub; the nacelle without its hub (kg); walls of the blades and of the root fittings; the shaft's width and wall; the push on each tip (N); the hub (m): from its axis to a side, its length along the axis, the length of a root fitting; the hub with its three root fittings (kg)
+  var TURBINE = { sL: 5.85, sc: 2.4, H: 129.582, rise: 5.418, D0: 10, D1: 6.5, t0: 0.06, t1: 0.03, over: 11.35, mass: 630.888e3, wall: 0.026, fit: 0.08, shaft: [3, 0.1], push: 2e3, hub: { Rh: 1.92, D: 5.5, Lt: 2.05 }, hubMass: 190e3 };   // scales of the blade's span and section; the tower's height, the hub's height over its top, the tower's width and wall at the foot and at the top; from the tower's axis to the middle of the hub; the nacelle without its hub (kg); walls of the blades and of the root fittings; the shaft's width and wall; the push on each tip (N); the hub (m): from its axis to a side, its length along the axis, the length of a root fitting; the hub with its three root fittings (kg)
   function towerAt(z) { var T = TURBINE, a = z / T.H; return { D: T.D0 + (T.D1 - T.D0) * a, t: T.t0 + (T.t1 - T.t0) * a }; }
   /* the tube of the tower at height z, for a wall k times the one drawn: the wall keeps its middle line */
   function towerSec(z, k) { var w = towerAt(z); return B3.tube(w.D - w.t + w.t * k, w.t * k); }
   /* Beam theory for the tower, a tube whose width and wall change evenly from foot to top, built in at the foot:
-     how far the top moves under a force P across it there, by bending and by shear. */
+     how far the top moves under a force P across it at the height of the hub, T.rise above the top, by bending and by shear. */
   function towerTop(P, m, k) {
     var T = TURBINE, N = 400, G = m.E / (2 * (1 + m.nu)), sum = 0, i;
-    for (i = 0; i < N; i++) { var z = T.H * (i + 0.5) / N, sc = towerSec(z, k), arm = T.H - z; sum += (arm * arm / (m.E * sc.Iy) + 1 / (G * sc.Asz)) * T.H / N; }
+    for (i = 0; i < N; i++) { var z = T.H * (i + 0.5) / N, sc = towerSec(z, k), arm = T.H - z; sum += (arm * (arm + T.rise) / (m.E * sc.Iy) + 1 / (G * sc.Asz)) * T.H / N; }
     return P * sum;
   }
   /* The floater of the 3D floater screen as parts of a shell model: its nodes are added to the model, its members become beams with
@@ -781,8 +781,8 @@ var FEMSX = (function (F, H) {
     [1, 2, 3].forEach(function (c) { springs.push({ n: at['c' + c + ':2'], k: [AFLOAT.moor, AFLOAT.moor, 0, 0, 0, 0] }); });
     return { fl: fl, at: at, runs: runs, share: share, springs: springs, top: at['c0:6'], joints: joints, skin: skin || null };
   }
-  add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a solid hub, a nacelle, a steel tower of 130 m and a floater, each part in its own kind of element', function (level, opt) {
-    var T = TURBINE, solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + z0], pf: IEA15, hub: T.hub }, M = new Mesh('shell'), R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o, k, i, j, t;
+  add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a solid hub, a nacelle, a steel tower of 129.6 m and a floater, each part in its own kind of element', function (level, opt) {
+    var T = TURBINE, solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + T.rise + z0], pf: IEA15, hub: T.hub }, M = new Mesh('shell'), R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o, k, i, j, t;
     var mats = [Object.assign({ name: 'Skin', t: T.wall }, GLASS), Object.assign({ name: 'Web', t: T.wall }, GLASS), Object.assign({ name: 'Root fitting', t: T.fit }, STEEL)];
     mats.push(Object.assign({ name: 'Tower wall at the foot', t: T.t0 }, STEEL)); if (solid) mats[3].fixed = true;   // the cells are drawn with their wall, so it is not typed; the steel is the same entry both ways
     var sconn = R.sconn.slice(), sblocks = R.sblocks.slice(), nHub = sconn.length / 8, ringTop = [], ringFoot = [], footAll = [];
@@ -842,7 +842,10 @@ var FEMSX = (function (F, H) {
       top = line[nb];
     }
     var jtHub = F.joint(model, hubC, rear, KL), jtTop = solid ? F.joint(model, top, ringTop, KL) : null;
-    model.lines.push({ kind: 'beam', a: hubC, b: top, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: 0, up: [0, 0, 1] });   // its mass is in the nacelle's
+    /* the shaft runs level from the hub to a post over the top of the tower, which holds it at the height of the hub; their mass is in the nacelle's */
+    var post = F.addNode(model, [0, 0, T.H + T.rise + z0]);
+    model.lines.push({ kind: 'beam', a: hubC, b: post, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: 0, up: [0, 0, 1] });
+    model.lines.push({ kind: 'beam', a: post, b: top, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: 0, up: [1, 0, 0] });
     model.points = [{ n: top, m: T.mass }];
     var regions = [], tips = [], jtFoot = null, ballast = 0, fair = [], wl = [];
     if (hull) {
@@ -896,7 +899,7 @@ var FEMSX = (function (F, H) {
     }
     function tipsMove(res) { var mv = 0; tips.forEach(function (q) { mv += res.U[q * 6 + 1]; }); return mv / tips.length - res.U[hubC * 6 + 1]; }
     var common = { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, top: top, hub: hubC, joints: [jtHub, jtTop, jtFoot], hull: hull, ballast: ballast };
-    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. The hub is solid cells, a three-sided block 7.9 m across that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. The shaft is a beam from the hub to the top of the tower, where the nacelle sits as a mass of 631 t. The tower is a steel tube of 130 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
+    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. The hub is solid cells, a three-sided block 7.9 m across that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. The shaft is a beam from the hub to a post over the top of the tower, which holds the hub 5.4 m above it and 11.35 m upwind, and the nacelle sits on the top as a mass of 631 t. The tower is a steel tube of 129.6 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
     var simple = ' It is a simple turbine, not a real one: the blades are hollow shells of one glass laminate without the stiff carbon spar of a real blade, so they bend more and swing slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
     if (hull) return Object.assign(common, { afloat: lift,
       def: { sup: {}, loads: push.concat(wind), g: 0 },
@@ -907,7 +910,7 @@ var FEMSX = (function (F, H) {
         var drift = 0; fair.forEach(function (q) { drift += res.U[q * 6 + 1] / 3; });
         var X = model.X, a = wl[2], b = wl[3], arm = X[3 * a + 1] - X[3 * b + 1], ko = B3.waterSpring(1, AFLOAT.rhoW);
         out.push({ label: 'Drift of the floater along the wind', fe: drift, ref: 3 * P / (3 * AFLOAT.moor), unit: 'mm' });
-        out.push({ label: 'Tilt of the floater: rise of the upwind outer column over the downwind one', fe: res.U[b * 6 + 2] - res.U[a * 6 + 2], ref: 6 * P * (T.H + z0 - GEO.colz[2]) / (ko * arm), unit: 'mm' });
+        out.push({ label: 'Tilt of the floater: rise of the upwind outer column over the downwind one', fe: res.U[b * 6 + 2] - res.U[a * 6 + 2], ref: 6 * P * (T.H + T.rise + z0 - GEO.colz[2]) / (ko * arm), unit: 'mm' });
         out.push({ label: 'Movement of the blade tips against the hub', fe: tipsMove(res), ref: bladeBeam(P, cfg.mats[0], cfg.mats[1], G), unit: 'mm' });
         return out;
       } });

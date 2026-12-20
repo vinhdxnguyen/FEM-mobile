@@ -7,7 +7,7 @@ let pass = 0, fail = 0;
 function ok(c, name, extra) { if (c) pass++; else { fail++; console.log('FAIL', name, extra === undefined ? '' : extra); } }
 function near(a, b, rel, name) { ok(Math.abs(a - b) <= rel * Math.abs(b) + 1e-12, name, 'got ' + a + ' want ' + b); }
 async function until(f) { for (let i = 0; i < 3000; i++) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; }
-const HT = 130, STEEL_RHO = 7850, SHELLS = [744, 3456, 6432], HUB = [24, 192, 450], TOWER = [384, 960, 1920], BEAMS = [8, 16, 24];
+const HT = 129.582, HUB_UP = 5.418, STEEL_RHO = 7850, SHELLS = [744, 3456, 6432], HUB = [24, 192, 450], TOWER = [384, 960, 1920], BEAMS = [8, 16, 24];
 
 // ---------- 1. the list knows the parts ----------
 {
@@ -47,9 +47,11 @@ function towerVolume() { let v = 0; const N = 2000; for (let i = 0; i < N; i++) 
 [0, 1, 2].forEach((lv) => ['beam', 'solid'].forEach((tw) => {
   const ex = X.build('turbine', lv, { tower: tw, floater: 'none' }), m = ex.model, tag = tw + ' tower, level ' + lv + ': ', solid = tw === 'solid';
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
-  ok(m.kind === 'shell' && m.conn.length / 4 === SHELLS[lv] && F.nSolids(m) === HUB[lv] + (solid ? TOWER[lv] : 0) && beams === (solid ? 1 : BEAMS[lv] + 1), tag + 'plates, solid cells and beams are counted as planned', m.conn.length / 4 + ' ' + F.nSolids(m) + ' ' + beams);
+  ok(m.kind === 'shell' && m.conn.length / 4 === SHELLS[lv] && F.nSolids(m) === HUB[lv] + (solid ? TOWER[lv] : 0) && beams === (solid ? 2 : BEAMS[lv] + 2), tag + 'plates, solid cells and beams are counted as planned', m.conn.length / 4 + ' ' + F.nSolids(m) + ' ' + beams);
   ok(ex.mats.length === 4 && !!ex.mats[3].fixed === solid && m.points.length === 1 && m.points[0].n === ex.top && m.points[0].m === 630.888e3, tag + 'the nacelle is one mass at the top of the tower, as heavy as that of the reference turbine without its hub');
-  near(m.X[3 * ex.top + 2], HT, 1e-12, tag + 'the tower is 130 m high');
+  near(m.X[3 * ex.top + 2], HT, 1e-12, tag + 'the tower is 129.6 m high, from 15 m to 144.582 m on the floater as in the report of the floater');
+  near(m.X[3 * ex.hub + 2], HT + HUB_UP, 1e-12, tag + 'and the hub stands 5.418 m above its top: at 150 m on the floater, the height of the reference turbine\'s hub');
+  ok(Math.abs(m.X[3 * ex.hub + 1] + 11.35 - 2.75) < 1e-9, tag + 'its middle 11.35 m upwind of the tower, its back face 2.75 m behind that', m.X[3 * ex.hub + 1]);
   // every cell is the right way round; the cells of the tower hold the steel of the round tube
   let bad = 0, vt = 0; const sc = m.solids.conn, em = m.solids.emat;
   for (let e = 0; e < sc.length / 8; e++) {
@@ -86,12 +88,12 @@ const tolTop = { beam: [0.02, 0.01, 0.01], solid: [0.025, 0.015, 0.015] }, tolTi
   runs[tw + lv] = { top: r.checks[0].fe, tip: r.checks[1].fe };
   ok(Math.abs(r.checks[0].diff) < tolTop[tw][lv], tag + 'the tower top moves as beam theory says', (r.checks[0].diff * 100).toFixed(2) + ' %');
   ok(Math.abs(r.checks[1].diff) < tolTip[lv] && r.checks[1].diff > 0, tag + 'the tips move as beam theory says, a little more for the give of the hub', (r.checks[1].diff * 100).toFixed(2) + ' %');
-  // the foot carries the thrust and its moment: 3 forces of 2 kN at 130 m above it
+  // the foot carries the thrust and its moment: 3 forces of 2 kN at the height of the hub, 135 m above it
   let fy = 0, mx = 0, my = 0, mz = 0; const nn = m.X.length / 3;
   for (let i = 0; i < nn; i++) { const x = m.X[3 * i], y = m.X[3 * i + 1], z = m.X[3 * i + 2], f = [r.R[6 * i], r.R[6 * i + 1], r.R[6 * i + 2]]; fy += f[1]; mx += y * f[2] - z * f[1] + r.R[6 * i + 3]; my += z * f[0] - x * f[2] + r.R[6 * i + 4]; mz += x * f[1] - y * f[0] + r.R[6 * i + 5]; }
   near(fy, -6000, 1e-4, tag + 'the foot carries the thrust');
-  near(mx, 6000 * HT, 1e-4, tag + 'and the whole moment of the thrust about the foot');
-  ok(Math.abs(my) < 1e-4 * 6000 * HT && Math.abs(mz) < 1e-4 * 6000 * HT, tag + 'with no moment about the other two axes', my + ' ' + mz);
+  near(mx, 6000 * (HT + HUB_UP), 1e-4, tag + 'and the whole moment of the thrust about the foot');
+  ok(Math.abs(my) < 1e-4 * 6000 * (HT + HUB_UP) && Math.abs(mz) < 1e-4 * 6000 * (HT + HUB_UP), tag + 'with no moment about the other two axes', my + ' ' + mz);
   ok(r.solid6 && r.maxVm > 0 && isFinite(r.maxVm), tag + 'the solid cells have their stresses');
 }));
 [0, 1, 2].forEach((lv) => { const a = runs['beam' + lv], b = runs['solid' + lv]; if (!a || !b) return; near(b.top, a.top, 0.02, 'level ' + lv + ': the tower top moves alike with beams and with solid cells'); near(b.tip, a.tip, 2e-3, 'level ' + lv + ': and so do the blade tips'); });
@@ -118,7 +120,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   if (lv === 2 && tw === 'solid') return;   // the fine solid tower afloat adds nothing to these checks but time
   const ex = X.build('turbine', lv, { tower: tw, floater: 'beam' }), cfg = X.defaults(ex), m = ex.model, tag = 'afloat, ' + tw + ' tower, level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv];
   const beams = m.lines.filter((l) => l.kind === 'beam').length, hullBeams = 4 * 6 + 3 * nP + 3 * nS;
-  ok(beams === hullBeams + 1 + (tw === 'solid' ? 0 : BEAMS[lv]), tag + 'four columns, three pontoons and three struts as beams under the tower', beams);
+  ok(beams === hullBeams + 2 + (tw === 'solid' ? 0 : BEAMS[lv]), tag + 'four columns, three pontoons and three struts as beams under the tower', beams);
   ok(!ex.regions.some((r) => r.name === 'Tower foot') && Object.keys(cfg.sup).length === 0 && ex.regions.filter((r) => /column|Pontoon/.test(r.name)).length === 7, tag + 'nothing is held fast, and columns and pontoons can be loaded');
   const springs = m.points.filter((p) => p.k), water = springs.filter((p) => p.k[2] > 0), moor = springs.filter((p) => p.k[0] > 0);
   let kz = 0; water.forEach((p) => { kz += p.k[2]; });
@@ -167,7 +169,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   ok(np > 0 && free === 0 && many === 2 * [24, 24, 48][lv] + 3 * (2 * [1, 1, 2][lv] + 2 * [3, 4, 6][lv]) + 3 * ([24, 24, 48][lv] + 2 * [3, 4, 6][lv]), tag + 'its mesh is one closed body, and three plates meet only on the walls of the columns and along the three bulkheads', free + ' ' + many);
   ok(cfg.mats.length === 5 && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].t === 0.05 && cfg.mats[4].E === ex.hull.fl.E && ex.hull.fl.secs[0].t === 0.05, tag + 'its wall is the 50 mm steel of the frame, a material of its own');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
-  ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP - 1), tag + 'only the struts of the floater are beams, and every node of the frame but the first and the last of each pontoon holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
+  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP - 1), tag + 'only the struts of the floater are beams, and every node of the frame but the first and the last of each pontoon holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
   ok(ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true && m.lines[q].kind === 'link')) && ex.regions.filter((r) => /column|Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length > 0), tag + 'the bulkheads stay out of the picture, and columns and pontoons are faces to load');
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
@@ -209,7 +211,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   near(vol, 532, 0.02, tag + 'about 532 cubic metres of steel in its wall, whatever the mesh');
   ok(m.solids.mat.length === 3 && m.solids.mat[2].name === 'Floater' && m.solids.mat[2].E === ex.hull.fl.E && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].fixed === true, tag + 'its steel is the frame\'s, and its wall is not typed');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
-  ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP + 1) && ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true)), tag + 'only the struts of the floater are beams, and every node of the frame holds both layers of a ring', beams + ' ' + ex.hull.joints.length);
+  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP + 1) && ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true)), tag + 'only the struts of the floater are beams, and every node of the frame holds both layers of a ring', beams + ' ' + ex.hull.joints.length);
   ok(ex.regions.filter((r) => /column|Pontoon/.test(r.name)).length === 7 && ex.regions.filter((r) => /column/.test(r.name)).every((r) => r.line && r.sup.length === 1), tag + 'columns and pontoons are loaded and held at their bulkheads');
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
@@ -248,10 +250,10 @@ function modes(tw, lv, want) {
   ok(s6.ok && s6.settled && s6.rounds <= 25 && s10.settled && s10.rounds <= 25, 'and with the tower as solid cells, whose thin cells set the first shift far too high', s6.rounds + ' ' + s10.rounds);
   ok(s6.f.every((f, i) => Math.abs(f - s10.f[i]) < 1e-4 * s10.f[i]), 'six modes asked for are the first six of ten', s6.f.join(' ') + ' | ' + s10.f.join(' '));
   ok(b6.f.every((f, i) => Math.abs(f - s6.f[i]) < 0.01 * f), 'beams and solid cells give the same frequencies within 1 %', b6.f.join(' ') + ' | ' + s6.f.join(' '));
-  ok(Math.abs(b6.f[2] - b6.f[0]) < 0.02 * b6.f[0] && b6.f[3] > 1.5 * b6.f[0], 'the first three modes are the three blades flapping, the tower follows well above', b6.f.join(' '));
+  ok(Math.abs(b6.f[2] - b6.f[0]) < 0.03 * b6.f[0] && b6.f[3] > 1.4 * b6.f[0], 'the first three modes are the three blades flapping, the tower follows well above', b6.f.join(' '));
   const s20 = modes('solid', 0, 20), fl = (() => { const ex = X.build('turbine', 0, { tower: 'solid', floater: 'none' }), md = X.runModes(ex, X.defaults(ex), 20); return md.ok ? md.modes.filter((q) => q.rigid).length : -1; })();
   ok(s20.settled && s10.f.every((f, i) => Math.abs(f - s20.f[i]) < 1e-4 * f) && fl === 0, 'twenty modes begin with the same ten, and none is taken for a free movement of the whole', s20.rounds + ' ' + fl);
-  ok(b1.settled && s1.settled && Math.abs(b1.f[0] - 0.153) < 0.003 && Math.abs(b1.f[3] - 0.251) < 0.006 && Math.abs(s1.f[3] - b1.f[3]) < 0.003, 'on the normal mesh: blades at 0.15 Hz, the tower with its rotor at 0.25 Hz', b1.f.join(' ') + ' | ' + s1.f.join(' '));
+  ok(b1.settled && s1.settled && Math.abs(b1.f[0] - 0.153) < 0.003 && Math.abs(b1.f[3] - 0.245) < 0.006 && Math.abs(s1.f[3] - b1.f[3]) < 0.003, 'on the normal mesh: blades at 0.15 Hz, the tower with its rotor near 0.25 Hz', b1.f.join(' ') + ' | ' + s1.f.join(' '));
 }
 
 // ---------- 6. on the page ----------
@@ -261,7 +263,7 @@ function modes(tw, lv, want) {
   let t = H.open({ hash: '#turbine' }); await t.wait(10); t.frame();
   ok(t.ex().id === 'turbine' && t.ex().title === 'Wind turbine' && t.ex().opt.tower === 'beam' && t.ex().opt.floater === 'beam' && t.errors.length === 0, 'the page opens on the turbine from its link, afloat, with the tower as beams', t.errors.join('|'));
   t.click('#bSExamples'); await t.wait(10);
-  ok(/68 beams/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')), 'the mesh line counts the beams of the floater and its springs', t.text('meshSInfo'));
+  ok(/69 beams/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')), 'the mesh line counts the beams of the floater and its springs', t.text('meshSInfo'));
   // own weight on the page: the weight is added where the run is worked out, the push of the water comes with it
   const keep = JSON.parse(JSON.stringify(t.cfg().loads));
   t.cfg().g = 1; t.cfg().loads.forEach((l) => { l.v = 0; }); t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'afloat under its own weight alone it solves on the page', toast(t));
@@ -273,7 +275,7 @@ function modes(tw, lv, want) {
   ok(t.ex().opt.floater === 'none' && t.cfg().sup['Tower foot'] === 'fix', 'a tap on None takes the floater away and holds the foot of the tower');
   const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
   ok(!parts(t).hidden && rows.join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass,Tower:Beam*/Solid cells,Floater:Beam/Plates/Solid cells/None*', 'the sheet lists the parts, each with its kind of element, and the choice for the tower', rows.join());
-  ok(/3,456 shell elements/.test(t.text('meshSInfo')) && /17 beams/.test(t.text('meshSInfo')) && /192 solid cells/.test(t.text('meshSInfo')) && /1 mass/.test(t.text('meshSInfo')), 'the mesh line counts plates, beams, solid cells and the mass', t.text('meshSInfo'));
+  ok(/3,456 shell elements/.test(t.text('meshSInfo')) && /18 beams/.test(t.text('meshSInfo')) && /192 solid cells/.test(t.text('meshSInfo')) && /1 mass/.test(t.text('meshSInfo')), 'the mesh line counts plates, beams, solid cells and the mass', t.text('meshSInfo'));
   ok(t.doc.querySelectorAll('#matS [data-mat^="t"]').length === 4 && /Tower wall at the foot/.test(t.doc.getElementById('matS').textContent), 'the wall of the tower can be typed');
   t.click('#modelS [data-xs]');
   t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'it solves on the page');
@@ -285,7 +287,7 @@ function modes(tw, lv, want) {
   // the tower as solid cells: the model is built again, the result follows, the choice is kept
   t.click('#bSExamples'); await t.wait(10);
   t.click('#partsS [data-po="tower:solid"]');
-  ok(t.ex().opt.tower === 'solid' && t.S().opt.turbine.tower === 'solid' && /1,152 solid cells/.test(t.text('meshSInfo')) && /1 beam,/.test(t.text('meshSInfo')), 'a tap on Solid cells builds the tower in cells', t.text('meshSInfo'));
+  ok(t.ex().opt.tower === 'solid' && t.S().opt.turbine.tower === 'solid' && /1,152 solid cells/.test(t.text('meshSInfo')) && /2 beams,/.test(t.text('meshSInfo')), 'a tap on Solid cells builds the tower in cells', t.text('meshSInfo'));
   ok(parts(t).querySelector('[data-po^="tower"].on').textContent === 'Solid cells' && t.doc.querySelectorAll('#matS [data-mat^="t"]').length === 3 && t.cfg().mats.length === 4, 'the button shows it, and the wall of the tower is no longer typed');
   ok(await until(() => !!t.ui().result && !t.api().busy()), 'the result on show is worked out again');
   r = t.ui().result; t.click('#modelS [data-xs]'); t.frame();
@@ -295,7 +297,7 @@ function modes(tw, lv, want) {
   t.click('#detailsS [data-xs]');
   t.api().level(0); await until(() => !!t.ui().result && !t.api().busy());
   ok(t.ex().opt.tower === 'solid' && t.ex().level === 0 && t.ex().model.solids.conn.length / 8 === 24 + 384, 'another mesh keeps the choice');
-  ok(t.api().modes(6) === true && t.ui().mode === 'modes' && Math.abs(t.ui().modes.list[0].f - 0.151) < 0.003 && Math.abs(t.ui().modes.list[3].f - 0.251) < 0.006, 'Modes gives the flapping blades and the tower', toast(t) + ' ' + (t.ui().modes ? t.ui().modes.list.map((q) => q.f.toFixed(3)).join(' ') : ''));
+  ok(t.api().modes(6) === true && t.ui().mode === 'modes' && Math.abs(t.ui().modes.list[0].f - 0.151) < 0.003 && Math.abs(t.ui().modes.list[3].f - 0.245) < 0.006, 'Modes gives the flapping blades and the tower', toast(t) + ' ' + (t.ui().modes ? t.ui().modes.list.map((q) => q.f.toFixed(3)).join(' ') : ''));
   t.frame(); ok(t.errors.length === 0, 'and draws them', t.errors.join('|'));
   // the choice comes back with the page
   const store = {}; for (let i = 0; i < t.win.localStorage.length; i++) { const k = t.win.localStorage.key(i); store[k] = t.win.localStorage.getItem(k); }
@@ -303,7 +305,7 @@ function modes(tw, lv, want) {
   t = H.open({ hash: '#turbine', storage: store }); await t.wait(10); t.frame();
   ok(t.ex().opt.tower === 'solid' && t.ex().opt.floater === 'none' && t.errors.length === 0, 'the page comes back with the tower and the floater as they were left', t.errors.join('|'));
   t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="tower:beam"]');
-  ok(t.ex().opt.tower === 'beam' && t.ex().model.lines.filter((l) => l.kind === 'beam').length === 9 && toast(t) === '', 'and goes back to beams at a tap, with nothing lost and nothing said');
+  ok(t.ex().opt.tower === 'beam' && t.ex().model.lines.filter((l) => l.kind === 'beam').length === 10 && toast(t) === '', 'and goes back to beams at a tap, with nothing lost and nothing said');
   // a wall typed for the tower is kept while the tower is cells; a load on the beams has no place on the cells, and the page says so
   t.setInput('#matS [data-mat="t3"]', '80', 'change');
   t.cfg().loads.push({ r: 'Tower', k: 'f', v: 1e3, d: [0, 1, 0] }); t.api().changed(2);
