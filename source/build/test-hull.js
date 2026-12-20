@@ -202,6 +202,12 @@ const modes = {}, drops = {};
   ok(r.ok && r.maxVmSharp === true && r0.ok && r0.maxVmSharp === false, tag + 'with an outer column pushed down the largest stress sits on a node of such an element, next to its sharp point, and the result says so; with the push on the centre column it does not', r.maxVmSharp + ' ' + r0.maxVmSharp);
 });
 
+{
+  // the cells are laid on those plates, with the same twelve sharp elements: on the fine mesh the largest stress sits on one of them, and the result says so
+  const ex = X.build('hull', 2, { hull: 'solid' }), c = X.defaults(ex); c.sup['Centre column'] = 'fix'; c.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: [0, 0, -1] }]; const r = X.run(ex, c);
+  ok(ex.solidBlocks.filter((b) => b.sharp).length === 12 && r.ok && r.maxVmSharp === true, 'solid, level 2: the twelve sharp cells are marked, and a largest stress on one of them is named as such', r.maxVmSharp);
+}
+
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };

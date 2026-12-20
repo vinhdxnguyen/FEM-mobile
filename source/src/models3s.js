@@ -699,7 +699,7 @@ var FEMSX = (function (F, H) {
      nodes are tied together with stiff links to a point on the middle line, as a weld holds them: `ties` gives these, made into
      joints by floaterParts. The rings are the nodes of the cells at the rings of the plates, so the frame holds them as before. */
   function floaterBricks(M, fl, level, sconn, sblocks) {
-    var S = new Mesh('shell'), sk = floaterSkin(S, fl, level, 0), t = AFLOAT.wall, P = S.P, nm = P.length / 3, e0 = sconn.length / 8;
+    var S = new Mesh('shell'), sk = floaterSkin(S, fl, level, 0), t = AFLOAT.wall, P = S.P, e0 = sconn.length / 8;
     function pt(n) { return [P[3 * n], P[3 * n + 1], P[3 * n + 2]]; }
     function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
     function crs(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
@@ -739,7 +739,7 @@ var FEMSX = (function (F, H) {
       return M.node([x[0] + s * o[0], x[1] + s * o[1], x[2] + s * o[2]]);
     }
     S.blocks.forEach(function (b, bi) {
-      var ni = b.dim[0], nj = b.dim[1], w = ni + 1, sl = w * (nj + 1), nodes = new Int32Array(sl * 2), k, j, i, e;
+      var ni = b.dim[0], nj = b.dim[1], w = ni + 1, sl = w * (nj + 1), nodes = new Int32Array(sl * 2), k, j, i;
       for (k = 0; k < 2; k++) for (j = 0; j <= nj; j++) for (i = 0; i <= ni; i++) nodes[k * sl + j * w + i] = face(bi, b.nodes[j * w + i], k ? 1 : -1);
       var c0 = sconn.length / 8;
       for (j = 0; j < nj; j++) for (i = 0; i < ni; i++) { var a = j * w + i; sconn.push(nodes[a], nodes[a + 1], nodes[a + w + 1], nodes[a + w], nodes[sl + a], nodes[sl + a + 1], nodes[sl + a + w + 1], nodes[sl + a + w]); }
@@ -979,7 +979,7 @@ var FEMSX = (function (F, H) {
       [0, 1, 2, 3].forEach(function (c) { var r = c ? GEO.ro : GEO.rc, v = PI * r * r * draft; cols += v; Fv[hull.at['c' + c + ':0'] * 6 + 2] += gw * v; });
       Object.keys(hull.share).forEach(function (q) { Fv[+q * 6 + 2] += gw * (B3.hullVolume() - cols) * hull.share[q]; });
     }
-    var kind = plates ? 'plates of 50 mm steel, joined into one body and held in shape by a bulkhead at the levels of the frame' : cells ? 'solid cells, one through their 50 mm wall, laid on those plates and joined as they are' : 'beams, drawn as the tubes and boxes they stand for';
+    var kind = plates ? 'plates of 50 mm steel, joined into one body and held in shape by a bulkhead at the levels of the frame' : cells ? 'solid cells, one through their 50 mm wall, laid on the joined plates of the plates hull and joined as they are' : 'beams, drawn as the tubes and boxes they stand for';
     return { model: model, blocks: M.blocks, solidBlocks: cells ? sblocks : undefined, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, hull: hull, ballast: ballast, afloat: lift,
       def: { sup: {}, loads: [{ r: 'Centre column', k: 'f', v: 30e3, d: [0, 1, 0] }], g: 0 },
       text: 'The floater of the 3D floater example by itself, the hull the wind turbine stands on: four columns and three pontoons as ' + kind + ', and three struts as beams. ' + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons let it float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. A push on the centre column makes the hull drift on its mooring and tilt on its water springs, and the two checks are the balance of a body on springs. With the own weight on, the push of the water on the hull is a load too. The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough.',
@@ -1444,7 +1444,7 @@ var FEMSX = (function (F, H) {
       for (i = 0; i < nn; i++) if (res.solid6[6 * i] === res.solid6[6 * i]) { var sv6 = F.vonMises3(res.solid6.subarray(6 * i, 6 * i + 6)); if (sv6 > top) { top = sv6; topAt = i; } }
     }
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt;
-    if (topAt >= 0 && ex.kind === 'shell') res.maxVmSharp = ex.blocks.some(function (b) { return b.sharp && Array.prototype.indexOf.call(b.nodes, topAt) >= 0; });   // at or next to a sharp corner of the mesh: on a node of an element that runs out to one
+    if (topAt >= 0 && ex.kind === 'shell') res.maxVmSharp = ex.blocks.concat(ex.solidBlocks || []).some(function (b) { return b.sharp && Array.prototype.indexOf.call(b.nodes, topAt) >= 0; });   // at or next to a sharp corner of the mesh: on a node of an element that runs out to one
     res.field = fields(ex, cfg, res);
     if (F.hasParts(ex.model)) res.parts = { lines: F.lineForces(ex.model, res.U), points: F.pointForces(ex.model, res.U), joint: ex.joint ? F.jointForces(ex.model, res.U, ex.joint) : null };
     var pick = {
