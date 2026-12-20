@@ -139,11 +139,11 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
     for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4], key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
   }
   let free = 0, many = 0; cnt.forEach((v) => { if (v === 1) free++; if (v > 2) many++; });
-  ok(hullE === [1488, 2304, 6480][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
-  ok(free === 3 * np && many === 2 * [24, 24, 48][lv], tag + 'its mesh is closed but for the far ends of the pontoons, and three plates meet only round the centre column', free + ' ' + many);
+  ok(hullE === [1497, 2316, 6516][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
+  ok(free === 3 * np && many === 2 * [24, 24, 48][lv] + 3 * (2 * [1, 1, 2][lv] + 2 * [3, 4, 6][lv]), tag + 'its mesh is closed but for the far ends of the pontoons, and three plates meet only round the centre column and along its three bulkheads', free + ' ' + many);
   ok(cfg.mats.length === 5 && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].t === 0.05 && cfg.mats[4].E === ex.hull.fl.E && ex.hull.fl.secs[0].t === 0.05, tag + 'its wall is the 50 mm steel of the frame, a material of its own');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
-  ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP + 1), tag + 'only the struts of the floater are beams, and every node of the frame holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
+  ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * nP, tag + 'only the struts of the floater are beams, and every node of the frame but the first of each pontoon holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
   ok(ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true && m.lines[q].kind === 'link')) && ex.regions.filter((r) => /column|Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length > 0), tag + 'the bulkheads stay out of the picture, and columns and pontoons are faces to load');
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
@@ -156,8 +156,9 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   if (lv === 2 || tw === 'solid') return;
   // the hull of plates against the hull of beams: the centre column held, an outer column pushed down and sideways
   const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
-  near(drop(ex, [0, 0, -1]), drop(ref, [0, 0, -1]), 0.11, tag + 'an outer column pushed down sinks a little less than on the hull of beams, within 11 %');
-  near(drop(ex, [0, 1, 0]), drop(ref, [0, 1, 0]), 0.13, tag + 'and pushed sideways it gives way a little less than on the hull of beams, within 13 %');
+  const dn = drop(ex, [0, 0, -1]) / drop(ref, [0, 0, -1]), sd = drop(ex, [0, 1, 0]) / drop(ref, [0, 1, 0]);
+  ok(dn > 1.0 && dn < 1.12, tag + 'an outer column pushed down sinks a little more than on the hull of beams, within 12 %', dn.toFixed(4));
+  ok(sd > 1.0 && sd < 1.13, tag + 'and pushed sideways it gives way a little more than on the hull of beams, within 13 %', sd.toFixed(4));
   const md = X.runModes(ex, cfg, 10), mr = X.runModes(ref, X.defaults(ref), 10);
   ok(md.ok && mr.ok && md.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - mr.modes[i].f) < 0.02 * mr.modes[i].f), tag + 'its ten slowest modes are those of the hull of beams, within 2 %', md.ok ? md.modes.map((z) => z.f.toFixed(4)).join(' ') : md.error);
   if (lv > 0) return;

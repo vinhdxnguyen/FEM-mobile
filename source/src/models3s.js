@@ -600,16 +600,23 @@ var FEMSX = (function (F, H) {
       }
       [0, iD].forEach(function (rw) {   // the keel, level with the keel of the column, and the deck
         blocks[name].push(M.sheet(name, lin(n3), lin(nrad), function (s, r) {
-          var ix = Math.round(s * n3), rr = Math.round(r * nrad), n = walls[0].nodes[rw * (nc + 1) + (i0 + ix) % nc], u = edge(ix);
+          var ix = rw ? n3 - Math.round(s * n3) : Math.round(s * n3), rr = Math.round(r * nrad), n = walls[0].nodes[rw * (nc + 1) + (i0 + ix) % nc], u = edge(ix);   // the deck the other way round, so that both face outward
           if (rr === 0) return [P[3 * n], P[3 * n + 1], P[3 * n + 2]];
           return rr === nrad ? [u[0], u[1], zs[rw]] : [P[3 * n] + (u[0] - P[3 * n]) * rr / nrad, P[3 * n + 1] + (u[1] - P[3 * n + 1]) * rr / nrad, zs[rw]];
         }, mat));
       });
       [0, 1].forEach(function (far) {   // the two sides, from a corner to the mouth
-        blocks[name].push(M.sheet(name, lin(ks), lin(nh), function (s, r) { var ix = Math.round(s * ks), u = edge(far ? n3 - ix : ix); return [u[0], u[1], zLow[Math.round(r * nh)]]; }, mat));
+        blocks[name].push(M.sheet(name, lin(ks), lin(nh), function (s, r) { var ix = Math.round(s * ks), u = edge(far ? n3 - ks + ix : ix); return [u[0], u[1], zLow[Math.round(r * nh)]]; }, mat));   // each from its end that makes it face outward
       });
+      /* a bulkhead from the column to the corner this pontoon shares with the one before it. A side ends at its corner, short of the
+         column; without this plate what a side carries up and down could reach the column only by bending the deck and the keel. */
+      blocks[name].push(M.sheet(name, lin(nrad), lin(nh), function (s, r) {
+        var rr = Math.round(s * nrad), jz = Math.round(r * nh), n = walls[0].nodes[jz * (nc + 1) + i0 % nc];
+        if (rr === 0) return [P[3 * n], P[3 * n + 1], P[3 * n + 2]];
+        return rr === nrad ? [c0[0], c0[1], zLow[jz]] : [P[3 * n] + (c0[0] - P[3 * n]) * rr / nrad, P[3 * n + 1] + (c0[1] - P[3 * n + 1]) * rr / nrad, zLow[jz]];
+      }, mat));
     })(k);
-    return { rings: rings, blocks: blocks };
+    return { rings: rings, blocks: blocks, joined: true };   // joined: the pontoons are one piece with the centre column
   }
   /* A block of solid cells beside a shell mesh: ni x nj x nk bricks whose nodes go into M and whose corners are added to sconn.
      fn(s, r, t) must be right-handed. Returns the block, laid out as Mesh.brick lays one out. */
@@ -694,7 +701,8 @@ var FEMSX = (function (F, H) {
     var joints = [];
     if (skin) {
       fl.nodes.forEach(function (q) { if (skin.rings[q.key] && q.key.charAt(0) === 'c') joints.push(F.joint(model, at[q.key], skin.rings[q.key], { k: kLink })); });
-      [0, 1, 2].forEach(function (k) { runs['Pontoon ' + (k + 1)].forEach(function (n, j) { joints.push(F.joint(model, n, skin.rings['p' + k + ':' + j], { k: kLink })); }); });
+      /* where the wall of a pontoon is one piece with the centre column, its first node holds no ring: the plates carry the joint themselves */
+      [0, 1, 2].forEach(function (k) { runs['Pontoon ' + (k + 1)].forEach(function (n, j) { if (j || !skin.joined) joints.push(F.joint(model, n, skin.rings['p' + k + ':' + j], { k: kLink })); }); });
       joints.forEach(function (jt) { jt.lines.forEach(function (q) { model.lines[q].inside = true; }); });   // bulkheads, hidden by the wall
     }
     var springs = [0, 1, 2, 3].map(function (c) { return { n: at['c' + c + ':4'], k: [0, 0, B3.waterSpring(c, AFLOAT.rhoW), 0, 0, 0] }; });
