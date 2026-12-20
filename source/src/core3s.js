@@ -729,7 +729,7 @@ var FEMS = (function () {
   function modesEnd(st) {
     W.x.m3s_modes_end(st.h);
     var mu = W.out(0), sh = W.out(1), s = W.out(2), nd = st.D.nd, nt = st.D.nn * nd, out = [], i, j;
-    W.x.m3s_free(st.h); st.h = -1; st.it = s[0]; st.conv = s[1] === 1;
+    W.x.m3s_free(st.h); st.h = -1; st.it = s[0]; st.conv = s[1] === 1; st.sig = s[4];   // the shift may have moved during the rounds
     for (j = 0; j < st.want; j++) {
       var lam = mu[j] - st.sig, shp = sh.subarray(j * nt, (j + 1) * nt), mx = 0;   // a view on the one block of shapes: no second copy
       for (i = 0; i < st.D.nn; i++) mx = Math.max(mx, Math.hypot(shp[nd * i], shp[nd * i + 1], shp[nd * i + 2]));

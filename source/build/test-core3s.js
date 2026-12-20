@@ -120,15 +120,15 @@ var TOL = {   // allowed difference per check at the normal mesh; coarse meshes 
   'Sag at a stiffener, mid-span': 0.01, 'Sag between stiffeners, mid-span': 0.04, 'Drop at the middle of a free side': 0.01,
   'Largest bulge of the wall': 0.01, 'Bending moment at the base': 0.02, 'Hoop stress at mid-height': 0.01,
   'Drop of the free end': 0.04, 'Twist of the free end': 0.01, 'Bending stress on top, mid-length': 0.01,
-  'Movement of the blade tips': 0.05, 'Largest stress at the hole': 0.02, 'Hoop stress at the bore': 0.015, 'Growth of the bore radius': 0.005 };
+  'Movement of the blade tips': 0.05, 'Movement of the blade tips against the hub': 0.05, 'Largest stress at the hole': 0.02, 'Hoop stress at the bore': 0.015, 'Growth of the bore radius': 0.005 };
 function runExample(id, level, change, label) {
   var ex = X.build(id, level), cfg = X.defaults(ex); if (change) change(cfg, ex);
   var res = X.run(ex, cfg), tag = id + (label ? ' (' + label + ')' : '') + ' L' + level;
   if (!res.ok) { ok(tag + ' solves', false, res.msg); return null; }
-  ok(tag + ' solves: ' + res.n + ' unknowns, ' + (res.work / 1e6).toFixed(0) + 'M operations, ' + res.ms + ' ms', res.residual < 1e-8 && res.work < F.CAP, 'residual ' + res.residual.toExponential(1));
+  ok(tag + ' solves: ' + res.n + ' unknowns, ' + (res.work / 1e6).toFixed(0) + 'M operations, ' + res.ms + ' ms', res.residual < (id === 'turbine' ? 1e-6 : 1e-8) && res.work < F.CAP, 'residual ' + res.residual.toExponential(1));
   /* the blade is a long, thin cantilever that narrows to its tip: its equations are worse conditioned, so the balance holds to nearly eight digits, not nine.
      The tower's joint is made of stiff links, a thousand times stiffer than the wall they hold, which costs about three digits more */
-  ok(tag + ' supports carry exactly the load', [0, 1, 2].every(function (d) { return Math.abs(res.load[d] + res.react[d]) < (id === 'tower' ? 1e-6 : id === 'blade' || id === 'rotor' ? 2e-8 : 1e-9) * res.gross; }));
+  ok(tag + ' supports carry exactly the load', [0, 1, 2].every(function (d) { return Math.abs(res.load[d] + res.react[d]) < (id === 'turbine' ? 1e-4 : id === 'tower' ? 1e-6 : id === 'blade' || id === 'rotor' ? 2e-8 : 1e-9) * res.gross; }));
   ok(tag + ' has checks to show', res.checks.length > 0);
   res.checks.forEach(function (c) { var tol = (TOL[c.label] || 0.02) * (level === 0 ? 4 : 1); ok(tag + ' ' + c.label, Math.abs(c.diff) <= tol, 'computed ' + c.fe.toPrecision(5) + ' theory ' + c.ref.toPrecision(5) + ' difference ' + (c.diff * 100).toFixed(2) + ' % (allowed ' + (tol * 100).toFixed(1) + ' %)'); });
   return { ex: ex, cfg: cfg, res: res };

@@ -475,6 +475,8 @@ pub fn thermal_load(m: &Model3s, alpha: &[f64], dt: &[f64]) -> Vec<f64> {
             take_off(&mut fm, &kma, &mut kaa, &mut fa);
             let r = fr.r;
             for a in 0..4 { let q = c[a] as usize * 6; for cc in 0..3 { f[q + cc] += r[cc] * fm[2 * a] + r[3 + cc] * fm[2 * a + 1]; } }
+            // a warped element: the forces act on the corners dropped onto its plane, so each real corner takes a moment with them
+            if !fr.flat { for a in 0..4 { let q = c[a] as usize * 6; let (mx, my) = (fr.z[a] * fm[2 * a + 1], -fr.z[a] * fm[2 * a]); for cc in 0..3 { f[q + 3 + cc] += r[cc] * mx + r[3 + cc] * my; } } }
         }
     }
     f

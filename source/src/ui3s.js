@@ -28,7 +28,7 @@
   var KEY = 'femmobile3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
-  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', open: false, az: AZ0, el: EL0, cfg: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
   var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
@@ -83,6 +83,7 @@
       S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS);
       S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
       if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
+      if (d.opt && typeof d.opt === 'object' && !Array.isArray(d.opt)) S.opt = d.opt;
       var c = d.clip || {};
       S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, f: num(c.f, 0, 1, 0.5), sgn: c.sgn === -1 ? -1 : 1 };
     } catch (e) { /* start fresh */ }
@@ -196,7 +197,7 @@
   function offer(r) { return ui.mode === 'heat' ? true : ui.mode === 'support' ? ui.pk === 'part' && r.sup.length > 0 : ui.mode === 'load' ? ui.pk === 'part' && r.loads.length > 0 : ui.mode === 'erase' ? carries(r) : false; }
   function lower(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
   function remodel() {
-    EX = FEMSX.build(S.id, S.level) || FEMSX.build((S.id = 'plate'), S.level);
+    EX = FEMSX.build(S.id, S.level, S.opt[S.id]) || FEMSX.build((S.id = 'plate'), S.level);
     CFG = S.cfg[S.id] = clean(EX, S.cfg[S.id]);
     var m = EX.model, X = m.X, c = m.conn, i, k, e, f;
     SHELL = EX.kind === 'shell'; ND = SHELL ? 6 : 3; nn = X.length / 3;
@@ -1507,8 +1508,20 @@
     $('exSSub').textContent = EX.sub + '. ' + EX.text;
     each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
     $('meshSInfo').textContent = countLine() + '.';
+    /* the parts of an example that is made of several, each with the kind of element it is worked out in; a part with a choice shows it as buttons */
+    var it = FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0]; h = '';
+    if (it && (it.parts || it.opts)) {
+      h = '<h3>Parts</h3>';
+      (it.parts || []).forEach(function (q) { h += '<div class="field part"><span>' + esc(q[0]) + '</span><b>' + esc(q[1]) + '</b></div>'; });
+      (it.opts || []).forEach(function (o) {
+        h += '<div class="field part"><span>' + esc(o.label) + '</span><div class="seg">';
+        o.choices.forEach(function (c) { h += '<button data-po="' + esc(o.key) + ':' + esc(c[0]) + '"' + (EX.opt[o.key] === c[0] ? ' class="on"' : '') + '>' + esc(c[1]) + '</button>'; });
+        h += '</div></div>';
+      });
+    }
+    $('partsS').innerHTML = h; $('partsS').hidden = !h;
     h = '';
-    CFG.mats.forEach(function (m, i) { if (m.t !== undefined) h += '<label class="field"><span>' + esc(m.name) + ' thickness</span><input data-mat="t' + i + '" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m.t * 1e3).toPrecision(6)) + '"><span class="u">mm</span></label>'; });
+    CFG.mats.forEach(function (m, i) { if (m.t !== undefined && !m.fixed) h += '<label class="field"><span>' + esc(m.name) + ' thickness</span><input data-mat="t' + i + '" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m.t * 1e3).toPrecision(6)) + '"><span class="u">mm</span></label>'; });
     var m0 = CFG.mats[0];
     h += '<label class="field"><span>Elastic modulus E</span><input data-mat="E" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.E / 1e9).toPrecision(6)) + '"><span class="u">GPa</span></label>' +
       '<label class="field"><span>Poisson ratio</span><input data-mat="nu" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.nu.toPrecision(4)) + '"><span class="u"></span></label>' +
@@ -1674,6 +1687,7 @@
       '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
       '<h3>Examples</h3><div class="btnrow" id="exS2">' + ex2Html() + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D floater</button>' : '') + '</div>' +
       '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+      '<div id="partsS" hidden></div>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
@@ -1712,6 +1726,20 @@
     ui.dropped = 0; clearSel(); remodel(); save(); sync(); syncSheet(); drawNow();
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
     if (was) solve(hot ? { heat: 1 } : undefined);
+  }
+  /* Another kind of element for one part of the example: the model is built again, what is set on it stays where it still fits. */
+  function setOption(key, val) {
+    if (!EX.opt || EX.opt[key] === val || !(key in EX.opt)) return;
+    var was = ui.mode === 'result' && !!ui.result;
+    timeOff(); cancelJob(); if (undoCfg) hideToast();
+    var o = Object.assign({}, EX.opt); o[key] = val; S.opt[S.id] = o;
+    function set(c) { return (c.pts || []).length + (c.psup || []).length + c.loads.filter(function (l) { return l.v; }).length + Object.keys(c.sup).length; }
+    var had = set(CFG);
+    ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
+    ui.dropped = 0; clearSel(); remodel(); save(); sync(); syncSheet(); drawNow();
+    var lost = had - set(CFG);   // what sat on the part that was built anew has no place in the new one
+    if (lost > 0) toast((lost === 1 ? 'One load or support was' : lost + ' loads and supports were') + ' taken off, because the part they were on is built anew.', 'warn', 7000);
+    if (was) solve();
   }
   function on(id, ev, fn) { $(id).addEventListener(ev, fn); }
   function bind() {
@@ -1875,6 +1903,7 @@
     });
     on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
+    on('partsS', 'click', function (e) { var b = e.target.closest && e.target.closest('[data-po]'); if (b) { var q = b.getAttribute('data-po').split(':'); setOption(q[0], q[1]); } });
     on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });
     on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('bSReset', 'click', function () {
@@ -1936,7 +1965,7 @@
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { if (window.console) console.error(err); }
-  window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
+  window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, option: setOption, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
     example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
     labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; },
     x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; },

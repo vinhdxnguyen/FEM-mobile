@@ -38,3 +38,5 @@
 #optsS .cstep{flex:0 0 auto;width:44px;height:40px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;font-size:20px;line-height:1;padding:0}
 #optsS #clipSPos{flex:1 1 auto;min-width:0;height:40px;margin:0;accent-color:var(--accent)}
 #optsS .orow .crow{flex-basis:100%}
+#partsS .part{margin:6px 0}
+#partsS .part b{font-weight:600}

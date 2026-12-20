@@ -67,6 +67,7 @@ pub struct ModesState {
     pub fac: Factored, pub row: Vec<i32>, pub nr: usize, pub n: usize, pub work: f64, pub mass: Vec<MassEl>, pub eqs: Vec<i32>, pub total: f64, pub sig: f64,
     pub want: usize, pub q: usize, pub y: Vec<f64>, pub z: Vec<f64>, pub w: Vec<f64>,
     pub mu: Vec<f64>, pub last: Option<Vec<f64>>, pub it: usize, pub conv: bool, pub tol: f64, pub max_it: usize, pub nt: usize,
+    pub fix: Vec<u8>, pub moved: usize, pub moved_at: usize,
 }
 
 impl Model3s {
@@ -498,7 +499,7 @@ impl Model3s {
         for i in 0..n { y[of_eq[i] * q] = 1.0; }
         drop(of_eq);
         let mut st = ModesState { fac, row, nr, n, work: num.work, mass, eqs, total, sig, want, q, y, z: vec![0.0; nr * q], w: vec![0.0; nr * q],
-            mu: Vec::new(), last: None, it: 0, conv: false, tol, max_it, nt };
+            mu: Vec::new(), last: None, it: 0, conv: false, tol, max_it, nt, fix: fix.to_vec(), moved: 0, moved_at: 0 };
         let mut z = std::mem::take(&mut st.z); self.mul_m(&st, &st.y, &mut z); st.z = z;
         self.modes = Some(st);
         Ok(())
@@ -600,9 +601,38 @@ impl Model3s {
             if worst < st.tol { st.conv = true; }
         }
         st.last = Some(st.mu.clone());
+        // The first shift is set from the stiffest parts, so that a body nothing holds can still be factored. Where the model
+        // has parts far stiffer than the way it sways as a whole, such as thin solid cells in a tall tower, that shift lies far
+        // above the wanted modes: seen through it they all look alike and the rounds hardly move. Once two rounds have shown
+        // that, the shift moves down to the wanted modes as they are known by then, and the rounds go on from the shapes found
+        // so far. The first guess of the modes is rough, so the shift may move a second time, and no more.
+        // It also moves when the lowest mode is tiny beside the shift without being a free movement of the whole body: seen
+        // from so high a shift, such a mode is hard to tell from one.
+        if !st.conv && st.moved < 2 && st.it >= st.moved_at + 2 && st.it < st.max_it {
+            let top = st.mu[st.want - 1] - st.sig; let low = st.mu[0] - st.sig;
+            let far = top < (if st.moved == 0 { 0.05 } else { 0.3 }) * st.sig; let faint = low > 1e-5 * st.sig && low < 1e-2 * st.sig && top < st.sig;
+            if top > 1e-5 * st.sig && (far || faint) {
+                st.moved += 1; st.moved_at = st.it; let old = st.sig;
+                if !self.refactor(&mut st, top) && !self.refactor(&mut st, old) { self.modes = Some(st); return Err(Fail::IllCond); }
+                st.last = None;
+            }
+        }
         let done = st.conv || st.it >= st.max_it;
         self.modes = Some(st);
         Ok(done)
+    }
+    /// Factor K + sig M anew for the rounds, in the factor's own kind and order. False when it cannot be factored.
+    fn refactor(&self, st: &mut ModesState, sig: f64) -> bool {
+        let ok = match &mut st.fac {
+            Factored::Sky(num, val) => { *val = Vec::new(); let (v, _, _) = self.assemble_skyline(num, Some(sig), None); *val = v; Skyline::factor(val, num).is_ok() }   // the old factor goes first, so the two are never held together
+            Factored::Sparse(sc) => {
+                let g = self.block_graph(); let mut none = None;
+                let (a, _) = self.assemble_block(&g, &st.fix, Some(sig), &mut none, None);
+                sc.factor(&a, &mut |_| true).is_ok()
+            }
+        };
+        if ok { st.sig = sig; }
+        ok
     }
 }
 

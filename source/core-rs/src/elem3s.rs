@@ -40,7 +40,18 @@ pub fn rotate(k: &mut [f64], n: usize, r: &[f64; 9]) {
 /* ---------- shell ---------- */
 const XI: [f64; 4] = [-1.0, 1.0, 1.0, -1.0];
 const ET: [f64; 4] = [-1.0, -1.0, 1.0, 1.0];
-pub struct Frame4 { pub r: [f64; 9], pub x: [f64; 4], pub y: [f64; 4], pub c: [f64; 3], pub warp: f64 }
+/// The flat frame of a four-node shell: its axes, the corners in its plane, the centre, and how far the corners stand off the
+/// plane (z, the largest of them in warp). `flat` is true when they do not, to rounding.
+pub struct Frame4 { pub r: [f64; 9], pub x: [f64; 4], pub y: [f64; 4], pub c: [f64; 3], pub warp: f64, pub z: [f64; 4], pub flat: bool }
+/// A warped element is worked out flat, on the corners dropped onto its plane. Each real corner carries its dropped one on a
+/// rigid arm of length z along the normal: u_x of the dropped corner is u_x - z turn_y, u_y is u_y + z turn_x. Without the arms a
+/// warped element resists being turned as a whole, as if it were tied to the ground. This is K <- W' K W for that rule.
+pub fn arms_k(k: &mut [f64], z: &[f64; 4]) {
+    for i in 0..4 { let (h, o) = (z[i], 6 * i); for r in 0..24 { k[r * 24 + o + 4] -= h * k[r * 24 + o]; k[r * 24 + o + 3] += h * k[r * 24 + o + 1]; } }
+    for i in 0..4 { let (h, o) = (z[i], 6 * i); for c in 0..24 { k[(o + 4) * 24 + c] -= h * k[o * 24 + c]; k[(o + 3) * 24 + c] += h * k[(o + 1) * 24 + c]; } }
+}
+/// The same rule for nodal values in the element's axes: the real corners' values become the dropped corners'.
+pub fn arms_u(ul: &mut [f64; 24], z: &[f64; 4]) { for i in 0..4 { let (h, o) = (z[i], 6 * i); ul[o] -= h * ul[o + 4]; ul[o + 1] += h * ul[o + 3]; } }
 pub fn frame4(x: &[f64]) -> Frame4 {
     let n = unit(cross([x[6] - x[0], x[7] - x[1], x[8] - x[2]], [x[9] - x[3], x[10] - x[4], x[11] - x[5]]));
     let mut e1 = [x[3] + x[6] - x[0] - x[9], x[4] + x[7] - x[1] - x[10], x[5] + x[8] - x[2] - x[11]];
@@ -48,12 +59,12 @@ pub fn frame4(x: &[f64]) -> Frame4 {
     e1 = unit([e1[0] - dp * n[0], e1[1] - dp * n[1], e1[2] - dp * n[2]]);
     let e2 = cross(n, e1);
     let c = [(x[0] + x[3] + x[6] + x[9]) / 4.0, (x[1] + x[4] + x[7] + x[10]) / 4.0, (x[2] + x[5] + x[8] + x[11]) / 4.0];
-    let (mut xs, mut ys, mut warp) = ([0.0; 4], [0.0; 4], 0f64);
+    let (mut xs, mut ys, mut zs, mut warp, mut size) = ([0.0; 4], [0.0; 4], [0.0; 4], 0f64, 0f64);
     for i in 0..4 {
         let r = [x[3 * i] - c[0], x[3 * i + 1] - c[1], x[3 * i + 2] - c[2]];
-        xs[i] = dot(r, e1); ys[i] = dot(r, e2); warp = warp.max(dot(r, n).abs());
+        xs[i] = dot(r, e1); ys[i] = dot(r, e2); zs[i] = dot(r, n); warp = warp.max(zs[i].abs()); size = size.max(xs[i].abs()).max(ys[i].abs());
     }
-    Frame4 { r: [e1[0], e1[1], e1[2], e2[0], e2[1], e2[2], n[0], n[1], n[2]], x: xs, y: ys, c, warp }
+    Frame4 { r: [e1[0], e1[1], e1[2], e2[0], e2[1], e2[2], n[0], n[1], n[2]], x: xs, y: ys, c, warp, z: zs, flat: warp <= 1e-9 * size }
 }
 pub struct Sh4 { pub n: [f64; 4], pub dx: [f64; 4], pub de: [f64; 4], pub j: [f64; 4], pub det: f64, pub nx: [f64; 4], pub ny: [f64; 4] }
 pub fn sh4(xi: f64, et: f64, x: &[f64; 4], y: &[f64; 4]) -> Sh4 {
@@ -111,6 +122,7 @@ pub fn shell_k(x: &[f64], e: f64, nu: f64, t: f64, kd: f64) -> ShellK {
         area += w;
     }
     let ok = condense(&mut k, 24, &kma, &mut kaa, 4);
+    if !f.flat { arms_k(&mut k, &f.z); }
     rotate(&mut k, 24, &f.r);
     ShellK { k, mm, area, f, ok }
 }
@@ -118,6 +130,7 @@ pub fn shell_k(x: &[f64], e: f64, nu: f64, t: f64, kd: f64) -> ShellK {
 pub fn shell_centre(x: &[f64], ue: &[f64], e: f64, nu: f64, t: f64) -> ([f64; 3], [f64; 3], [f64; 2], [f64; 9]) {
     let f = frame4(x); let r = f.r; let s = sh4(0.0, 0.0, &f.x, &f.y); let d = shell_d(e, nu, t); let mut ul = [0.0; 24];
     for i in 0..8 { for kk in 0..3 { ul[3 * i + kk] = r[3 * kk] * ue[3 * i] + r[3 * kk + 1] * ue[3 * i + 1] + r[3 * kk + 2] * ue[3 * i + 2]; } }
+    if !f.flat { arms_u(&mut ul, &f.z); }
     let (mut ev, mut c) = ([0.0; 3], [0.0; 3]);
     for i in 0..4 {
         let o = 6 * i;
