@@ -138,6 +138,7 @@ impl M3sOp {
     pub fn new(m: &Model3s, fix: &[u8], s: f64, method: i32, mem: f64, rtol: f64, progress: &mut dyn FnMut(i32, f64) -> bool) -> Result<M3sOp, (Fail, i64, f64)> {
         let (nn, nd, nen) = (m.nn(), m.nd(), m.nen()); let nt = nn * nd;
         if nn == 0 || m.ne() == 0 { return Err((Fail::Empty, -1, 0.0)); }
+        if !m.ext.is_empty() { return Err((Fail::Lines, -1, 0.0)); }
         let g = m.graph();
         let num = Numbering::best(nn, nd, nen, &m.conn, fix, &g);
         if num.n == 0 { return Err((Fail::Held, -1, 0.0)); }

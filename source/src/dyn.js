@@ -98,9 +98,10 @@ var FEMDyn = (function () {
      load bends the structure the way it likes to swing, and never too long. It only sets the step and the damping.
      Gives { ok: false, error } or a run: T1, dt, steps, every, len, n (unknowns that move), still (largest movement at rest), node (the watched node),
      go(k), done, T, G, P (the watched node's three movements), state(), frame(i), peak(), free(), solver, bytes. */
-  var CODES = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped'], SOLVER = [null, 'profile', 'sparse', 'cg', 'mixed'];
+  var CODES = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped', null, 'lines'], SOLVER = [null, 'profile', 'sparse', 'cg', 'mixed'];
   function m3s(FS, model, fix, F, o) {
     o = o || {};
+    if (model.lines && model.lines.length) return { ok: false, error: 'lines', msg: FS.MSG.lines };
     var D = FS.dims(model), nd = D.nd, nn = D.nn, nt = nn * nd, i, k, U = o.U;
     if (!U) { var st = FS.solve(model, fix, F, { method: o.method, mem: o.mem }); if (!st.ok) return st; U = st.U; }
     var mF = new Float64Array(nt); FS.weight(model, [1, 0, 0], mF);

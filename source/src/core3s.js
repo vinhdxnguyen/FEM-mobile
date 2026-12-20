@@ -82,7 +82,7 @@ var FEMS = (function () {
     for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
     for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
     if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
-    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';');
+    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|' + JSON.stringify(model.lines) : '');
   }
   function makeModel(model) {
     var D = dims(model), mats = [];
@@ -90,7 +90,102 @@ var FEMS = (function () {
     var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
     var h = W.x.m3s_new(model.kind === 'shell' ? 0 : 1, D.nn, D.ne, px, pc, pe, model.mat.length, pm, model.kd === undefined ? KD : Number(model.kd));
     W.done();
+    var n = nLines(model);
+    if (n) {
+      var nx = 2 * D.nd, nodes = new Uint32Array(2 * n), ks = new Float64Array(n * nx * nx), ref = linkRef(model);
+      for (var i = 0; i < n; i++) { var q = linePart(model, model.lines[i], ref); nodes[2 * i] = q.a; nodes[2 * i + 1] = q.b; ks.set(q.K, i * nx * nx); }
+      W.x.m3s_ext(h, n, 2, W.put(nodes, 'u32'), W.put(ks, 'f64')); W.done();
+    }
     return h;
+  }
+
+  /* ---------- parts between two nodes: beams, rods, springs and stiff links ----------
+     model.lines: [{ kind, a, b, ... }], a and b being node numbers of the same model. They add to the mesh and may also stand alone.
+       'beam'   sec (a section as FEM3.tube or FEM3.box gives it: A, Iy, Iz, J, Asy, Asz), E, nu or G, rho,
+                up (the direction the section's own "up" leans to; z when left out). Shell models only: a beam end turns with its node.
+       'rod'    A, E, rho: pull and push along its line, nothing else.
+       'spring' k (N/m) along its line; when both ends sit in one place, k in every direction.
+       'link'   holds its two ends as one rigid piece. k (N/m) says how stiff; left out, it is LINK times the stiffest part it meets.
+                Shell models only. */
+  var LINK = 1e4;
+  function nLines(model) { return model.lines ? model.lines.length : 0; }
+  function beams() { return typeof FEM3 !== 'undefined' ? FEM3 : require('./core3d.js'); }
+  /* The stiffness the stiff links are measured against: the stiffest of the walls, beams, rods and springs of the model. */
+  function linkRef(model) {
+    var r = 0, i, X = model.X;
+    if (model.conn.length && model.kind === 'shell') model.mat.forEach(function (m) { r = Math.max(r, Number(m.E) * Number(m.t)); });
+    for (i = 0; i < nLines(model); i++) {
+      var l = model.lines[i], L = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]);
+      if (l.kind === 'spring') r = Math.max(r, Number(l.k));
+      else if (l.kind === 'beam' && L > 0) r = Math.max(r, Number(l.E) * l.sec.A / L);
+      else if (l.kind === 'rod' && L > 0) r = Math.max(r, Number(l.E) * Number(l.A) / L);
+    }
+    return r > 0 ? r : 1;
+  }
+  /* What is wrong with a line part, in a few words, or null when it can be used. */
+  function lineFault(model, l) {
+    var D = dims(model), X = model.X;
+    if (!l || !(l.a >= 0 && l.a < D.nn && l.b >= 0 && l.b < D.nn) || l.a % 1 || l.b % 1 || l.a === l.b) return 'its two ends must be two nodes of the model';
+    var L = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]);
+    if (l.kind === 'spring') return l.k > 0 && isFinite(l.k) ? null : 'a spring needs a stiffness above zero';
+    if (!(L > 0)) return 'its two ends sit in one place';
+    if (l.kind === 'rod') return l.E > 0 && l.A > 0 && isFinite(l.E * l.A) ? null : 'a rod needs a material and an area';
+    if (l.kind !== 'beam' && l.kind !== 'link') return 'it is not a beam, a rod, a spring or a link';
+    if (D.nd !== 6) return 'a beam or a stiff link needs nodes that can turn: on a solid, use a rod or a spring';
+    if (l.kind === 'link') return l.k === undefined || (l.k > 0 && isFinite(l.k)) ? null : 'a link needs a stiffness above zero';
+    var s = l.sec;
+    return s && l.E > 0 && s.A > 0 && s.Iy > 0 && s.Iz > 0 && s.J > 0 && isFinite(l.E * s.A * s.Iy * s.Iz * s.J) ? null : 'a beam needs a material and a section';
+  }
+  /* Everything about one line part: its length and axes, and its stiffness K over the unknowns of its two nodes in the model's axes.
+     Beams and links also keep kl (the 12 by 12 in their own axes) and B (own end values = B times the nodes' values).
+     ref: what linkRef gives for this model, when the caller has it already. */
+  function linePart(model, l, ref) {
+    var why = lineFault(model, l); if (why) throw new Error('line part: ' + why);
+    var D = dims(model), nd = D.nd, nx = 2 * nd, X = model.X, K = new Float64Array(nx * nx), i, j;
+    var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]);
+    var ax = L > 0 ? [d[0] / L, d[1] / L, d[2] / L] : null, out = { kind: l.kind, a: l.a, b: l.b, L: L, ax: ax, K: K };
+    if (l.kind === 'rod' || l.kind === 'spring') {
+      var k = l.kind === 'rod' ? Number(l.E) * Number(l.A) / L : Number(l.k);
+      for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
+        var v = ax ? k * ax[i] * ax[j] : (i === j ? k : 0);
+        K[i * nx + j] = v; K[(nd + i) * nx + nd + j] = v; K[i * nx + nd + j] = -v; K[(nd + i) * nx + j] = -v;
+      }
+      out.k = k;
+      return out;
+    }
+    var B3 = beams(), Z = [0, 0, 0], R = B3.rotOf(ax, l.up || [0, 0, 1]), kl;
+    if (l.kind === 'beam') kl = B3.kLocal(L, Number(l.E), l.G !== undefined ? Number(l.G) : Number(l.E) / (2 * (1 + (l.nu === undefined ? 0.3 : Number(l.nu)))), l.sec).k;
+    else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }).k; out.k = kk; }
+    out.R = R; out.B = B3.elemB(R, Z, Z); out.kl = kl;
+    K.set(B3.btab(out.B, kl));
+    return out;
+  }
+  /* What every line part carries for nodal values U. N is the pull along the part (push when negative), ext how much longer it got
+     (a spring whose ends sit in one place has no line: its N and ext are how far the ends moved apart, never negative).
+     Beams and links also give f: the twelve forces and moments on their two ends in their own axes (x along the part, from a to b). */
+  function lineForces(model, U) {
+    var nd = dims(model).nd, out = [], ref = nLines(model) ? linkRef(model) : 1;
+    for (var e = 0; e < nLines(model); e++) {
+      var q = linePart(model, model.lines[e], ref), i, j, s;
+      if (!q.kl) {
+        var ext = 0;
+        if (q.ax) for (i = 0; i < 3; i++) ext += q.ax[i] * (U[nd * q.b + i] - U[nd * q.a + i]);
+        else ext = Math.hypot(U[nd * q.b] - U[nd * q.a], U[nd * q.b + 1] - U[nd * q.a + 1], U[nd * q.b + 2] - U[nd * q.a + 2]);
+        out.push({ kind: q.kind, L: q.L, N: q.k * ext, ext: ext });
+        continue;
+      }
+      var ue = new Float64Array(12), ul = new Float64Array(12), f = new Float64Array(12);
+      for (i = 0; i < 6; i++) { ue[i] = U[6 * q.a + i]; ue[6 + i] = U[6 * q.b + i]; }
+      for (i = 0; i < 12; i++) { s = 0; for (j = 0; j < 12; j++) s += q.B[i * 12 + j] * ue[j]; ul[i] = s; }
+      for (i = 0; i < 12; i++) { s = 0; for (j = 0; j < 12; j++) s += q.kl[i * 12 + j] * ul[j]; f[i] = s; }
+      out.push({ kind: q.kind, L: q.L, N: f[6], ext: ul[6] - ul[0], f: f, R: q.R });
+    }
+    return out;
+  }
+  /* The first line part that cannot be used, as a refusal to solve; null when all are fine. */
+  function linesRefused(model) {
+    for (var i = 0; i < nLines(model); i++) { var why = lineFault(model, model.lines[i]); if (why) return fail('badline', { at: i, why: why }); }
+    return null;
   }
   /* The core's copy of this model (made again only when something changed). */
   function handle(model) {
@@ -145,8 +240,10 @@ var FEMS = (function () {
     toobig: 'This mesh is too fine to solve on a phone. Choose a coarser mesh.'
   };
   function fail(code, extra) { var r = { ok: false, error: code, msg: MSG[code] }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
-  var CODE = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped'];
+  var CODE = [null, 'empty', 'nosupport', 'noload', 'held', 'unstable', 'illcond', 'toobig', 'stopped', null, 'lines'];
   MSG.stopped = 'The calculation was stopped.';
+  MSG.lines = 'Beams, rods, springs and links cannot take part in this kind of run yet.';
+  MSG.badline = 'A beam, rod, spring or link cannot be used as it is set.';
   var METHOD = [null, 'profile', 'sparse', 'cg', 'mixed', 'multigrid'];
 
   /* Forces in the nodes that go with nodal values U (K times U), element by element. */
@@ -156,7 +253,8 @@ var FEMS = (function () {
   function solve(model, fix, F, opt) {
     opt = opt || {};
     var D = dims(model);
-    if (!D.nn || !D.ne) return fail('empty');
+    if (!D.nn || (!D.ne && !nLines(model))) return fail('empty');
+    var no = linesRefused(model); if (no) return no;
     var h = handle(model), pf = W.put(fix, 'u8'), pF = W.put(F, 'f64');
     var code = W.x.m3s_solve(h, pf, pF, opt.cap || 0, METHOD.indexOf(opt.method || null) > 0 ? METHOD.indexOf(opt.method) : 0, opt.mem || MEM, opt.rtol || 0);
     W.done(); checked(h);
@@ -168,7 +266,7 @@ var FEMS = (function () {
       if (c === 'illcond') return s[1] > 0 ? fail(c, { residual: s[1] }) : fail(c);
       return fail(c);
     }
-    return { ok: true, U: W.out(0), R: W.out(1), residual: s[0], n: s[1], work: s[2], size: s[3], nNodes: D.nn, nElems: D.ne, warp: s[4], solver: METHOD[s[5]], iterations: s[6], bytes: s[7] };
+    return { ok: true, U: W.out(0), R: W.out(1), residual: s[0], n: s[1], work: s[2], size: s[3], nNodes: D.nn, nElems: D.ne, nLines: nLines(model), warp: s[4], solver: METHOD[s[5]], iterations: s[6], bytes: s[7] };
   }
 
   /* ---------- loads ---------- */
@@ -226,6 +324,16 @@ var FEMS = (function () {
     var h = handle(model); W.x.m3s_weight(h, g[0], g[1], g[2]);
     var f = W.out(0), mass = W.out(1)[0];
     for (var i = 0; i < f.length; i++) F[i] += f[i];
+    /* beams and rods: half the weight on each end; a beam also turns its ends as an evenly loaded beam does */
+    var nd = dims(model).nd;
+    for (var e = 0; e < nLines(model); e++) {
+      var l = model.lines[e], A = l.kind === 'beam' ? l.sec.A : l.kind === 'rod' ? Number(l.A) : 0, rho = Number(l.rho) || 0;
+      if (!(A * rho > 0) || lineFault(model, l)) continue;
+      var q = linePart(model, l), w = [rho * A * g[0], rho * A * g[1], rho * A * g[2]], d;
+      mass += rho * A * q.L;
+      for (d = 0; d < 3; d++) { F[nd * l.a + d] += w[d] * q.L / 2; F[nd * l.b + d] += w[d] * q.L / 2; }
+      if (l.kind === 'beam') { var m = cross(q.ax, w); for (d = 0; d < 3; d++) { F[6 * l.a + 3 + d] += m[d] * q.L * q.L / 12; F[6 * l.b + 3 + d] -= m[d] * q.L * q.L / 12; } }
+    }
     return mass;
   }
   /* ---------- values at element centres ---------- */
@@ -241,6 +349,7 @@ var FEMS = (function () {
   function modesBegin(model, fix, want, opt) {
     var D = dims(model);
     if (!D.nn || !D.ne) return fail('empty');
+    if (nLines(model)) return fail('lines');
     opt = opt || {};
     var h = makeModel(model), pf = W.put(fix, 'u8');
     var code = W.x.m3s_modes_begin(h, pf, want || 10, opt.cap || 0, METHOD.indexOf(opt.method || null) > 0 ? METHOD.indexOf(opt.method) : 0, opt.mem || MEM, opt.tol || 1e-6, opt.maxIt || 40);
@@ -278,7 +387,7 @@ var FEMS = (function () {
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
-    dims: dims, signature: signature, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

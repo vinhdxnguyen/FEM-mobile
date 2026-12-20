@@ -83,6 +83,14 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
     let m = Model3s::new(kind, sl(x, nn * 3).to_vec(), sl(conn, ne * nen).to_vec(), em, ms, kd);
     M3S.with(|s| { let mut s = s.borrow_mut(); if let Some(i) = s.iter().position(|v| v.is_none()) { s[i] = Some(Box::new(m)); i } else { s.push(Some(Box::new(m))); s.len() - 1 } })
 }
+/// Add parts that are not elements of the mesh, all on the same number of nodes (1 or 2): `count` of them, their nodes one
+/// after the other, then their stiffness matrices one after the other (each square over nodes x unknowns per node).
+#[no_mangle] pub unsafe extern "C" fn m3s_ext(h: usize, count: usize, per: usize, nodes: *const u32, k: *const f64) {
+    with_m(h, |m| {
+        let nx = per * m.nd(); let (ns, ks) = (sl(nodes, count * per), sl(k, count * nx * nx));
+        for i in 0..count { m.ext.push(crate::model3s::Ext { nodes: ns[i * per..(i + 1) * per].to_vec(), k: ks[i * nx * nx..(i + 1) * nx * nx].to_vec() }); }
+    })
+}
 #[no_mangle] pub extern "C" fn m3s_free(h: usize) { M3S.with(|s| { let mut s = s.borrow_mut(); if h < s.len() { s[h] = None; } while let Some(None) = s.last() { s.pop(); } }); }
 
 /// Element values of one element: slot 0 K, slot 1 mass table, slot 2 [mt, mr, nz0, nz1, nz2, size, warp, ok].
@@ -93,7 +101,7 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
 #[no_mangle] pub unsafe extern "C" fn m3s_number(h: usize, fix: *const u8, order: *const u32, best: i32) {
     clear_out(); with_m(h, |m| {
         let nt = m.nn() * m.nd(); let fx = sl(fix, nt);
-        let num = if best != 0 { m.numbering(fx) } else { crate::skyline::Numbering::new(m.nn(), m.nd(), m.nen(), &m.conn, fx, if order.is_null() { None } else { Some(sl(order, m.nn())) }) };
+        let num = if best != 0 { m.numbering(fx) } else { crate::skyline::Numbering::new(m.nn(), m.nd(), m.nen(), &m.conn_all(), fx, if order.is_null() { None } else { Some(sl(order, m.nn())) }) };
         put(0, num.eq.iter().map(|&v| v as f64).collect()); put(1, num.first.iter().map(|&v| v as f64).collect()); put(2, num.ptr.iter().map(|&v| v as f64).collect());
         put(3, vec![num.n as f64, num.size() as f64, num.work]);
     })

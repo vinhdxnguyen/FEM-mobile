@@ -970,7 +970,7 @@ var FEM3 = (function () {
     return Phi;
   }
 
-  return { hullWeights: hullWeights, tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
+  return { hullWeights: hullWeights, tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, rotOf: rotOf, elemB: elemB, btab: btab, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
     floater: floater, airy: airy, samples: samples, hullPieces: hullPieces, surfaceForce: surfaceForce, buoyancy: buoyancy, waterlineFor: waterlineFor, waterLoads: waterLoads, faceLoads: faceLoads, faceGeo: faceGeo, facePress: facePress, rigidModes: rigidModes, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
     cholesky: cholesky, cholSolve: cholSolve, jacobi: jacobi };
 })();

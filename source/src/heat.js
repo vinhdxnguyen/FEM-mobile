@@ -25,6 +25,8 @@ var FEMHeat = (function () {
   };
   function fail(code) { var c = CODE[code] || 'illcond'; return { ok: false, error: c, msg: MSG[c] || MSG.illcond }; }
   function meth(o) { return o && o.method ? Math.max(0, SOLVER.indexOf(o.method)) : 0; }
+  /* Beams, rods, springs and links carry no heat and do not grow with it yet: a model that has them is turned away, not half worked out. */
+  function lined(model) { return model.lines && model.lines.length ? { ok: false, error: 'lines', msg: FS.MSG.lines } : null; }
   /* the core's copy of the heat model; free it with W.x.ht_free */
   function make(model, hc, mats, pv) {
     var D = FS.dims(model), m = mats || hc.mats;
@@ -37,6 +39,7 @@ var FEMHeat = (function () {
   /* Temperatures at rest. Gives { ok, T, R (heat to put in at each held node to hold it, W; minus: taken out), flux (W/m2 at the element
      centres, three each), cap (J/K gathered at each node), n, solver, iterations, bytes, ms } or { ok: false, error, msg }. */
   function steady(model, hc, opt) {
+    var no = lined(model); if (no) return no;
     var t0 = Date.now(), M = make(model, hc), o = opt || {};
     var code = W.x.ht_solve(M.h, W.put(hc.fix, 'u8'), W.put(hc.Td, 'f64'), meth(o), o.mem || MEM, o.rtol || 0); W.done();
     if (code) { W.x.ht_free(M.h); return fail(code); }
@@ -51,6 +54,7 @@ var FEMHeat = (function () {
      which lands within a few per cent for the shapes tried. Without anything that sets the level there is no such time,
      and the time for heat to cross the model is given instead. */
   function settle(model, hc, opt) {
+    var no = lined(model); if (no) return no;
     var D = FS.dims(model), i, o = opt || {}, level = false, X = model.X;
     for (i = 0; i < D.nn && !level; i++) if (hc.fix[i]) level = true;
     if (hc.pv) for (i = 0; i < hc.pv.length && !level; i += 4) if (hc.pv[i + 1] > 0) level = true;
@@ -177,6 +181,7 @@ var FEMHeat = (function () {
      T (temperatures given), even (one temperature everywhere) or hc (work them out at rest) }. Adds the forces to Fv.
      Gives { ok, T, cen, t0, even, given, ms } or the failure of the heat solve. */
   function load(model, hd, Fv, opt) {
+    var no = lined(model); if (no) return no;
     var nn = FS.dims(model).nn, T = hd.T, t0 = Date.now(), i, st = null;
     if (!T && hd.even !== undefined) { T = new Float64Array(nn); T.fill(hd.even); }
     if (!T) { st = steady(model, hd.hc, opt); if (!st.ok) return st; T = st.T; }
