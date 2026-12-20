@@ -15,7 +15,7 @@ const HT = 130, STEEL_RHO = 7850, SHELLS = [744, 3456, 6432], HUB = [24, 192, 45
   ok(it && it.title === 'Wind turbine' && it.opts.length === 2 && it.opts[0].key === 'tower' && it.opts[0].choices.map((c) => c[0]).join() === 'beam,solid' && it.opts[1].key === 'floater' && it.opts[1].choices.map((c) => c[0]).join() === 'beam,plates,solid,none' && it.opts[1].choices.every((c) => c.length === 2), 'the turbine is in the list, with a choice for its tower and for its floater');
   ok(it.parts.map((p) => p.join(':')).join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass', 'and names the kind of its other parts');
   ok(X.build('turbine', 0).opt.floater === 'beam' && X.build('turbine', 0, { floater: 'none' }).opt.floater === 'none' && X.build('turbine', 0).opt.tower === 'beam' && X.build('turbine', 0, { tower: 'solid' }).opt.tower === 'solid' && X.build('turbine', 0, { tower: 'paper', roof: 1 }).opt.tower === 'beam', 'a choice that is not offered falls back to the first one');
-  ok(X.LIST.filter((x) => x.opts).length === 1 && JSON.stringify(X.build('plate', 1).opt) === '{}', 'the other examples have no such choice');
+  ok(X.LIST.filter((x) => x.opts).map((x) => x.id).join() === 'turbine,hull' && JSON.stringify(X.build('plate', 1).opt) === '{}', 'only the turbine and the floater hull have such a choice');
 }
 
 // ---------- 2. the model, both ways, at the three levels ----------

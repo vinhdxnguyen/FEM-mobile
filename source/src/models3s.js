@@ -790,6 +790,56 @@ var FEMSX = (function (F, H) {
       } });
   }, { opts: [{ key: 'tower', label: 'Tower', choices: [['beam', 'Beam'], ['solid', 'Solid cells']] }, { key: 'floater', label: 'Floater', choices: [['beam', 'Beam'], ['plates', 'Plates'], ['solid', 'Solid cells'], ['none', 'None']] }], parts: [['Blades', 'Plates'], ['Hub', 'Solid cells'], ['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
 
+  /* The floater alone: the hull the wind turbine stands on, by itself on its water and mooring springs, as beams, plates or solid cells */
+  add('hull', 'Floater hull', 'shell', 'A semi-submersible hull of four columns and three pontoons on water and mooring springs, as beams, plates or solid cells', function (level, opt) {
+    var plates = opt.hull === 'plates', cells = opt.hull === 'solid', GEO = B3.GEO, M = new Mesh('shell'), i;
+    var fl = B3.floater({ nPon: [3, 5, 8][level], nStrut: [2, 4, 6][level] }), nu = fl.E / (2 * fl.G) - 1, sconn = [], sblocks = [], skin = null;
+    var mats = [{ name: 'Floater wall', t: AFLOAT.wall, E: fl.E, nu: nu, rho: fl.rho }];
+    if (plates) skin = floaterSkin(M, fl, level, 0);
+    else { mats[0].fixed = true; if (cells) skin = floaterCells(M, fl, level, sconn, sblocks); }   // beams and cells are drawn with their wall, so it is not typed
+    var model = M.done(mats);
+    if (cells) model.solids = { conn: Int32Array.from(sconn), mat: [{ name: 'Floater', E: fl.E, nu: nu, rho: fl.rho }] };
+    /* links a thousand times as stiff as the wall they hold, as under the turbine */
+    var hull = floaterParts(model, level, 1e3 * fl.E * AFLOAT.wall, fl, skin), steel = model.lines.filter(function (l) { return l.kind === 'beam'; });
+    /* ballast in the pontoons: what the hull pushes away at the draft it is drawn for, less what is built */
+    var wv = new Float64Array(model.X.length * 2); F.weight(model, [0, 0, -1], wv);
+    var dry = 0; for (i = 2; i < wv.length; i += 6) dry -= wv[i];
+    var ballast = Math.max(0, AFLOAT.rhoW * B3.hullVolume() - dry);
+    model.points = [];
+    Object.keys(hull.share).forEach(function (q) { model.points.push({ n: +q, m: ballast * hull.share[q], inside: true }); });
+    hull.springs.forEach(function (q) { model.points.push(q); });
+    var fair = [1, 2, 3].map(function (c) { return hull.at['c' + c + ':2']; }), wl = [0, 1, 2, 3].map(function (c) { return hull.at['c' + c + ':4']; }), regions = [];
+    ['Centre column', 'Outer column 1', 'Outer column 2', 'Outer column 3', 'Pontoon 1', 'Pontoon 2', 'Pontoon 3'].forEach(function (nm) {
+      var more = { loads: ['f'], sup: /column/.test(nm) ? [S_FIX] : [] };
+      regions.push(plates ? surface(model, nm, skin.blocks[nm], 1, more) : lineRegion(model, nm, hull.runs[nm], more));
+    });
+    /* the steel typed for the wall is the steel of the beams and of the cells too */
+    function sync(cfg) {
+      var m = cfg.mats[0];
+      steel.forEach(function (l) { l.E = m.E; l.nu = m.nu; l.rho = m.rho; });
+      if (cells) { var c = model.solids.mat[0]; c.E = m.E; c.nu = m.nu; c.rho = m.rho; }
+    }
+    function lift(Fv) {
+      var gw = AFLOAT.rhoW * 9.81, draft = -GEO.zk, cols = 0;
+      [0, 1, 2, 3].forEach(function (c) { var r = c ? GEO.ro : GEO.rc, v = PI * r * r * draft; cols += v; Fv[hull.at['c' + c + ':0'] * 6 + 2] += gw * v; });
+      Object.keys(hull.share).forEach(function (q) { Fv[+q * 6 + 2] += gw * (B3.hullVolume() - cols) * hull.share[q]; });
+    }
+    var kind = plates ? 'plates of 50 mm steel, each tied to a bulkhead at every level of the frame' : cells ? 'solid cells, one through their 50 mm wall, each tied to a bulkhead at every level of the frame' : 'beams, drawn as the tubes and boxes they stand for';
+    return { model: model, blocks: M.blocks, solidBlocks: cells ? sblocks : undefined, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, hull: hull, ballast: ballast, afloat: lift,
+      def: { sup: {}, loads: [{ r: 'Centre column', k: 'f', v: 30e3, d: [0, 1, 0] }], g: 0 },
+      text: 'The floater of the 3D floater example by itself, the hull the wind turbine stands on: four columns and three pontoons as ' + kind + ', and three struts as beams. ' + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons let it float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. A push on the centre column makes the hull drift on its mooring and tilt on its water springs, and the two checks are the balance of a body on springs. With the own weight on, the push of the water on the hull is a load too. The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough.',
+      checks: function (cfg, res) {
+        var out = [], f = load(cfg, 'Centre column', 'f');
+        if (!f || !onlyLoads(cfg, ['Centre column:f']) || placed(cfg) || (cfg.psup && cfg.psup.length) || Object.keys(cfg.sup).length || f.d[0] !== 0 || f.d[1] !== 1 || f.d[2] !== 0) return out;
+        /* the push sits at the middle of the column's height: all of it goes to the mooring, and its moment about the fairlead level to the two outer columns beside it */
+        var drift = 0; fair.forEach(function (q) { drift += res.U[q * 6 + 1] / 3; });
+        var X = model.X, a = wl[2], b = wl[3], arm = X[3 * a + 1] - X[3 * b + 1], ko = B3.waterSpring(1, AFLOAT.rhoW), h = (GEO.zk + GEO.zt) / 2 - GEO.colz[2];
+        out.push({ label: 'Drift of the floater along the push', fe: drift, ref: f.v / (3 * AFLOAT.moor), unit: 'mm' });
+        out.push({ label: 'Tilt of the floater: rise of the outer column behind the push over the one ahead', fe: res.U[b * 6 + 2] - res.U[a * 6 + 2], ref: 2 * f.v * h / (ko * arm), unit: 'mm' });
+        return out;
+      } };
+  }, { opts: [{ key: 'hull', label: 'Columns and pontoons', choices: [['plates', 'Plates'], ['beam', 'Beam'], ['solid', 'Solid cells']] }], parts: [['Struts', 'Beam'], ['Ballast', 'Mass'], ['Water and mooring', 'Springs']] });
+
   /* 6. Solid cantilever */
   add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {
     var L = 2, b = 0.2, h = 0.4, n = [[10, 1, 2], [20, 2, 4], [30, 3, 6]][level], mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid');

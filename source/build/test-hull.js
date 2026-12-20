@@ -1,0 +1,108 @@
+// Checks the floater hull example: the hull the wind turbine stands on, by itself on its water and mooring springs, with its
+// columns and pontoons as plates, as beams or as solid cells. The model three ways at its three levels, the balance of a body on
+// springs, its slow modes, the three kinds against each other, and its place on the page.
+'use strict';
+const F = require('../src/core3s.js'), X = require('../src/models3s.js'), B3 = require('../src/core3d.js'), H = require('./harnessS.js');
+let pass = 0, fail = 0;
+function ok(c, name, extra) { if (c) pass++; else { fail++; console.log('FAIL', name, extra === undefined ? '' : extra); } }
+function near(a, b, rel, name) { ok(Math.abs(a - b) <= rel * Math.abs(b) + 1e-12, name, 'got ' + a + ' want ' + b); }
+async function until(f) { for (let i = 0; i < 3000; i++) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; }
+const KINDS = ['plates', 'beam', 'solid'], RHOW = 1025, MOOR = 25e3, SHELLS = [856, 2040, 3808], CELLS = [984, 2232, 4064];
+
+// ---------- 1. the example and its choice ----------
+{
+  const it = X.LIST.filter((x) => x.id === 'hull')[0];
+  ok(it && it.title === 'Floater hull' && it.kind === 'shell' && it.opts.length === 1 && it.opts[0].key === 'hull' && it.opts[0].choices.map((c) => c[0]).join() === 'plates,beam,solid', 'the hull is in the list, with a choice for its columns and pontoons');
+  ok(X.build('hull', 0).opt.hull === 'plates' && X.build('hull', 0, { hull: 'beam' }).opt.hull === 'beam' && X.build('hull', 0, { hull: 'none' }).opt.hull === 'plates', 'it opens on plates, and a choice it does not know falls back to them');
+  ok(!X.LIST.some((x) => x.id === 'floater'), 'its link is #hull, so the link #floater stays with the 3D floater screen');
+}
+
+// ---------- 2. the model three ways, and the balance of a body on springs ----------
+const modes = {}, drops = {};
+[0, 1, 2].forEach((lv) => KINDS.forEach((k) => {
+  const ex = X.build('hull', lv, { hull: k }), cfg = X.defaults(ex), m = ex.model, tag = k + ', level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv];
+  const beams = m.lines.filter((l) => l.kind === 'beam').length, cells = m.solids ? m.solids.conn.length / 8 : 0;
+  ok(m.conn.length / 4 === (k === 'plates' ? SHELLS[lv] : 0) && cells === (k === 'solid' ? CELLS[lv] : 0) && beams === 3 * nS + (k === 'beam' ? 4 * 6 + 3 * nP : 0), tag + 'plates, cells and beams are counted as its kind says', m.conn.length / 4 + ' ' + cells + ' ' + beams);
+  ok(cfg.mats.length === 1 && cfg.mats[0].name === 'Floater wall' && cfg.mats[0].t === 0.05 && !!cfg.mats[0].fixed === (k !== 'plates'), tag + 'one steel for the wall, typed only where it is plates');
+  ok(ex.hull.joints.length === (k === 'beam' ? 0 : 4 * 7 + 3 * (nP + 1)) && Object.keys(cfg.sup).length === 0 && ex.regions.length === 7 && ex.regions.filter((r) => r.sup.length === 1).length === 4, tag + 'bulkhead rings where there is a wall, nothing held fast, four columns that can be');
+  const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
+  near(mass, RHOW * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away at 20 m draft');
+  ok(ex.ballast > 16e6 && ex.ballast < 17e6, tag + 'about 16,500 t of ballast, more than under the turbine', ex.ballast);
+  const r = X.run(ex, cfg);
+  ok(r.ok && r.checks.length === 2 && r.residual < 1e-5, tag + 'it solves on its springs and shows two checks', r.ok ? r.residual : r.error);
+  if (!r.ok) return;
+  ok(Math.abs(r.checks[0].diff) < 1e-3 && Math.abs(r.checks[0].ref - 0.4) < 1e-12, tag + 'the mooring takes the push: 400 mm of drift', r.checks[0].diff);
+  ok(Math.abs(r.checks[1].diff) < 1e-3 && r.checks[1].fe > 0, tag + 'the two outer columns beside the push take its moment', r.checks[1].diff);
+  ok([0, 1, 2].every((d) => Math.abs(r.load[d] + r.react[d]) < 1e-4 * r.gross), tag + 'the springs carry the load');
+  // a column held: the checks of a floating body step aside
+  const ch = X.defaults(ex); ch.sup['Centre column'] = 'fix'; ch.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: [0, 0, -1] }]; const rh = X.run(ex, ch);
+  ok(rh.ok && rh.checks.length === 0, tag + 'with the centre column held it solves, with no check of a floating body', rh.error);
+  if (rh.ok) drops[k + lv] = -rh.U[ex.hull.at['c1:6'] * 6 + 2];
+  if (lv === 2) return;
+  const md = X.runModes(ex, cfg, 10);
+  ok(md.ok && md.modes.every((z) => !z.rigid), tag + 'ten modes, none taken for a free movement', md.ok ? '' : md.error);
+  if (!md.ok) return;
+  modes[k + lv] = md.modes.map((z) => z.f);
+  near(md.modes[0].f, Math.sqrt(3 * MOOR / mass) / (2 * Math.PI), 0.01, tag + 'the slowest is the drift on the mooring');
+  let kz = 0; m.points.forEach((p) => { if (p.k && p.k[2] > 0) kz += p.k[2]; });
+  ok(md.modes.some((z) => Math.abs(z.f - Math.sqrt(kz / mass) / (2 * Math.PI)) < 0.01 * z.f), tag + 'the bob up and down on the water springs is among them');
+  if (lv > 0) return;
+  const c2 = X.defaults(ex); c2.g = 1; c2.loads.forEach((l) => { l.v = 0; }); const r2 = X.run(ex, c2);
+  ok(r2.ok && Math.abs(r2.load[2]) < 1e-6 * r2.gross && Math.abs(r2.U[ex.hull.at['c0:4'] * 6 + 2]) < 0.2, tag + 'under its own weight the push of the water balances it', r2.ok ? r2.load[2] + ' of ' + r2.gross : r2.error);
+  // the steel typed for the wall is the steel of every kind
+  const c3 = X.defaults(ex); c3.mats[0].E /= 2; c3.sup['Centre column'] = 'fix'; c3.loads = ch.loads; const r3 = X.run(ex, c3);
+  ok(r3.ok && rh.ok && -r3.U[ex.hull.at['c1:6'] * 6 + 2] > 1.8 * drops[k + lv], tag + 'half the stiffness of its steel, near twice the give', r3.ok ? -r3.U[ex.hull.at['c1:6'] * 6 + 2] / drops[k + lv] : r3.error);
+}));
+
+// ---------- 3. the three kinds against each other ----------
+[0, 1, 2].forEach((lv) => {
+  const b = drops['beam' + lv], p = drops['plates' + lv], s = drops['solid' + lv];
+  ok(p / b > 0.95 && p / b < 1.02, 'level ' + lv + ': an outer column pushed down sinks on plates as on beams, within 5 %', (p / b).toFixed(4));
+  ok(s / b > 0.93 && s / b < 1.02, 'level ' + lv + ': and on solid cells within 7 %', (s / b).toFixed(4));
+  if (lv === 2) return;
+  ['plates', 'solid'].forEach((k) => ok(modes[k + lv] && modes['beam' + lv] && modes[k + lv].slice(0, 6).every((f, i) => Math.abs(f - modes['beam' + lv][i]) < 0.03 * modes['beam' + lv][i]), 'level ' + lv + ': the six slow modes on ' + k + ' are those on beams, within 3 %', (modes[k + lv] || []).slice(0, 6).map((f) => f.toFixed(4)).join(' ')));
+});
+
+// ---------- 4. on the page ----------
+(async () => {
+  const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
+  const parts = (t) => t.doc.getElementById('partsS');
+  let t = H.open({ hash: '#hull' }); await t.wait(10); t.frame();
+  ok(t.ex().id === 'hull' && t.ex().title === 'Floater hull' && t.ex().opt.hull === 'plates' && t.errors.length === 0, 'the page opens on the hull from its link, as plates', t.errors.join('|'));
+  t.click('#bSExamples'); await t.wait(10);
+  const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
+  ok(!parts(t).hidden && rows.join() === 'Struts:Beam,Ballast:Mass,Water and mooring:Springs,Columns and pontoons:Plates*/Beam/Solid cells', 'the list of parts names the struts, the ballast and the springs, and offers the hull three ways', rows.join());
+  ok(/^2,040 shell elements/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')) && /Floater wall thickness/.test(t.text('matS')), 'as plates the mesh line counts its shell elements, and its wall can be typed', t.text('meshSInfo'));
+  t.click('#modelS [data-xs]');
+  for (const k of KINDS) {
+    if (t.ex().opt.hull !== k) { t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="hull:' + k + '"]'); t.click('#modelS [data-xs]'); }
+    ok(t.ex().opt.hull === k && t.errors.length === 0, k + ': a tap on its name builds the hull that way', t.errors.join('|'));
+    t.click('#bSExamples'); await t.wait(10);
+    const line = t.text('meshSInfo');
+    ok(k === 'plates' ? /shell elements/.test(line) : !/shell elements/.test(line) && (k === 'beam' ? /^51 beams/.test(line) : /2,232 solid cells/.test(line)), k + ': the mesh line counts what the hull is made of, and no plates where it has none', line);
+    ok(/Floater wall thickness/.test(t.text('matS')) === (k === 'plates'), k + ': the wall is typed only as plates');
+    t.click('#modelS [data-xs]');
+    t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), k + ': it solves on the page', toast(t));
+    const r = t.ui().result; t.frame();
+    ok(r && r.checks.length === 2 && Math.abs(r.checks[0].diff) < 1e-3 && Math.abs(r.checks[1].diff) < 1e-3 && t.errors.length === 0, k + ': drift and tilt are the balance of a body on springs, and it draws', t.errors.join('|'));
+    t.click('#bSDetails'); const body = t.text('detSBody');
+    ok(/Drift of the floater along the push/.test(body) && /Largest stress \(von Mises\)/.test(body) && !/NaN|undefined|Infinity/.test(body), k + ': Details shows the checks and the largest stress, with no broken number', body.slice(0, 160));
+    ok(k === 'plates' ? /two faces of the plate/.test(body) && /Stress components/.test(body) : !/two faces of the plate/.test(body) && !/Stress components/.test(body) && !/no single point/.test(body) && (k === 'beam' ? /in the wall of a beam/.test(body) : /in the solid cells/.test(body)), k + ': and speaks of plates only where the hull has them', body.slice(0, 260));
+    t.click('#detailsS [data-xs]');
+    // a tap on the picture and a column held: nothing breaks on a hull without plates
+    t.tapScreen(195, 300); t.frame(); ok(t.errors.length === 0, k + ': a tap on the picture is taken without an error', t.errors.join('|'));
+    ok(t.api().modes(10) === true && t.ui().mode === 'modes' && t.ui().modes.list.length === 10 && t.ui().modes.nRigid === 0 && Math.abs(t.ui().modes.list[0].f - 0.0096) < 0.0004, k + ': Modes shows ten, the slow drift on the mooring first', toast(t));
+    t.frame(); ok(t.errors.length === 0, k + ': and draws them', t.errors.join('|'));
+    t.cfg().sup['Outer column 1'] = 'fix'; t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), k + ': with an outer column held it solves', toast(t));
+    ok(t.ui().result && t.ui().result.checks.length === 0 && Math.abs(t.ui().result.U[t.ex().hull.at['c1:4'] * 6 + 1]) < 1e-12, k + ': the column stays where it is, and the checks of a floating body step aside');
+    delete t.cfg().sup['Outer column 1'];
+  }
+  // the choice is kept with the page
+  ok(t.S().opt && t.S().opt.hull && t.S().opt.hull.hull === 'solid', 'the page remembers how the hull was left', JSON.stringify(t.S().opt));
+  t.api().pick('turbine'); await t.wait(10);
+  ok(t.ex().id === 'turbine' && t.ex().opt.floater === 'beam' && t.errors.length === 0, 'the wind turbine keeps its own choices beside it', t.errors.join('|'));
+  t.close();
+
+  console.log(pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log('FAIL the test stopped: ' + (e && e.stack || e)); process.exit(1); });

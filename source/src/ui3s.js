@@ -1492,7 +1492,7 @@
   function closeSheets() { $('backdrop').hidden = true; $('modelS').hidden = true; $('detailsS').hidden = true; if (paused) { paused = false; draw(); } }
   function countLine() {
     var ne = EX.model.conn.length / (SHELL ? 4 : 8);
-    return grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + partsLine() + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';
+    return (SHELL && !ne ? partsLine().replace(/^, /, '') : grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + partsLine()) + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';   // a hull of beams or of cells alone has no shell element to count
   }
   /* the parts that are not elements, counted by kind: ", 8 beams, 24 links, 1 mass" */
   function partsLine() {
@@ -1575,7 +1575,10 @@
     warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
     var su = resUnit('s'), sk = FEMRange.factor('s', su);
     h += '<p>Largest movement</p><div class="big">' + fmtR(r.maxU, 'u') + '</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
-    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(r.maxVm, 's') + '</div><p>at ' + where(r.maxVmAt) + (SHELL ? ', the worse of the two faces of the plate' : '') + '. Tap a point of the picture to read its values.</p>';
+    /* a model of beams or of solid cells alone has no plate to speak of: its largest stress is the beams' or the cells' */
+    var noPlate = SHELL && !EX.model.conn.length, sv0 = noPlate && !(r.maxVmAt >= 0) ? skinVm(r) : null;
+    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(sv0 ? sv0.top : r.maxVm, 's') + '</div><p>' + (sv0 ? 'in the wall of a beam, where the picture is reddest' : 'at ' + where(r.maxVmAt) + (noPlate ? ', in the solid cells' : SHELL ? ', the worse of the two faces of the plate' : '')) + '. Tap a point of the picture to read its values.</p>';
+    if (!noPlate) {
     h += '<h3>Stress components</h3><table><tr><th>' + su + '</th><th>Lowest</th><th>Highest</th></tr>';
     FS.forEach(function (f) {
       if (!f.signed) return;
@@ -1584,6 +1587,7 @@
     });
     h += '</table><p>&sigma; is a normal stress, plus in tension, and &tau; a shear stress, both in the x, y and z axes of the picture. &sigma;1 and &sigma;3 are the largest and smallest principal stresses' +
       (SHELL ? '. For a plate or shell they are given on its ' + faceName() + ' (pick the face beside the list), and the principal stresses are the two in the surface: a thin wall carries no stress square to its faces, which is also why some components cannot arise in a flat plate.' : ', the normal stresses on the faces that carry no shear.') + '</p>';
+    }
     if (r.th) h += '<h3>Temperatures as a load</h3><p>' + (r.th.given ? 'The temperatures of one instant of the run in time, ' + f3(r.th.lo) + ' to ' + f3(r.th.hi) + ' \u00b0C,' : r.th.even ? 'One temperature everywhere, ' + f3(r.th.lo) + ' \u00b0C,' : 'The temperatures at rest, ' + f3(r.th.lo) + ' to ' + f3(r.th.hi) + ' \u00b0C,') +
       ' act as a load beside the loads you set. Every part tries to grow by its expansion per degree times its temperature above ' + f3(r.th.t0) + ' \u00b0C, at which the structure is free of stress. Where the supports or the material beside it stop that growth, stress arises. The stresses shown are those: the free growth itself is taken off.' +
       (SHELL ? ' A plate or shell has one temperature through its thickness here, so it stretches and does not bend from a hot face and a cold one.' : '') + (r.th.given ? '' : ' Heat, in the View row, turns the temperatures off as a load.') + '</p>';

@@ -19,7 +19,7 @@ async function longestPause(during) {
   await during(); clearInterval(iv); return worst;
 }
 
-const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor', 'turbine', 'beam', 'hole', 'pipe'];
+const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor', 'turbine', 'hull', 'beam', 'hole', 'pipe'];
 
 (async () => {
   /* ---------- the page: the calculation code is there once, in named script elements ---------- */
