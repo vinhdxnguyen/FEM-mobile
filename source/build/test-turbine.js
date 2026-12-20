@@ -12,7 +12,7 @@ const HT = 130, STEEL_RHO = 7850, SHELLS = [744, 3456, 6432], HUB = [24, 192, 45
 // ---------- 1. the list knows the parts ----------
 {
   const it = X.LIST.filter((x) => x.id === 'turbine')[0];
-  ok(it && it.title === 'Wind turbine' && it.opts.length === 2 && it.opts[0].key === 'tower' && it.opts[0].choices.map((c) => c[0]).join() === 'beam,solid' && it.opts[1].key === 'floater' && it.opts[1].choices.map((c) => c[0]).join() === 'beam,plates,solid,none' && it.opts[1].choices[2][2] === 'hidden', 'the turbine is in the list, with a choice for its tower and for its floater');
+  ok(it && it.title === 'Wind turbine' && it.opts.length === 2 && it.opts[0].key === 'tower' && it.opts[0].choices.map((c) => c[0]).join() === 'beam,solid' && it.opts[1].key === 'floater' && it.opts[1].choices.map((c) => c[0]).join() === 'beam,plates,solid,none' && it.opts[1].choices.every((c) => c.length === 2), 'the turbine is in the list, with a choice for its tower and for its floater');
   ok(it.parts.map((p) => p.join(':')).join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass', 'and names the kind of its other parts');
   ok(X.build('turbine', 0).opt.floater === 'beam' && X.build('turbine', 0, { floater: 'none' }).opt.floater === 'none' && X.build('turbine', 0).opt.tower === 'beam' && X.build('turbine', 0, { tower: 'solid' }).opt.tower === 'solid' && X.build('turbine', 0, { tower: 'paper', roof: 1 }).opt.tower === 'beam', 'a choice that is not offered falls back to the first one');
   ok(X.LIST.filter((x) => x.opts).length === 1 && JSON.stringify(X.build('plate', 1).opt) === '{}', 'the other examples have no such choice');
@@ -247,7 +247,7 @@ function modes(tw, lv, want) {
   t.click('#partsS [data-po="floater:none"]');
   ok(t.ex().opt.floater === 'none' && t.cfg().sup['Tower foot'] === 'fix', 'a tap on None takes the floater away and holds the foot of the tower');
   const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
-  ok(!parts(t).hidden && rows.join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass,Tower:Beam*/Solid cells,Floater:Beam/Plates/None*', 'the sheet lists the parts, each with its kind of element, and the choice for the tower', rows.join());
+  ok(!parts(t).hidden && rows.join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass,Tower:Beam*/Solid cells,Floater:Beam/Plates/Solid cells/None*', 'the sheet lists the parts, each with its kind of element, and the choice for the tower', rows.join());
   ok(/3,456 shell elements/.test(t.text('meshSInfo')) && /17 beams/.test(t.text('meshSInfo')) && /192 solid cells/.test(t.text('meshSInfo')) && /1 mass/.test(t.text('meshSInfo')), 'the mesh line counts plates, beams, solid cells and the mass', t.text('meshSInfo'));
   ok(t.doc.querySelectorAll('#matS [data-mat^="t"]').length === 4 && /Tower wall at the foot/.test(t.doc.getElementById('matS').textContent), 'the wall of the tower can be typed');
   t.click('#modelS [data-xs]');
@@ -313,8 +313,21 @@ function modes(tw, lv, want) {
   t.click('#modelS [data-xs]'); t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'on plates it solves on the page', toast(t));
   ok(t.ui().result && t.ui().result.checks.length === 3 && Math.abs(t.ui().result.checks[0].diff) < 1e-3 && Math.abs(t.ui().result.checks[1].diff) < 1e-3, 'with the same drift and tilt');
   t.frame(); ok(t.errors.length === 0, 'and draws it', t.errors.join('|'));
+  // the floater as solid cells on the page
+  t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="floater:solid"]');
+  { const nSol = t.ex().model.solids.conn.length / 8, hub = [24, 192, 450][t.ex().level], hullC = [984, 2232, 4064][t.ex().level], twr = t.ex().opt.tower === 'solid' ? [384, 960, 1920][t.ex().level] : 0;
+    ok(t.ex().opt.floater === 'solid' && nSol === hub + twr + hullC && t.text('meshSInfo').indexOf(nSol.toLocaleString('en-US') + ' solid cells') >= 0 && !/Floater wall thickness/.test(t.text('matS')) && t.errors.length === 0, 'a tap on Solid cells meshes the floater in cells, and its wall is not typed', t.text('meshSInfo') + t.errors.join('|'));
+  }
+  t.click('#modelS [data-xs]'); ok(await until(() => !!t.ui().result && !t.api().busy()), 'on solid cells it solves on the page', toast(t));
+  ok(t.ui().result && t.ui().result.checks.length === 3 && Math.abs(t.ui().result.checks[0].diff) < 1e-3 && Math.abs(t.ui().result.checks[1].diff) < 1e-3, 'with the same drift and tilt');
+  t.frame(); ok(t.errors.length === 0, 'and draws the hull by the faces of its cells', t.errors.join('|'));
+  t.click('#bSDetails'); body = t.text('detSBody');
+  ok(/solid cells/i.test(body) && !/NaN|undefined|Infinity/.test(body), 'Details names the solid cells and shows no broken number', body.slice(0, 200));
+  t.click('#detailsS [data-xs]');
+  ok(t.api().modes(10) === true && t.ui().modes.list.length === 10 && Math.abs(t.ui().modes.list[0].f - 0.0096) < 0.0004, 'and its modes begin with the slow drift', toast(t));
+  t.frame(); ok(t.errors.length === 0, 'drawn without an error', t.errors.join('|'));
   t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="floater:beam"]'); t.click('#modelS [data-xs]');
-  ok(t.ex().opt.floater === 'beam' && t.cfg().mats.length === 4, 'a tap on Beam brings the frame back');
+  ok(t.ex().opt.floater === 'beam' && t.cfg().mats.length === 4 && t.ex().model.solids.mat.length === 2, 'a tap on Beam brings the frame back');
   // a column held fast: the checks of a floating body step aside, and it still solves
   t.cfg().sup['Centre column'] = 'fix'; t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'with the centre column held it solves', toast(t));
   ok(t.ui().result && t.ui().result.checks.length === 0 && Math.abs(t.ui().result.U[t.ex().hull.at['c0:4'] * 6 + 1]) < 1e-12, 'and the column stays where it is');
