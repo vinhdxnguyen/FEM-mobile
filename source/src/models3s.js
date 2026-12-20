@@ -681,7 +681,7 @@ var FEMSX = (function (F, H) {
         blocks[name].push(M.sheet(name, lin(w), lin(2), function (s, r) { var ix = 1 + (flip ? w - Math.round(s * w) : Math.round(s * w)), rr = Math.round(r * 2); return rr === 0 ? A(ix) : rr === 1 ? Md(ix) : O(ix); }, mat));
         [[A(0), A(1), Md(1), O(1)], [A(n2 - 1), A(n2), O(n2 - 1), Md(n2 - 1)]].forEach(function (c4) {
           if (flip) c4 = [c4[1], c4[0], c4[3], c4[2]];
-          /* sharp: the stress read at a corner of this element grows as the mesh gets finer, and Details says so where the largest stress sits there */
+          /* sharp: the stress read at and next to the sharp corner of this element grows as the mesh gets finer, and Details says so where the largest stress sits on one of its nodes */
           var kite = M.sheet(name, [0, 1], [0, 1], function (s, r) { return c4[r ? 3 - s : s]; }, mat); kite.sharp = true;
           blocks[name].push(kite);
         });
@@ -901,7 +901,7 @@ var FEMSX = (function (F, H) {
     }
     function tipsMove(res) { var mv = 0; tips.forEach(function (q) { mv += res.U[q * 6 + 1]; }); return mv / tips.length - res.U[hubC * 6 + 1]; }
     var common = { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, top: top, hub: hubC, joints: [jtHub, jtTop, jtFoot], hull: hull, ballast: ballast };
-    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. The hub is solid cells, a three-sided block 7.9 m across that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. The shaft is a beam from the hub to a post over the top of the tower, which holds the hub 5.4 m above it and 11.35 m upwind, and the nacelle sits on the top as a mass of 631 t. The tower is a steel tube of 129.6 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
+    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. The hub is solid cells, a three-sided block, 7.94 m across where the blades start, that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. The shaft is a beam from the hub to a post over the top of the tower, which holds the hub 5.4 m above it and 11.35 m upwind, and the nacelle sits on the top as a mass of 631 t. The tower is a steel tube of 129.6 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
     var simple = ' It is a simple turbine, not a real one: the blades are hollow shells of one glass laminate without the stiff carbon spar of a real blade, so they bend more and swing slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
     if (hull) return Object.assign(common, { afloat: lift,
       def: { sup: {}, loads: push.concat(wind), g: 0 },
@@ -1427,7 +1427,7 @@ var FEMSX = (function (F, H) {
       for (i = 0; i < nn; i++) if (res.solid6[6 * i] === res.solid6[6 * i]) { var sv6 = F.vonMises3(res.solid6.subarray(6 * i, 6 * i + 6)); if (sv6 > top) { top = sv6; topAt = i; } }
     }
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt;
-    if (topAt >= 0 && ex.kind === 'shell') res.maxVmSharp = ex.blocks.some(function (b) { return b.sharp && Array.prototype.indexOf.call(b.nodes, topAt) >= 0; });   // at a sharp corner of the mesh
+    if (topAt >= 0 && ex.kind === 'shell') res.maxVmSharp = ex.blocks.some(function (b) { return b.sharp && Array.prototype.indexOf.call(b.nodes, topAt) >= 0; });   // at or next to a sharp corner of the mesh: on a node of an element that runs out to one
     res.field = fields(ex, cfg, res);
     if (F.hasParts(ex.model)) res.parts = { lines: F.lineForces(ex.model, res.U), points: F.pointForces(ex.model, res.U), joint: ex.joint ? F.jointForces(ex.model, res.U, ex.joint) : null };
     var pick = {

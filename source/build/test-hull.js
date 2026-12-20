@@ -197,7 +197,7 @@ const modes = {}, drops = {};
   const ex = X.build('hull', lv, { hull: 'plates' }), tag = 'plates, level ' + lv + ': ';
   ok(ex.blocks.filter((b) => b.sharp).length === 12, tag + 'the twelve elements that run out to a point where a side of a pontoon touches its column are marked');
   const c = X.defaults(ex); c.sup['Centre column'] = 'fix'; c.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: [0, 0, -1] }]; const r = X.run(ex, c), r0 = X.run(ex, X.defaults(ex));
-  ok(r.ok && r.maxVmSharp === true && r0.ok && r0.maxVmSharp === false, tag + 'with an outer column pushed down the largest stress sits at such a point, and the result says so; with the push on the centre column it does not', r.maxVmSharp + ' ' + r0.maxVmSharp);
+  ok(r.ok && r.maxVmSharp === true && r0.ok && r0.maxVmSharp === false, tag + 'with an outer column pushed down the largest stress sits on a node of such an element, next to its sharp point, and the result says so; with the push on the centre column it does not', r.maxVmSharp + ' ' + r0.maxVmSharp);
 });
 
 // ---------- 4. on the page ----------
