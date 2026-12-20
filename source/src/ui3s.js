@@ -954,16 +954,18 @@
     sync(); draw(); resizeSoon();
   }
   function modesDone(r, from) {
-    var list = r.modes.filter(function (q) { return !q.rigid; });
+    var list = r.modes.filter(function (q) { return !q.rigid; }), nRigid = r.modes.length - list.length;
     if (!list.length) { toast('No vibration mode was found.', 'warn'); return false; }
-    ui.modes = { list: list, mass: r.mass, nRigid: r.modes.length - list.length, refs: r.refs, converged: r.converged, n: r.n }; ui.modeIx = 0; ui.amp = 1; ui.play = true;
+    if (asked > 0 && list.length > asked) list = list.slice(0, asked);   // a body on springs was asked for six more, and none of them was a free movement
+    ui.modes = { list: list, mass: r.mass, nRigid: nRigid, worked: r.modes.length, refs: r.refs, converged: r.converged, n: r.n }; ui.modeIx = 0; ui.amp = 1; ui.play = true;
     /* show them at once, unless the user has gone on to something else in the meantime */
     if (ui.on && (from === undefined || (ui.mode === from && $('backdrop').hidden))) { hideToast(); setMode('modes'); }
     else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); } else if (!undoCfg) toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
     return true;
   }
   /* how many modes to ask for: a body that is not held at all has six that are no vibration */
-  function askFor(want) { return (want || ui.want) + (Object.keys(CFG.sup).length || EX.hold.length ? 0 : 6); }
+  var asked = 0;
+  function askFor(want) { asked = want || ui.want; return asked + (Object.keys(CFG.sup).length || EX.hold.length ? 0 : 6); }
   function modesNow(want) {
     var r;
     try { r = FEMSX.runModes(EX, CFG, askFor(want)); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
@@ -1734,10 +1736,17 @@
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     var o = Object.assign({}, EX.opt); o[key] = val; S.opt[S.id] = o;
     function set(c) { return (c.pts || []).length + (c.psup || []).length + c.loads.filter(function (l) { return l.v; }).length + Object.keys(c.sup).length; }
-    var had = set(CFG);
+    var had = set(CFG), old = {}, dOld = FEMSX.defaults(EX).sup, supOld = CFG.sup;
+    EX.regions.forEach(function (r) { old[r.name] = 1; });
     ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
-    ui.dropped = 0; clearSel(); remodel(); save(); sync(); syncSheet(); drawNow();
-    var lost = had - set(CFG);   // what sat on the part that was built anew has no place in the new one
+    ui.dropped = 0; clearSel(); remodel();
+    // a part that comes with the choice brings its own hold: the foot of a tower that no longer floats is held again,
+    // and so does a part built anew that cannot take the hold it had
+    var dNew = FEMSX.defaults(EX), came = 0, went = 0;
+    EX.regions.forEach(function (r) { if ((!old[r.name] || supOld[r.name]) && dNew.sup[r.name] && !CFG.sup[r.name]) { CFG.sup[r.name] = dNew.sup[r.name]; came++; } });
+    Object.keys(dOld).forEach(function (n) { if (supOld[n] === dOld[n] && !EX.byName[n]) went++; });   // and the hold of a part that went with the choice is no loss
+    save(); sync(); syncSheet(); drawNow();
+    var lost = had - went - (set(CFG) - came);   // what sat on the part that was built anew has no place in the new one
     if (lost > 0) toast((lost === 1 ? 'One load or support was' : lost + ' loads and supports were') + ' taken off, because the part they were on is built anew.', 'warn', 7000);
     if (was) solve();
   }

@@ -529,8 +529,32 @@ var FEMSX = (function (F, H) {
     for (i = 0; i < N; i++) { var z = T.H * (i + 0.5) / N, sc = towerSec(z, k), arm = T.H - z; sum += (arm * arm / (m.E * sc.Iy) + 1 / (G * sc.Asz)) * T.H / N; }
     return P * sum;
   }
-  add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a solid hub, a nacelle and a steel tower of 130 m, each part in its own kind of element', function (level, opt) {
-    var T = TURBINE, solid = opt.tower === 'solid', G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H] }, M = new Mesh('shell'), R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o, k, i, j, t;
+  /* The floater of the 3D floater screen as parts of a shell model: its nodes are added to the model, its members become beams with
+     their own tubes and boxes, and where a member starts at the wall of a column, a stiff link carries it from the column's axis.
+     Each column stands on a water spring at the waterline, and the three outer columns are held sideways at the fairlead level
+     by springs that stand for the mooring. Gives the nodes by their keys, the members as runs of nodes, and the points to add. */
+  var AFLOAT = { moor: 25e3, rhoW: 1025 };   // sideways hold at each fairlead (N/m in x and in y), density of the sea (kg/m3)
+  function floaterParts(model, level, kLink) {
+    var fl = B3.floater({ nPon: [3, 5, 8][level], nStrut: [2, 4, 6][level] }), ids = fl.nodes.map(function (q) { return F.addNode(model, [q.x, q.y, q.z]); }), at = {}, runs = {}, share = {}, lenP = 0;
+    fl.nodes.forEach(function (q, i) { at[q.key] = ids[i]; });
+    if (!model.lines) model.lines = [];
+    function end(n, off) {
+      if (!off || !(off[0] || off[1] || off[2])) return ids[n];
+      var q = fl.nodes[n], m = F.addNode(model, [q.x + off[0], q.y + off[1], q.z + off[2]]); model.lines.push({ kind: 'link', a: ids[n], b: m, k: kLink }); return m;
+    }
+    fl.elems.forEach(function (e) {
+      var sc = fl.secs[e.sec], E = sc.E || fl.E, G = sc.G || fl.G, a = end(e.a, e.ra), b = end(e.b, e.rb), mem = fl.members[e.member], run = runs[mem.name] || (runs[mem.name] = []);
+      model.lines.push({ kind: 'beam', a: a, b: b, sec: sc, E: E, nu: E / (2 * G) - 1, rho: sc.rho || fl.rho, up: e.vref });
+      if (!run.length) run.push(a); run.push(b);
+      if (mem.type === 'pon') { var X = model.X, l = Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]); lenP += l; share[a] = (share[a] || 0) + l / 2; share[b] = (share[b] || 0) + l / 2; }
+    });
+    Object.keys(share).forEach(function (n) { share[n] /= lenP; });
+    var springs = [0, 1, 2, 3].map(function (c) { return { n: at['c' + c + ':4'], k: [0, 0, B3.waterSpring(c, AFLOAT.rhoW), 0, 0, 0] }; });
+    [1, 2, 3].forEach(function (c) { springs.push({ n: at['c' + c + ':2'], k: [AFLOAT.moor, AFLOAT.moor, 0, 0, 0, 0] }); });
+    return { fl: fl, at: at, runs: runs, share: share, springs: springs, top: at['c0:6'] };
+  }
+  add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a solid hub, a nacelle, a steel tower of 130 m and a floater, each part in its own kind of element', function (level, opt) {
+    var T = TURBINE, solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + z0] }, M = new Mesh('shell'), R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o, k, i, j, t;
     var mats = [Object.assign({ name: 'Skin', t: T.wall }, GLASS), Object.assign({ name: 'Web', t: T.wall }, GLASS), Object.assign({ name: 'Root fitting', t: T.fit }, STEEL)];
     mats.push(Object.assign({ name: 'Tower wall at the foot', t: T.t0 }, STEEL)); if (solid) mats[3].fixed = true;   // the cells are drawn with their wall, so it is not typed; the steel is the same entry both ways
     var sconn = R.sconn.slice(), sblocks = R.sblocks.slice(), nHub = sconn.length / 8, ringTop = [], ringFoot = [], footAll = [];
@@ -538,7 +562,7 @@ var FEMSX = (function (F, H) {
       /* one cell through the wall. The corners sit a little outside the round tube, so that the many-sided one bends, and weighs, as the round one does */
       var nc = [16, 24, 32][level], nz = [24, 40, 60][level], w = nc + 1, sl = 2 * w, nodes = new Int32Array(sl * (nz + 1)), al = 2 * PI / nc, fat = Math.pow(Math.sin(al) / al * (2 + Math.cos(al)) / 3, -0.25), a;
       for (t = 0; t <= nz; t++) for (j = 0; j < 2; j++) for (i = 0; i <= nc; i++) {
-        var z = T.H * t / nz, wl = towerAt(z), rr = (wl.D / 2 - j * wl.t) * fat, n = M.node([rr * Math.cos(al * (i % nc)), rr * Math.sin(al * (i % nc)), z]);
+        var z = T.H * t / nz, wl = towerAt(z), rr = (wl.D / 2 - j * wl.t) * fat, n = M.node([rr * Math.cos(al * (i % nc)), rr * Math.sin(al * (i % nc)), z + z0]);
         nodes[t * sl + j * w + i] = n;
         if (i < nc && t === 0) { footAll.push(n); if (j === 0) ringFoot.push(n); }
         if (i < nc && t === nz) ringTop.push(n);
@@ -549,28 +573,48 @@ var FEMSX = (function (F, H) {
     var model = M.done(mats), nS = sconn.length / 8, semat = new Uint8Array(nS); for (i = nHub; i < nS; i++) semat[i] = 1;
     model.solids = { conn: Int32Array.from(sconn), emat: semat, mat: [{ name: 'Hub', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }, { name: 'Tower', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }] };
     /* the face of the hub toward the tower is joined to the shaft as a whole, so the rims of the fittings are tied everywhere else */
-    var seams = F.seam(model, rotorRim(M, R, 1));
+    /* The links of this model are a thousand times as stiff as the plate of a root fitting, not as the stiffest part in it, the steel
+       block of the hub: the whole turbine drifts and tilts by far more than its joints give, and links stiffer than they need to be
+       would cost the digits that tell the two apart. */
+    var KL = { k: 1e3 * STEEL.E * T.fit };
+    var seams = F.seam(model, rotorRim(M, R, 1), KL);
     function onRear(x, y, z) { return near(y, O[1] + D / 2) && Math.max(rads[0](x, z), rads[1](x, z), rads[2](x, z)) < Rh + 1e-6; }
     var hubC = nearest(model, O[0], O[1] + D / 2, O[2]), rear = nodesWhere(model, onRear).filter(function (q) { return q !== hubC; });
     /* the tower: beams whose tube follows the width and the wall at their middle, or the cells made above */
+    /* the floater first, so that the tower can stand on the top of its centre column */
+    var hull = afloat ? floaterParts(model, level, KL.k) : null;
     var top, line = [], tubes = [];
-    if (solid) top = F.addNode(model, [0, 0, T.H]);
+    if (solid) top = F.addNode(model, [0, 0, T.H + z0]);
     else {
-      var nb = [8, 16, 24][level]; line.push(F.addNode(model, [0, 0, 0]));
+      var nb = [8, 16, 24][level]; line.push(hull ? hull.top : F.addNode(model, [0, 0, 0]));
       if (!model.lines) model.lines = [];
       for (i = 1; i <= nb; i++) {
-        var zm = T.H * (i - 0.5) / nb, l = { kind: 'beam', a: line[i - 1], b: F.addNode(model, [0, 0, T.H * i / nb]), sec: towerSec(zm, 1), E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho, up: [1, 0, 0] };
+        var zm = T.H * (i - 0.5) / nb, l = { kind: 'beam', a: line[i - 1], b: F.addNode(model, [0, 0, T.H * i / nb + z0]), sec: towerSec(zm, 1), E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho, up: [1, 0, 0] };
         model.lines.push(l); line.push(l.b); tubes.push([l, zm]);
       }
       top = line[nb];
     }
-    var jtHub = F.joint(model, hubC, rear), jtTop = solid ? F.joint(model, top, ringTop) : null;
+    var jtHub = F.joint(model, hubC, rear, KL), jtTop = solid ? F.joint(model, top, ringTop, KL) : null;
     model.lines.push({ kind: 'beam', a: hubC, b: top, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho, up: [0, 0, 1] });
     model.points = [{ n: top, m: T.mass }];
-    var foot;
-    if (solid) { foot = lineRegion(model, 'Tower foot', ringFoot.concat(ringFoot[0]), { sup: [S_FIX, S_PIN] }); foot.nodes = footAll; }
-    else { foot = lineRegion(model, 'Tower foot', [line[0], line[1]], { sup: [S_FIX] }); foot.nodes = [line[0]]; }
-    var regions = [foot], tips = [];
+    var regions = [], tips = [], jtFoot = null, ballast = 0, fair = [], wl = [];
+    if (hull) {
+      /* the tower stands on the centre column; the cells of a solid tower are joined to its top as a flange would */
+      if (solid) jtFoot = F.joint(model, hull.top, footAll, KL);
+      /* ballast in the pontoons, as much as lets the whole float at the draft the hull is drawn for: what the hull pushes away, less all that is built so far */
+      var wv = new Float64Array(model.X.length * 2); F.weight(model, [0, 0, -1], wv);
+      var dry = 0; for (i = 2; i < wv.length; i += 6) dry -= wv[i];
+      ballast = Math.max(0, AFLOAT.rhoW * B3.hullVolume() - dry);
+      Object.keys(hull.share).forEach(function (q) { model.points.push({ n: +q, m: ballast * hull.share[q], inside: true }); });
+      hull.springs.forEach(function (q) { model.points.push(q); });
+      fair = [1, 2, 3].map(function (c) { return hull.at['c' + c + ':2']; }); wl = [0, 1, 2, 3].map(function (c) { return hull.at['c' + c + ':4']; });
+      ['Centre column', 'Outer column 1', 'Outer column 2', 'Outer column 3', 'Pontoon 1', 'Pontoon 2', 'Pontoon 3'].forEach(function (nm) { regions.push(lineRegion(model, nm, hull.runs[nm], { loads: ['f'], sup: /column/.test(nm) ? [S_FIX] : [] })); });   // a column can be held fast, as on a quay or on the sea bed
+    } else {
+      var foot;
+      if (solid) { foot = lineRegion(model, 'Tower foot', ringFoot.concat(ringFoot[0]), { sup: [S_FIX, S_PIN] }); foot.nodes = footAll; }
+      else { foot = lineRegion(model, 'Tower foot', [line[0], line[1]], { sup: [S_FIX] }); foot.nodes = [line[0]]; }
+      regions.push(foot);
+    }
     if (!solid) regions.push(lineRegion(model, 'Tower', line, { loads: ['f'] }));
     for (k = 0; k < 3; k++) (function (k) {
       function isTip(x, y, z) { return near(rads[k](x, z), R.tipR); }
@@ -585,20 +629,48 @@ var FEMSX = (function (F, H) {
       if (solid) { var c = model.solids.mat[1]; c.E = m.E; c.nu = m.nu; c.rho = m.rho; }
       else tubes.forEach(function (q) { q[0].E = m.E; q[0].nu = m.nu; q[0].rho = m.rho; q[0].sec = towerSec(q[1], kk); });
     }
-    return { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, top: top, hub: hubC, joints: [jtHub, jtTop],
-      def: { sup: { 'Tower foot': 'fix' }, loads: push.concat(wind), g: 0 },
-      text: 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element. The blades are plates: the blade of the Turbine blade example, grown to 117 m with a 35 mm wall. The hub is solid cells, a three-sided steel block. The shaft is a beam from the hub to the top of the tower, where the nacelle sits as a mass of 630 t. The tower is a steel tube of 130 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall. The foot of the tower is held, the rotor stands upwind and the wind blows along y. It is a simple turbine, not a real one: the blades are hollow shells without the thick root and the stiff spar of a real blade, so they bend far more and swing far slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : ''),
+    /* the push of the water at the drawn draft, for a run with the own weight: under each column what that column pushes away, the rest along the pontoons */
+    function lift(Fv) {
+      var GEO = B3.GEO, gw = AFLOAT.rhoW * 9.81, draft = -GEO.zk, cols = 0;
+      [0, 1, 2, 3].forEach(function (c) { var r = c ? GEO.ro : GEO.rc, v = PI * r * r * draft; cols += v; Fv[hull.at['c' + c + ':0'] * 6 + 2] += gw * v; });
+      Object.keys(hull.share).forEach(function (q) { Fv[+q * 6 + 2] += gw * (B3.hullVolume() - cols) * hull.share[q]; });
+    }
+    /* the equal push on the three tips along the wind, when that is all that loads the turbine: its size, or 0 */
+    function thrust(cfg) {
+      var fs = [0, 1, 2].map(function (q) { return load(cfg, 'Tip ' + (q + 1), 'f'); });
+      if (cfg.g || placed(cfg) || fs.some(function (f) { return !f; })) return 0;
+      var live = cfg.loads.filter(function (q) { return q.v !== 0; });
+      if (live.length !== 3 || !fs.every(function (f) { return live.indexOf(f) >= 0 && f.v === fs[0].v && f.d[0] === 0 && f.d[1] === 1 && f.d[2] === 0; })) return 0;
+      return fs[0].v;
+    }
+    function tipsMove(res) { var mv = 0; tips.forEach(function (q) { mv += res.U[q * 6 + 1]; }); return mv / tips.length - res.U[hubC * 6 + 1]; }
+    var common = { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, top: top, hub: hubC, joints: [jtHub, jtTop, jtFoot], hull: hull, ballast: ballast };
+    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element. The blades are plates: the blade of the Turbine blade example, grown to 117 m with a 35 mm wall. The hub is solid cells, a three-sided steel block. The shaft is a beam from the hub to the top of the tower, where the nacelle sits as a mass of 630 t. The tower is a steel tube of 130 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
+    var simple = ' It is a simple turbine, not a real one: the blades are hollow shells without the thick root and the stiff spar of a real blade, so they bend far more and swing far slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
+    if (hull) return Object.assign(common, { afloat: lift,
+      def: { sup: {}, loads: push.concat(wind), g: 0 },
+      text: about + ' The tower stands on the centre column of the floater of the 3D floater example: three outer columns, three pontoons and three struts as beams, drawn as the tubes and boxes they stand for, with ' + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons, which lets the whole float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. The rotor stands upwind and the wind blows along y. With the own weight on, the push of the water on the hull is a load too.' + simple + ' The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough. Its steel is fixed for now.',
       checks: function (cfg, res) {
-        var out = [], fs = [0, 1, 2].map(function (q) { return load(cfg, 'Tip ' + (q + 1), 'f'); });
-        if ((cfg.sup['Tower foot'] || 'free') !== 'fix' || cfg.g || placed(cfg) || fs.some(function (f) { return !f; })) return out;
-        var live = cfg.loads.filter(function (q) { return q.v !== 0; });
-        if (live.length !== 3 || !fs.every(function (f) { return live.indexOf(f) >= 0 && f.v === fs[0].v && f.d[0] === 0 && f.d[1] === 1 && f.d[2] === 0; })) return out;
-        var mv = 0; tips.forEach(function (q) { mv += res.U[q * 6 + 1]; });
-        out.push({ label: 'Movement of the tower top', fe: res.U[top * 6 + 1], ref: towerTop(3 * fs[0].v, cfg.mats[3], solid ? 1 : cfg.mats[3].t / T.t0), unit: 'mm' });
-        out.push({ label: 'Movement of the blade tips against the hub', fe: mv / tips.length - res.U[hubC * 6 + 1], ref: bladeBeam(fs[0].v, cfg.mats[0], cfg.mats[1], G), unit: 'mm' });
+        var out = [], P = thrust(cfg), GEO = B3.GEO; if (!P || (cfg.psup && cfg.psup.length) || Object.keys(cfg.sup).length) return out;
+        /* a body on springs: all of the thrust goes to the mooring, and its moment about the fairlead level to the two outer columns beside the wind */
+        var drift = 0; fair.forEach(function (q) { drift += res.U[q * 6 + 1] / 3; });
+        var X = model.X, a = wl[2], b = wl[3], arm = X[3 * a + 1] - X[3 * b + 1], ko = B3.waterSpring(1, AFLOAT.rhoW);
+        out.push({ label: 'Drift of the floater along the wind', fe: drift, ref: 3 * P / (3 * AFLOAT.moor), unit: 'mm' });
+        out.push({ label: 'Tilt of the floater: rise of the upwind outer column over the downwind one', fe: res.U[b * 6 + 2] - res.U[a * 6 + 2], ref: 6 * P * (T.H + z0 - GEO.colz[2]) / (ko * arm), unit: 'mm' });
+        out.push({ label: 'Movement of the blade tips against the hub', fe: tipsMove(res), ref: bladeBeam(P, cfg.mats[0], cfg.mats[1], G), unit: 'mm' });
         return out;
-      } };
-  }, { opts: [{ key: 'tower', label: 'Tower', choices: [['beam', 'Beam'], ['solid', 'Solid cells']] }], parts: [['Blades', 'Plates'], ['Hub', 'Solid cells'], ['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
+      } });
+    return Object.assign(common, {
+      def: { sup: { 'Tower foot': 'fix' }, loads: push.concat(wind), g: 0 },
+      text: about + ' The foot of the tower is held, the rotor stands upwind and the wind blows along y.' + simple,
+      checks: function (cfg, res) {
+        var out = [], P = thrust(cfg);
+        if (!P || (cfg.sup['Tower foot'] || 'free') !== 'fix') return out;
+        out.push({ label: 'Movement of the tower top', fe: res.U[top * 6 + 1], ref: towerTop(3 * P, cfg.mats[3], solid ? 1 : cfg.mats[3].t / T.t0), unit: 'mm' });
+        out.push({ label: 'Movement of the blade tips against the hub', fe: tipsMove(res), ref: bladeBeam(P, cfg.mats[0], cfg.mats[1], G), unit: 'mm' });
+        return out;
+      } });
+  }, { opts: [{ key: 'tower', label: 'Tower', choices: [['beam', 'Beam'], ['solid', 'Solid cells']] }, { key: 'floater', label: 'Floater', choices: [['beam', 'Beam'], ['none', 'None']] }], parts: [['Blades', 'Plates'], ['Hub', 'Solid cells'], ['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
 
   /* 6. Solid cantilever */
   add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {
@@ -820,6 +892,7 @@ var FEMSX = (function (F, H) {
     });
     if (Array.isArray(cfg.pts)) cfg.pts.forEach(function (p) { pickForce(ex, p, Fv); });
     if (cfg.g && !noWeight) F.weight(model, GRAV, Fv);
+    if (cfg.g && ex.afloat) ex.afloat(Fv);   // a body in the water: its weight comes with the push of the water on the hull
     return sums({ fix: fix, F: Fv, total: total, gross: 0, nd: nd });
   }
   var GRAV = [0, 0, -9.81];
@@ -1019,6 +1092,7 @@ var FEMSX = (function (F, H) {
     res.nd = bc.nd; res.fix = bc.fix; res.F = bc.F; res.load = bc.total; res.gross = bc.gross;
     var nn = ex.model.X.length / 3, i, d, react = [0, 0, 0], mx = 0, at = -1;
     for (i = 0; i < nn; i++) { for (d = 0; d < 3; d++) react[d] += res.R[i * bc.nd + d]; var m = Math.hypot(res.U[i * bc.nd], res.U[i * bc.nd + 1], res.U[i * bc.nd + 2]); if (m > mx) { mx = m; at = i; } }
+    if (ex.model.points) F.pointForces(ex.model, res.U).forEach(function (q) { if (q.f) for (d = 0; d < 3; d++) react[d] += q.f[d]; });   // springs to the ground carry load as supports do
     res.react = react; res.maxU = mx; res.maxUAt = at;
     if (bc.th) {   // a temperature load: what the free swelling alone would give is not stress, so it comes off the centre values
       var tc = bc.th.cen, tl = Infinity, th = -Infinity, T = bc.th.T;

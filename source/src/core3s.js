@@ -439,7 +439,7 @@ var FEMS = (function () {
     }
     for (i = 0; i < nPoints(model); i++) {
       var p = model.points[i]; if (pointFault(model, p)) continue;
-      if (p.m > 0) block(p.n, [0, 0, 0], [5 * thin, 5 * thin, 5 * thin], -1 - i, 3);
+      if (p.m > 0 && !p.inside) block(p.n, [0, 0, 0], [5 * thin, 5 * thin, 5 * thin], -1 - i, 3);   // a mass inside a part, such as ballast, is not drawn
       if (pointSpring(p, nd)) { block(p.n, [0, 0, -6 * thin], [1.2 * thin, 1.2 * thin, 6 * thin], -1 - i, 4); block(p.n, [0, 0, -12.6 * thin], [6 * thin, 6 * thin, 0.6 * thin], -1 - i, 4); }
     }
     /* bricks beside the shells: their outside faces (a face that only one brick has), on the nodes themselves; kind 5 */

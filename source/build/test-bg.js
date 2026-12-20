@@ -63,7 +63,7 @@ const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor',
         t.click('#bSModes');
         ok(api.busy() && /^Working out the vibration modes\.\.\./.test(toast(t)), nm + 'Modes says it is working', toast(t));
         ok(await until(() => !!t.ui().modes && !api.busy()), nm + 'modes come from the worker'); jobs++;
-        const ma = t.ui().modes, want = ma.list.length + ma.nRigid, mb = w.FEMSX.runModes(t.ex(), t.cfg(), want), lb = mb.modes.filter((q) => !q.rigid);
+        const ma = t.ui().modes, want = ma.worked, mb = w.FEMSX.runModes(t.ex(), t.cfg(), want), lb = mb.modes.filter((q) => !q.rigid).slice(0, ma.list.length);   // a body on springs is asked for six more than it shows
         ok(ma.list.length === lb.length && ma.list.every((q, i) => q.f === lb[i].f && q.lam === lb[i].lam && q.peak === lb[i].peak && q.mgen === lb[i].mgen && same(q.shape, lb[i].shape)), nm + 'frequencies and shapes are the same', ma.list.length + ' ' + lb.length);
         ok(ma.mass === mb.mass && ma.converged === mb.converged && ma.n === mb.n && JSON.stringify(ma.refs) === JSON.stringify(mb.refs), nm + 'mass and reference values are the same');
       }

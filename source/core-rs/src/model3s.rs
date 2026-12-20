@@ -353,6 +353,8 @@ impl Model3s {
         let ksize = self.ne() * (self.nen() * nd) * (self.nen() * nd);
         let mut kept: Option<Vec<f64>> = if method != 5 && ksize * 8 <= KEEP_MEM { Some(Vec::with_capacity(ksize)) } else { None };
         let mut mg = None;
+        // the factor of a model with parts is kept for a step of refinement: stiff links beside soft springs cost a direct solve digits
+        let (mut sky, mut sp): (Option<Vec<f64>>, Option<SparseChol>) = (None, None);
         if method == 5 {
             progress(1, 0.0);
             // chosen automatically for a model the profile solver can also do, it hands over to that solver if it gets nowhere
@@ -374,6 +376,7 @@ impl Model3s {
             for i in 0..nt { if num.eq[i] >= 0 { x[num.eq[i] as usize] = f[i]; } }
             Skyline::backsolve(&val, &num, &mut x);
             for i in 0..nt { if num.eq[i] >= 0 { u[i] = x[num.eq[i] as usize]; } }
+            if !self.ext.is_empty() { sky = Some(val); }
         } else {
             u = vec![0.0; nt];
             let mut ff = f.to_vec(); for i in 0..nt { if fix[i] != 0 { ff[i] = 0.0; } }
@@ -390,6 +393,7 @@ impl Model3s {
                 match sc.factor(&a, &mut cb) { Ok(()) => {}, Err(-2) => return Err((Fail::Cancelled, -1, 0.0)), Err(node) => return Err((Fail::Unstable, node / per, 0.0)) }
                 drop(a);
                 u.copy_from_slice(&ff); sc.solve(&mut u);
+                if !self.ext.is_empty() { sp = Some(sc); }
             } else if method == 4 {
                 let mut sc: SparseChol<f32> = match symb.take() { Some(sc) => sc, None => self.sparse_symbolic(gb).restore() };
                 let est = sc.bytes() + ((gb.list.len() + bn) * bd * bd * 8) as f64 + (nt * 8 * 5) as f64;
@@ -416,12 +420,44 @@ impl Model3s {
             }
         }
         for i in 0..nt { if !u[i].is_finite() { return Err((Fail::IllCond, -1, 0.0)); } }
-        let fi = match fi5 { Some(v) => v, None => self.internal_with(&u, kept.as_deref()) }; drop(kept); let mut r = vec![0.0; nt]; let (mut res, mut scale) = (0f64, 0f64);
-        for i in 0..nt {
-            if fix[i] != 0 { r[i] = fi[i] - f[i]; if r[i].abs() > scale { scale = r[i].abs(); } }
-            else { let d = (fi[i] - f[i]).abs(); if d > res { res = d; } if f[i].abs() > scale { scale = f[i].abs(); } }
+        let mut fi = match fi5 { Some(v) => v, None => self.internal_with(&u, kept.as_deref()) };
+        let ndu = self.nd();
+        let measure = |fi: &[f64], u: &[f64], r: &mut [f64]| -> (f64, f64) {
+            let (mut res, mut scale) = (0f64, 0f64);
+            for i in 0..nt {
+                if fix[i] != 0 { r[i] = fi[i] - f[i]; if r[i].abs() > scale { scale = r[i].abs(); } }
+                else { let d = (fi[i] - f[i]).abs(); if d > res { res = d; } if f[i].abs() > scale { scale = f[i].abs(); } }
+            }
+            // a spring to the ground is a support too: what it carries sets the scale as the pull of a held unknown does
+            for x in &self.ext {
+                if x.nodes.len() != 1 || x.k.is_empty() { continue; }
+                let q = x.nodes[0] as usize * ndu;
+                for a in 0..ndu { let mut s = 0.0; for b in 0..ndu { s += x.k[a * ndu + b] * u[q + b]; } if s.abs() > scale { scale = s.abs(); } }
+            }
+            (res, if scale > 0.0 { res / scale } else { 0.0 })
+        };
+        let mut r = vec![0.0; nt];
+        let (mut left, mut residual) = measure(&fi, &u, &mut r);
+        // up to two steps of refinement with the factor at hand, kept only where they bring down what is left out of balance
+        for _ in 0..2 {
+            if residual <= 1e-8 || (sky.is_none() && sp.is_none()) { break; }
+            let mut d = vec![0.0; nt]; for i in 0..nt { if fix[i] == 0 { d[i] = f[i] - fi[i]; } }
+            let mut u2 = u.clone();
+            if let Some(val) = &sky {
+                let mut x = vec![0.0; num.n];
+                for i in 0..nt { if num.eq[i] >= 0 { x[num.eq[i] as usize] = d[i]; } }
+                Skyline::backsolve(val, &num, &mut x);
+                for i in 0..nt { if num.eq[i] >= 0 { u2[i] += x[num.eq[i] as usize]; } }
+            } else if let Some(sc) = sp.as_mut() {
+                sc.solve(&mut d); for i in 0..nt { if fix[i] == 0 { u2[i] += d[i]; } }
+            }
+            if u2.iter().any(|v| !v.is_finite()) { break; }
+            let fi2 = self.internal_with(&u2, kept.as_deref()); let mut r2 = vec![0.0; nt];
+            let (left2, res2) = measure(&fi2, &u2, &mut r2);
+            if left2 >= left { break; }
+            u = u2; fi = fi2; r = r2; left = left2; residual = res2;
         }
-        let residual = if scale > 0.0 { res / scale } else { 0.0 };
+        drop(kept); drop(sky); drop(sp); drop(fi);
         if residual > 1e-5 { return Err((Fail::IllCond, -1, residual)); }
         Ok(SolveOut { u, r, residual, n: num.n, work: num.work, size: num.size() as f64, warp, method, iterations: its, bytes })
     }
@@ -551,6 +587,7 @@ impl Model3s {
     pub fn modes_round(&mut self) -> Result<bool, Fail> {
         let mut st = self.modes.take().ok_or(Fail::Empty)?;
         let (nr, q) = (st.nr, st.q);
+        let sprung = self.ext.iter().any(|x| x.nodes.len() == 1 && x.k.iter().any(|&v| v != 0.0));   // a body on springs to the ground
         let mut y = std::mem::take(&mut st.y); let mut w = std::mem::take(&mut st.w);
         y.copy_from_slice(&st.z);
         match &st.fac { Factored::Sky(num, val) => Skyline::backsolve_many(val, num, &mut y, q), Factored::Sparse(sc) => sc.solve_many(&mut y, q) }
@@ -606,14 +643,16 @@ impl Model3s {
         // above the wanted modes: seen through it they all look alike and the rounds hardly move. Once two rounds have shown
         // that, the shift moves down to the wanted modes as they are known by then, and the rounds go on from the shapes found
         // so far. The first guess of the modes is rough, so the shift may move a second time, and no more.
-        // It also moves when the lowest mode is tiny beside the shift without being a free movement of the whole body: seen
-        // from so high a shift, such a mode is hard to tell from one.
+        // On a body on springs to the ground it also moves when the lowest mode is tiny beside the shift without being a free
+        // movement of the whole body: seen from so high a shift, such a mode is hard to tell from one.
         if !st.conv && st.moved < 2 && st.it >= st.moved_at + 2 && st.it < st.max_it {
             let top = st.mu[st.want - 1] - st.sig; let low = st.mu[0] - st.sig;
-            let far = top < (if st.moved == 0 { 0.05 } else { 0.3 }) * st.sig; let faint = low > 1e-5 * st.sig && low < 1e-2 * st.sig && top < st.sig;
+            let far = top < (if st.moved == 0 { 0.05 } else { 0.3 }) * st.sig; let faint = sprung && low > 1e-5 * st.sig && low < 1e-2 * st.sig;
             if top > 1e-5 * st.sig && (far || faint) {
+                // a faint lowest mode, as of a body on soft springs, sets the new shift: a hundred times its own value at most
+                let to = if faint { top.min(100.0 * low) } else { top };
                 st.moved += 1; st.moved_at = st.it; let old = st.sig;
-                if !self.refactor(&mut st, top) && !self.refactor(&mut st, old) { self.modes = Some(st); return Err(Fail::IllCond); }
+                if !self.refactor(&mut st, to) && !self.refactor(&mut st, old) { self.modes = Some(st); return Err(Fail::IllCond); }
                 st.last = None;
             }
         }
