@@ -7,7 +7,7 @@ let pass = 0, fail = 0;
 function ok(c, name, extra) { if (c) pass++; else { fail++; console.log('FAIL', name, extra === undefined ? '' : extra); } }
 function near(a, b, rel, name) { ok(Math.abs(a - b) <= rel * Math.abs(b) + 1e-12, name, 'got ' + a + ' want ' + b); }
 async function until(f) { for (let i = 0; i < 3000; i++) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; }
-const KINDS = ['plates', 'beam', 'solid'], RHOW = 1025, MOOR = 25e3, SHELLS = [1701, 2520, 7080], CELLS = [984, 2232, 4064];
+const KINDS = ['plates', 'beam', 'solid'], RHOW = 1025, MOOR = 25e3, SHELLS = [1701, 2520, 7080], CELLS = [1701, 2520, 7080];
 
 // ---------- 1. the example and its choice ----------
 {
@@ -24,7 +24,7 @@ const modes = {}, drops = {};
   const beams = m.lines.filter((l) => l.kind === 'beam').length, cells = m.solids ? m.solids.conn.length / 8 : 0;
   ok(m.conn.length / 4 === (k === 'plates' ? SHELLS[lv] : 0) && cells === (k === 'solid' ? CELLS[lv] : 0) && beams === 3 * nS + (k === 'beam' ? 4 * 6 + 3 * nP : 0), tag + 'plates, cells and beams are counted as its kind says', m.conn.length / 4 + ' ' + cells + ' ' + beams);
   ok(cfg.mats.length === 1 && cfg.mats[0].name === 'Floater wall' && cfg.mats[0].t === 0.05 && !!cfg.mats[0].fixed === (k !== 'plates'), tag + 'one steel for the wall, typed only where it is plates');
-  ok(ex.hull.joints.length === (k === 'beam' ? 0 : 4 * 7 + 3 * (nP + (k === 'solid' ? 1 : -1))) && Object.keys(cfg.sup).length === 0 && ex.regions.length === 7 && ex.regions.filter((r) => r.sup.length === 1).length === 4, tag + 'bulkhead rings where there is a wall, nothing held fast, four columns that can be');
+  ok(ex.hull.joints.length === (k === 'beam' ? 0 : 4 * 7 + 3 * (nP - 1)) && Object.keys(cfg.sup).length === 0 && ex.regions.length === 7 && ex.regions.filter((r) => r.sup.length === 1).length === 4, tag + 'bulkhead rings where there is a wall, nothing held fast, four columns that can be');
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, RHOW * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away at 20 m draft');
   ok(ex.ballast > 16e6 && ex.ballast < 17e6, tag + 'about 16,500 t of ballast, more than under the turbine', ex.ballast);
@@ -59,7 +59,7 @@ const modes = {}, drops = {};
   const b = drops['beam' + lv], p = drops['plates' + lv], s = drops['solid' + lv];
   // the plates are one piece with the columns and carry the joints themselves, where a beam has a rigid arm at each end: they give more
   ok(p / b > 1.1 && p / b < 1.25, 'level ' + lv + ': an outer column pushed down sinks on plates more than on beams, by 10 to 25 %', (p / b).toFixed(4));
-  ok(s / b > 0.93 && s / b < 1.02, 'level ' + lv + ': and on solid cells within 7 %', (s / b).toFixed(4));
+  ok(Math.abs(s / p - 1) < 0.06, 'level ' + lv + ': and on solid cells, joined as the plates are, within 6 % of the plates', (s / p).toFixed(4));
   if (lv === 2) return;
   ['plates', 'solid'].forEach((k) => ok(modes[k + lv] && modes['beam' + lv] && modes[k + lv].slice(0, 6).every((f, i) => Math.abs(f - modes['beam' + lv][i]) < 0.03 * modes['beam' + lv][i]), 'level ' + lv + ': the six slow modes on ' + k + ' are those on beams, within 3 %', (modes[k + lv] || []).slice(0, 6).map((f) => f.toFixed(4)).join(' ')));
 });
@@ -77,6 +77,8 @@ const modes = {}, drops = {};
   [0, 1, 2].forEach((lv) => [['down', [0, 0, -1]], ['sideways', [-e[1], e[0], 0]], ['along its pontoon', [e[0], e[1], 0]]].forEach(([nm, d]) => {
     const stiff = give('beam', lv, d), soft = give('beam', lv, d, true), p = give('plates', lv, d), tag = 'level ' + lv + ', an outer column pushed ' + nm + ': ';
     ok(soft > 1.2 * stiff, tag + 'without rigid arms the hull of beams gives at least a fifth more than with them', (soft / stiff).toFixed(3));
+    const c = lv < 2 ? give('solid', lv, d) : NaN;   // the cells, joined as the plates are, on the two coarser meshes
+    if (lv < 2) ok(nm === 'along its pontoon' ? c > 0.98 * stiff && c < 1.05 * stiff : c > 1.05 * stiff && c < 0.95 * soft, tag + 'the solid cells, joined as the plates are, give as the plates do: between the two hulls of beams, or as the beams with rigid arms along the pontoon', (c / stiff).toFixed(3));
     if (nm === 'along its pontoon') ok(p > 0.98 * stiff && p < 1.05 * stiff, tag + 'the plates are as stiff as the beams with rigid arms, within 5 %', (p / stiff).toFixed(3));
     else ok(p > 1.05 * stiff && p < 0.95 * soft, tag + 'the plates give between the two hulls of beams: their joints are not rigid, and no soft path is left', (p / stiff).toFixed(3) + ' ' + (soft / stiff).toFixed(3));
   }));
@@ -216,7 +218,7 @@ const modes = {}, drops = {};
     ok(t.ex().opt.hull === k && t.errors.length === 0, k + ': a tap on its name builds the hull that way', t.errors.join('|'));
     t.click('#bSExamples'); await t.wait(10);
     const line = t.text('meshSInfo');
-    ok(k === 'plates' ? /shell elements/.test(line) : !/shell elements/.test(line) && (k === 'beam' ? /^51 beams/.test(line) : /2,232 solid cells/.test(line)), k + ': the mesh line counts what the hull is made of, and no plates where it has none', line);
+    ok(k === 'plates' ? /shell elements/.test(line) : !/shell elements/.test(line) && (k === 'beam' ? /^51 beams/.test(line) : /2,520 solid cells/.test(line)), k + ': the mesh line counts what the hull is made of, and no plates where it has none', line);
     ok(/Floater wall thickness/.test(t.text('matS')) === (k === 'plates'), k + ': the wall is typed only as plates');
     t.click('#modelS [data-xs]');
     t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), k + ': it solves on the page', toast(t));

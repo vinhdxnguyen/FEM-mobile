@@ -217,11 +217,11 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
     F.FACE.forEach((f) => { const key = f.map((j) => sc[8 * i + j]).sort((x, y) => x - y).join('_'); cnt.set(key, (cnt.get(key) || 0) + 1); });
   }
   let many = 0; cnt.forEach((v) => { if (v > 2) many++; });
-  ok(cells === [984, 2232, 4064][lv] && wrong === 0 && many === 0, tag + 'the hull is ' + cells + ' solid cells, all the right way round, no face shared by three', cells + ' ' + wrong + ' ' + many);
-  near(vol, 532, 0.02, tag + 'about 532 cubic metres of steel in its wall, whatever the mesh');
+  ok(cells === [1701, 2520, 7080][lv] && wrong === 0 && many === 6 * [3, 4, 6][lv], tag + 'the hull is ' + cells + ' solid cells, one for each plate of the plates hull, all the right way round, and three share a face only along the six lines where a side of a pontoon runs on into its outer column', cells + ' ' + wrong + ' ' + many);
+  near(vol, 555, 0.01, tag + 'about 555 cubic metres of steel in its wall, whatever the mesh');
   ok(m.solids.mat.length === 3 && m.solids.mat[2].name === 'Floater' && m.solids.mat[2].E === ex.hull.fl.E && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].fixed === true, tag + 'its steel is the frame\'s, and its wall is not typed');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
-  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP + 1) && ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true)), tag + 'only the struts of the floater are beams, and every node of the frame holds both layers of a ring', beams + ' ' + ex.hull.joints.length);
+  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP - 1) && ex.hull.ties.length > 300 && ex.hull.joints.concat(ex.hull.ties).every((j) => j.lines.every((q) => m.lines[q].inside === true)), tag + 'only the struts of the floater are beams, every node of the frame but the ends of the pontoons holds both layers of a ring, and welds tie the cells where plates meet at an angle', beams + ' ' + ex.hull.joints.length);
   ok(ex.regions.filter((r) => /column|Pontoon/.test(r.name)).length === 7 && ex.regions.filter((r) => /column/.test(r.name)).every((r) => r.line && r.sup.length === 1), tag + 'columns and pontoons are loaded and held at their bulkheads');
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
@@ -233,12 +233,12 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   const ringN = ex.hull.skin.rings['c1:3'][0];
   ok(r.solid6 && [0, 1, 2, 3, 4, 5].every((q) => isFinite(r.solid6[ringN * 6 + q])), tag + 'the cells of the hull have their stresses at the nodes');
   if (tw === 'solid') return;
-  // against the hull of beams: the centre column held, an outer column pushed down and sideways. One linear cell through
-  // the wall is a little stiff where a wall bends in its own plane, and comes closer with the mesh.
+  // against the hull of beams: the centre column held, an outer column pushed down and sideways. The cells are joined as the
+  // plates are, so they give more than the beams with their rigid arms, as the plates do.
   const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
   const dz = drop(ex, [0, 0, -1]) / drop(ref, [0, 0, -1]), dy = drop(ex, [0, 1, 0]) / drop(ref, [0, 1, 0]);
-  ok(dz > 0.94 && dz < 1.01, tag + 'an outer column pushed down sinks as on the hull of beams, within 6 %', dz.toFixed(4));
-  ok(dy > [0.85, 0.88, 0.9][lv] && dy < 1.01, tag + 'and pushed sideways it gives way a little less: ' + ((1 - dy) * 100).toFixed(1) + ' % stiffer than the hull of beams', dy.toFixed(4));
+  ok(dz > 1.1 && dz < 1.3, tag + 'an outer column pushed down sinks 10 to 30 % more than on the hull of beams, as on plates', dz.toFixed(4));
+  ok(dy > 1.05 && dy < 1.2, tag + 'and pushed sideways it gives way 5 to 20 % more', dy.toFixed(4));
   if (lv === 2) return;
   const md = X.runModes(ex, cfg, 10), mr = X.runModes(ref, X.defaults(ref), 10);
   ok(md.ok && mr.ok && md.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - mr.modes[i].f) < 0.02 * mr.modes[i].f), tag + 'its ten slowest modes are those of the hull of beams, within 2 %', md.ok ? md.modes.map((z) => z.f.toFixed(4)).join(' ') : md.error);
@@ -352,7 +352,7 @@ function modes(tw, lv, want) {
   t.frame(); ok(t.errors.length === 0, 'and draws it', t.errors.join('|'));
   // the floater as solid cells on the page
   t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="floater:solid"]');
-  { const nSol = t.ex().model.solids.conn.length / 8, hub = [24, 192, 450][t.ex().level], hullC = [984, 2232, 4064][t.ex().level], twr = t.ex().opt.tower === 'solid' ? [384, 960, 1920][t.ex().level] : 0;
+  { const nSol = t.ex().model.solids.conn.length / 8, hub = [24, 192, 450][t.ex().level], hullC = [1701, 2520, 7080][t.ex().level], twr = t.ex().opt.tower === 'solid' ? [384, 960, 1920][t.ex().level] : 0;
     ok(t.ex().opt.floater === 'solid' && nSol === hub + twr + hullC && t.text('meshSInfo').indexOf(nSol.toLocaleString('en-US') + ' solid cells') >= 0 && !/Floater wall thickness/.test(t.text('matS')) && t.errors.length === 0, 'a tap on Solid cells meshes the floater in cells, and its wall is not typed', t.text('meshSInfo') + t.errors.join('|'));
   }
   t.click('#modelS [data-xs]'); ok(await until(() => !!t.ui().result && !t.api().busy()), 'on solid cells it solves on the page', toast(t));
