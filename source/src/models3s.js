@@ -6,6 +6,7 @@ var FEMSX = (function (F, H) {
   var UX = 1, UY = 2, UZ = 4, RX = 8, RY = 16, RZ = 32, ALL = 63, PIN = 7;
   var STEEL = { E: 210e9, nu: 0.3, rho: 7850 };
   var QUAD = typeof process === 'undefined' || !process.env || process.env.FEMS_LINEAR !== '1';
+  var B3 = typeof FEM3 !== 'undefined' ? FEM3 : require('./core3d.js');   // sections of beams
 
   /* ---------- mesh building ---------- */
   function Mesh(kind) { this.kind = kind; this.P = []; this.conn = []; this.emat = []; this.blocks = []; this.key = new Map(); }
@@ -60,6 +61,14 @@ var FEMSX = (function (F, H) {
       segs.push(a, b); set.add(a); set.add(b); len += Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]);
     }
     var r = { name: name, type: 'edge', nodes: Array.from(set), segs: segs, size: len, sup: [], loads: [] };
+    if (extra) for (var q in extra) r[q] = extra[q];
+    return r;
+  }
+  /* A run of beams as a named place: the nodes along it, one after the other. A force on it is spread along its length. */
+  function lineRegion(model, name, nodes, extra) {
+    var X = model.X, segs = [], len = 0, i;
+    for (i = 0; i + 1 < nodes.length; i++) { var a = nodes[i], b = nodes[i + 1]; segs.push(a, b); len += Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]); }
+    var r = { name: name, type: 'edge', line: true, nodes: nodes.slice(), segs: segs, size: len, sup: [], loads: [] };
     if (extra) for (var q in extra) r[q] = extra[q];
     return r;
   }
@@ -348,6 +357,52 @@ var FEMSX = (function (F, H) {
       } };
   });
 
+  /* A tower with a nacelle: the lower part in shell elements, the upper part as beams with the same tube section,
+     tied to the top ring of the shell part by a joint, and the nacelle as a mass on the top node. */
+  var TOWER = { H: 40, split: 12, D: 2.4, t: 0.024, mass: 30e3, push: 50e3 };
+  add('tower', 'Tower with nacelle', 'shell', 'Steel tube, 40 m: meshed below, a beam above, a 30 t nacelle on top', function (level) {
+    var T = TOWER, nc = [16, 24, 32][level], nz = [8, 14, 20][level], nb = [4, 8, 12][level], r = (T.D - T.t) / 2;
+    var mats = [Object.assign({ name: 'Lower wall', t: T.t }, STEEL), Object.assign({ name: 'Upper tube', t: T.t }, STEEL)], M = new Mesh('shell');
+    var b = M.sheet('Lower wall', lin(nc), lin(nz), function (s, t) { return [r * Math.cos(2 * PI * s), r * Math.sin(2 * PI * s), T.split * t]; }, 0, { wrap: true }), model = M.done(mats);
+    var ring = nodesWhere(model, function (x, y, z) { return near(z, T.split); }), foot = F.addNode(model, [0, 0, T.split]), jt = F.joint(model, foot, ring), line = [foot], i;
+    for (i = 1; i <= nb; i++) { var n = F.addNode(model, [0, 0, T.split + (T.H - T.split) * i / nb]); model.lines.push({ kind: 'beam', a: line[line.length - 1], b: n, sec: B3.tube(T.D, T.t), E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho, up: [1, 0, 0] }); line.push(n); }
+    var top = line[nb]; model.points = [{ n: top, m: T.mass }];
+    var regions = [
+      edge(model, 'Base', function (x, y, z) { return near(z, 0); }, { sup: [S_FIX, S_PIN] }),
+      surface(model, 'Lower wall', [b], 1, { loads: ['f'], axis: 2 }),
+      lineRegion(model, 'Upper tube', line, { loads: ['f'] })];
+    var side = nearest(model, r, 0, T.split / 2);
+    function sec(cfg) { return B3.tube(2 * r + cfg.mats[1].t, cfg.mats[1].t); }   // the wall keeps its middle line, as the meshed part does
+    /* the beams follow the material and the wall of 'Upper tube' */
+    function sync(cfg) { var m = cfg.mats[1], sc = sec(cfg); model.lines.forEach(function (l) { if (l.kind === 'beam') { l.E = m.E; l.nu = m.nu; l.rho = m.rho; l.sec = sc; } }); }
+    function alike(cfg) { var a = cfg.mats[0], c = cfg.mats[1]; return a.E === c.E && a.nu === c.nu && a.t === c.t && a.rho === c.rho; }
+    /* the push on the top node, when that is all that loads the tower: [size, unit direction] */
+    function push(cfg) {
+      if (cfg.g || cfg.loads.some(function (l) { return l.v; }) || (cfg.psup && cfg.psup.length) || !cfg.pts || cfg.pts.length !== 1) return null;
+      var p = cfg.pts[0]; if (p.t !== 'n' || !Array.isArray(p.d) || !(p.v > 0) || abs(p.at[2] - T.H) > 1e-6 || abs(p.at[0]) + abs(p.at[1]) > 1e-6) return null;
+      var dl = Math.hypot(p.d[0], p.d[1], p.d[2]); if (abs(p.d[2]) > 1e-9 * dl) return null;
+      return [p.v, [p.d[0] / dl, p.d[1] / dl, 0]];
+    }
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, facets: nc, sync: sync, joint: jt, top: top, foot: foot,
+      def: { sup: { Base: 'fix' }, loads: [], g: 0, pts: [{ t: 'n', at: [0, 0, T.H], v: T.push, d: [1, 0, 0] }] },
+      text: 'Beam theory for a tube built in at its foot, with shear. The lower 12 m are meshed in shell elements; the upper 28 m are beams, drawn as the tube they stand for. A rigid joint ties the beam to the top ring of the meshed part.',
+      checks: function (cfg, res, pick) {
+        var ps = push(cfg), out = [];
+        if (!ps || (cfg.sup.Base || 'free') !== 'fix' || !alike(cfg)) return out;
+        var m = cfg.mats[0], sc = sec(cfg), G = m.E / (2 * (1 + m.nu)), P = ps[0], u = ps[1];
+        out.push({ label: 'Movement of the tower top', fe: res.U[top * 6] * u[0] + res.U[top * 6 + 1] * u[1], ref: P * T.H * T.H * T.H / (3 * m.E * sc.Iy) + P * T.H / (G * sc.Asz), unit: 'mm' });
+        var jf = F.jointForces(model, res.U, jt);
+        out.push({ label: 'Bending moment through the joint', fe: Math.hypot(jf.m[0], jf.m[1]), ref: P * (T.H - T.split), unit: 'kNm' });
+        if (abs(u[0]) > 0.999) out.push({ label: 'Stress along the wall, 6 m up on the side pushed toward', fe: abs(pick.shell(0, side, 'sy', 0)), ref: P * (T.H - model.X[3 * side + 2]) * r / sc.Iy, unit: 'MPa' });
+        return out;
+      },
+      modeChecks: function (cfg) {
+        if ((cfg.sup.Base || 'free') !== 'fix' || !alike(cfg) || (cfg.psup && cfg.psup.length)) return null;
+        var m = cfg.mats[0], sc = sec(cfg), f = sqrt(3 * m.E * sc.Iy / (T.H * T.H * T.H * (T.mass + 33 / 140 * m.rho * sc.A * T.H))) / (2 * PI);
+        return [f, f];   // the first bending mode, once each way: the nacelle on the tower as a spring, with a share of the tower's own mass
+      } };
+  });
+
   /* 6. Solid cantilever */
   add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {
     var L = 2, b = 0.2, h = 0.4, n = [[10, 1, 2], [20, 2, 4], [30, 3, 6]][level], mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid');
@@ -440,7 +495,9 @@ var FEMSX = (function (F, H) {
   }
   /* A fresh copy of the settings an example starts with. */
   function defaults(ex) {
-    return { sup: Object.assign({}, ex.def.sup), loads: ex.def.loads.map(function (l) { var c = Object.assign({}, l); if (l.d) c.d = l.d.slice(); return c; }), g: ex.def.g, mats: ex.mats.map(function (m) { return Object.assign({}, m); }) };
+    var c = { sup: Object.assign({}, ex.def.sup), loads: ex.def.loads.map(function (l) { var c = Object.assign({}, l); if (l.d) c.d = l.d.slice(); return c; }), g: ex.def.g, mats: ex.mats.map(function (m) { return Object.assign({}, m); }) };
+    if (ex.def.pts) c.pts = ex.def.pts.map(function (p) { var o = Object.assign({ lv: ex.level }, p); o.at = p.at.slice(); if (Array.isArray(p.d)) o.d = p.d.slice(); return o; });   // loads that start on single nodes
+    return c;
   }
   /* ---------- loads on single nodes, element edges and element faces ----------
      A placed load: { t: 'n' node, 'e' element edge, 'f' element face, at: [x, y, z] (the node, the middle of the edge or of the face),
@@ -540,6 +597,7 @@ var FEMSX = (function (F, H) {
   function conditions(ex, cfg, noWeight) {
     var model = ex.model, nd = ex.kind === 'shell' ? 6 : 3, nn = model.X.length / 3, fix = new Uint8Array(nn * nd), Fv = new Float64Array(nn * nd), d, i, total = [0, 0, 0];
     model.mat = cfg.mats;
+    if (ex.sync) ex.sync(cfg);
     ex.hold.forEach(function (h) { for (d = 0; d < nd; d++) if (h[1] >> d & 1) fix[h[0] * nd + d] = 1; });
     ex.regions.forEach(function (r) {
       var s = supportOf(r, cfg.sup[r.name]); if (!s) return;
@@ -775,6 +833,7 @@ var FEMSX = (function (F, H) {
     }
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt;
     res.field = fields(ex, cfg, res);
+    if (F.hasParts(ex.model)) res.parts = { lines: F.lineForces(ex.model, res.U), points: F.pointForces(ex.model, res.U), joint: ex.joint ? F.jointForces(ex.model, res.U, ex.joint) : null };
     var pick = {
       shell: function (bi, node, what, side) { var b = ex.blocks[bi], s = shellStress(rec.blocks[bi], blockIndex(b, node), cfg.mats[b.mat].t, side); return what === 'sx' ? s[0] : what === 'sy' ? s[1] : s[2]; },
       solid: function (node, comp) { return rec.nodal[node * 6 + comp]; },
@@ -809,10 +868,11 @@ var FEMSX = (function (F, H) {
   var sent = { gen: -1, sig: '' };
   function modelFor(ex, cfg, gen) {
     var m = ex.model; m.mat = cfg.mats;
+    if (ex.sync) ex.sync(cfg);
     var sig = F.signature(m);
     if (sent.gen === gen && sent.sig === sig) return null;
     sent = { gen: gen, sig: sig };
-    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat };
+    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat, lines: m.lines, points: m.points };
   }
   function runBg(ex, cfg, bg, done, prog, o) {
     var bc = null;
@@ -955,6 +1015,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

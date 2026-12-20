@@ -312,6 +312,80 @@ var FEMS = (function () {
     }
     return { f: f, m: m, most: most };
   }
+  /* ---------- how the parts look ----------
+     A beam drawn as a line says nothing about its size, and beside a meshed wall it misleads. So every part gets a surface of
+     its own, made of four-cornered faces on points that ride on the part's nodes: a beam or a rod as the tube or box of its
+     section, a link or a spring as a thin stick, a mass as a small block, a spring to the ground as a short leg under its node.
+     Gives { nv, V (the points, 3 each), node (the node each point rides on), quad (4 points each, anticlockwise from outside),
+     ql (the line part of each face, or -1 - point number), kind (0 beam or rod, 1 link, 2 spring, 3 mass, 4 leg, per face),
+     end (0 or 1: which end of its part a point sits on), wy, wz (where on the section's wall a beam's point sits) }.
+     thin: the half width of sticks, legs and blocks, in metres (they have no size of their own). */
+  function partSkin(model, thin) {
+    var X = model.X, nd = dims(model).nd, V = [], node = [], end = [], wy = [], wz = [], quad = [], ql = [], kind = [], NS = 12, i, k;
+    function pt(n, off, e, y, z) { V.push(X[3 * n] + off[0], X[3 * n + 1] + off[1], X[3 * n + 2] + off[2]); node.push(n); end.push(e); wy.push(y || 0); wz.push(z || 0); return node.length - 1; }
+    function tubeOf(l, i, ring, kd) {   // ring: [[y, z], ...] round the section, anticlockwise seen from end b
+      var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]); if (!(L > 0)) return;
+      var R = beams().rotOf([d[0] / L, d[1] / L, d[2] / L], l.up || [0, 0, 1]), A = [], Bv = [], q;
+      for (q = 0; q < ring.length; q++) {
+        var y = ring[q][0], z = ring[q][1], off = [R[3] * y + R[6] * z, R[4] * y + R[7] * z, R[5] * y + R[8] * z];
+        A.push(pt(l.a, off, 0, y, z)); Bv.push(pt(l.b, off, 1, y, z));
+      }
+      for (q = 0; q < ring.length; q++) { var r = (q + 1) % ring.length; quad.push(A[q], A[r], Bv[r], Bv[q]); ql.push(i); kind.push(kd); }
+    }
+    function round(r, n) { var out = []; for (var q = 0; q < n; q++) out.push([r * Math.cos(2 * Math.PI * q / n), r * Math.sin(2 * Math.PI * q / n)]); return out; }
+    function block(n, c, h, id, kd) {   // a box about the point c (given from node n), half sizes h
+      var P = [], q, CX = [-1, 1, 1, -1], CY = [-1, -1, 1, 1], F6 = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+      for (q = 0; q < 8; q++) P.push(pt(n, [c[0] + CX[q & 3] * h[0], c[1] + CY[q & 3] * h[1], c[2] + (q & 4 ? h[2] : -h[2])], 0));
+      for (q = 0; q < 6; q++) { quad.push(P[F6[q][0]], P[F6[q][1]], P[F6[q][2]], P[F6[q][3]]); ql.push(id); kind.push(kd); }
+    }
+    for (i = 0; i < nLines(model); i++) {
+      var l = model.lines[i]; if (lineFault(model, l)) continue;
+      if (l.kind === 'beam') {
+        var s = l.sec;
+        if (s.kind === 'box') tubeOf(l, i, [[s.b / 2, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [s.b / 2, -s.h / 2]], 0);
+        else tubeOf(l, i, round(s.kind === 'tube' ? s.D / 2 : Math.sqrt(s.A / Math.PI), NS), 0);
+      }
+      else if (l.kind === 'rod') tubeOf(l, i, round(Math.max(thin, Math.sqrt(Number(l.A) / Math.PI)), 8), 0);
+      else tubeOf(l, i, round(l.kind === 'spring' ? 1.6 * thin : thin, l.kind === 'spring' ? 4 : 3), l.kind === 'link' ? 1 : 2);
+    }
+    for (i = 0; i < nPoints(model); i++) {
+      var p = model.points[i]; if (pointFault(model, p)) continue;
+      if (p.m > 0) block(p.n, [0, 0, 0], [5 * thin, 5 * thin, 5 * thin], -1 - i, 3);
+      if (pointSpring(p, nd)) { block(p.n, [0, 0, -6 * thin], [1.2 * thin, 1.2 * thin, 6 * thin], -1 - i, 4); block(p.n, [0, 0, -12.6 * thin], [6 * thin, 6 * thin, 0.6 * thin], -1 - i, 4); }
+    }
+    return { nv: node.length, V: new Float32Array(V), node: new Int32Array(node), end: new Uint8Array(end), wy: new Float32Array(wy), wz: new Float32Array(wz),
+      quad: new Int32Array(quad), ql: new Int32Array(ql), kind: new Uint8Array(kind) };
+  }
+  /* How far every point of that surface moves for nodal values U (3 each): it rides on its node and turns with it.
+     U may hold nd values per node (a result) or be a mode shape in the same layout. */
+  function skinMotion(model, sk, U) {
+    var nd = dims(model).nd, X = model.X, D = new Float32Array(3 * sk.nv);
+    for (var v = 0; v < sk.nv; v++) {
+      var n = sk.node[v], o = nd * n, ux = U[o], uy = U[o + 1], uz = U[o + 2];
+      if (nd === 6) { var rx = sk.V[3 * v] - X[3 * n], ry = sk.V[3 * v + 1] - X[3 * n + 1], rz = sk.V[3 * v + 2] - X[3 * n + 2], a = U[o + 3], b = U[o + 4], c = U[o + 5]; ux += b * rz - c * ry; uy += c * rx - a * rz; uz += a * ry - b * rx; }
+      D[3 * v] = ux; D[3 * v + 1] = uy; D[3 * v + 2] = uz;
+    }
+    return D;
+  }
+  /* The stress in the wall of every beam and rod for nodal values U, at the points of the surface: id is 'vm' (von Mises),
+     'xx' (along the part) or 'tau' (shear in the wall), in Pa. Points of links, springs, masses and legs get NaN: they have no wall.
+     Also gives the largest von Mises value of any beam or rod and the part it is in. */
+  function skinStress(model, sk, U, id) {
+    var B3 = beams(), lf = lineForces(model, U), out = new Float32Array(sk.nv).fill(NaN), per = new Int32Array(sk.nv).fill(-1), top = 0, topAt = -1, q, k;
+    for (q = 0; q < sk.ql.length; q++) if (sk.kind[q] === 0) for (k = 0; k < 4; k++) per[sk.quad[4 * q + k]] = sk.ql[q];
+    for (var v = 0; v < sk.nv; v++) {
+      var i = per[v]; if (i < 0) continue;
+      var l = model.lines[i], f = lf[i], s;
+      if (l.kind === 'rod') s = [f.N / Number(l.A), 0];
+      else {
+        var x = sk.end[v] ? f.L : 0, e = f.f, sec = l.sec.kind ? l.sec : { kind: 'tube', D: 2 * Math.sqrt(l.sec.A / Math.PI), t: Math.sqrt(l.sec.A / Math.PI), A: l.sec.A, Iy: l.sec.Iy, Iz: l.sec.Iz };
+        s = B3.wallStress(sec, { N: -e[0], Vy: -e[1], Vz: -e[2], T: -e[3], My: -e[4] - x * e[2], Mz: -e[5] + x * e[1] }, sk.wy[v], sk.wz[v]);
+      }
+      var vm = B3.stressOf('vm', s); if (vm > top) { top = vm; topAt = i; }
+      out[v] = id === 'vm' ? vm : B3.stressOf(id === 'xx' ? 'xx' : 'tau', s);
+    }
+    return { v: out, top: top, topAt: topAt };
+  }
   /* The first line part or point that cannot be used, as a refusal to solve; null when all are fine. */
   function linesRefused(model) {
     var i, why;
@@ -526,7 +600,7 @@ var FEMS = (function () {
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
-    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

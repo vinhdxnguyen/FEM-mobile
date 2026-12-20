@@ -32,6 +32,9 @@
   var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
+  /* the surface of the parts that are not elements (beams as tubes or boxes, links and springs as sticks, masses as blocks):
+     its points at rest and moved, on the screen both ways, their colour values and movements, and which nodes carry a part */
+  var SK = null, SW0, SW1, SX0, SY0, SZ0, SX1, SY1, SZ1, ST, SD, LN = null, SKID = 30000;
   var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
   var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
   var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, bgJob = null, workTick = 0, hits = [];
@@ -57,10 +60,12 @@
     var r = ui.result, lo = Infinity, hi = -Infinity, i, v;
     if (f.id === 'u' && r.span) return r.span;   // a state from a run in time keeps the scale of the whole run
     if (f.id === 'u') { for (i = 0; i < nn; i++) { v = Math.hypot(r.U[i * ND], r.U[i * ND + 1], r.U[i * ND + 2]); if (v < lo) lo = v; if (v > hi) hi = v; } }
-    else if (f.id === 'vm') { for (i = 0; i < 4 * nF; i++) { v = r.vm[FV[i]]; if (v < lo) lo = v; if (v > hi) hi = v; } }
+    else if (f.id === 'vm') { for (i = 0; i < 4 * nF; i++) { v = r.vm[FV[i]]; if (v < lo) lo = v; if (v > hi) hi = v; } if (SK) { v = skinVm(r).top; if (v > hi) hi = v; if (!isFinite(lo)) lo = 0; } }
     else { var c = curField(); lo = c.lo; hi = c.hi; }
     return isFinite(lo) ? [lo, hi] : [0, 0];
   }
+  /* von Mises stress in the walls of the beams and rods of this result, at the points of their surface (worked out once) */
+  function skinVm(r) { return r.skinVm || (r.skinVm = FEMS.skinStress(EX.model, SK, r.U, 'vm')); }
   /* the colour scale: the range set by hand for this result, or its full range, and the unit */
   function scaleOf(f) {
     var kd = FEMRange.kindOf(f.id), u = resUnit(kd), d = dataOf(f), own = ui.ranges[f.id];
@@ -200,6 +205,15 @@
     for (i = 0; i < nn; i++) for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], X[3 * i + k]); hi[k] = Math.max(hi[k], X[3 * i + k]); }
     size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
     BX = [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]; C = new Float32Array(nn); NT = new Float32Array(nn); TM = 0; CEPS = 1e-6 * size;
+    SK = FEMS.hasParts(m) ? FEMS.partSkin(m, 0.004 * size) : null; LN = null;
+    if (SK) {
+      var nv = SK.nv; LN = new Uint8Array(nn);
+      SW0 = SK.V; SW1 = new Float32Array(3 * nv); SX0 = new Float32Array(nv); SY0 = new Float32Array(nv); SZ0 = new Float32Array(nv); SX1 = new Float32Array(nv); SY1 = new Float32Array(nv); SZ1 = new Float32Array(nv);
+      ST = new Float32Array(nv).fill(NaN); SD = new Float32Array(3 * nv);
+      for (i = 0; i < nv; i++) { LN[SK.node[i]] = 2; for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], SW0[3 * i + k]); hi[k] = Math.max(hi[k], SW0[3 * i + k]); } }
+      for (i = 0; i < m.conn.length; i++) if (LN[m.conn[i]]) LN[m.conn[i]] = 1;   // 1: a node of the mesh that also carries a part, 2: a node of parts alone
+      size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1; BX = [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]; CEPS = 1e-6 * size;
+    }
     if (SHELL) {
       nF = c.length / 4; FN = new Int32Array(c); FV = new Int32Array(4 * nF); FR = new Int16Array(nF).fill(-1); FID = new Int16Array(nF);
       for (i = 0; i < 4 * nF; i++) FV[i] = i;
@@ -339,9 +353,9 @@
     var base = Math.min(cw, ch) / size, s = clamp(cam.s * k, base * 0.15, base * 60); k = s / cam.s; cam.s = s; cam.auto = false;
     cam.ox = x - (x - cam.ox) * k; cam.oy = y - (y - cam.oy) * k;
   }
-  function project(W, B, X, Y, Z) {
-    var s = cam.s * rs, ox = cam.ox * rs, oy = cam.oy * rs, r = B.r, u = B.u, d = B.d;
-    for (var i = 0, j = 0; i < nn; i++, j += 3) {
+  function project(W, B, X, Y, Z, count) {
+    var s = cam.s * rs, ox = cam.ox * rs, oy = cam.oy * rs, r = B.r, u = B.u, d = B.d, N = count === undefined ? nn : count;
+    for (var i = 0, j = 0; i < N; i++, j += 3) {
       var x = W[j], y = W[j + 1], z = W[j + 2];
       X[i] = ox + s * (x * r[0] + y * r[1]); Y[i] = oy - s * (x * u[0] + y * u[1] + z * u[2]); Z[i] = x * d[0] + y * d[1] + z * d[2];
     }
@@ -412,6 +426,26 @@
       tri(X[a], Y[a], Z[a], FT[o], X[c], Y[c], Z[c], FT[o + 2], X[e], Y[e], Z[e], FT[o + 3], r, g, bl, id, t, sh, C[a], C[c], C[e]);
     }
     if (CL && !SHELL) caps(X, Y, Z, B, style);
+    if (SK) { if (W === W1) rasterSkin(SW1, SX1, SY1, SZ1, B, style); else rasterSkin(SW0, SX0, SY0, SZ0, B, style); }
+  }
+  /* The parts that are not elements, in the same picture and behind or in front of the mesh as they really are.
+     A beam is coloured by the result where it has a value there; a link, a spring or a mass keeps its own colour. */
+  function rasterSkin(W, X, Y, Z, B, style) {
+    var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
+    var Q = SK.quad, KC = [[pal.dry[0] * 0.9 + pal.acc3[0] * 0.1, pal.dry[1] * 0.9 + pal.acc3[1] * 0.1, pal.dry[2] * 0.9 + pal.acc3[2] * 0.1], pal.cap, pal.acc3, [96, 102, 116], pal.sup3], q;
+    for (q = 0; q < SK.ql.length; q++) {
+      var o = 4 * q, a = Q[o], b = Q[o + 1], c = Q[o + 2], e = Q[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
+      var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
+      var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
+      var back = nx * d[0] + ny * d[1] + nz * d[2] <= 0;
+      if (back) { nx = -nx; ny = -ny; nz = -nz; }   // a tube is open at its ends: its inside shows too
+      var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : KC[SK.kind[q]];
+      var t = style === 2 && ST[a] === ST[a] && ST[b] === ST[b] && ST[c] === ST[c] && ST[e] === ST[e];   // NaN: no value there
+      if (style === 1) sh = 0.86 + 0.14 * sh; else if (t) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;
+      var r = col[0] * sh, g = col[1] * sh, bl = col[2] * sh;
+      tri(X[a], Y[a], Z[a], ST[a], X[b], Y[b], Z[b], ST[b], X[c], Y[c], Z[c], ST[c], r, g, bl, SKID, t, sh, -1, -1, -1);
+      tri(X[a], Y[a], Z[a], ST[a], X[c], Y[c], Z[c], ST[c], X[e], Y[e], Z[e], ST[e], r, g, bl, SKID, t, sh, -1, -1, -1);
+    }
   }
   /* the element edges, kept only where they lie on what is in front */
   function meshLines(X, Y, Z) {
@@ -461,6 +495,7 @@
     }
     zeps = 2.5 / (cam.s * rs) + 1e-6 * size;
     project(W0, B, X0, Y0, Z0);
+    if (SK) project(SW0, B, SX0, SY0, SZ0, SK.nv);
     if (def && !hot) {
       /* the grey original does not change while the shape moves over it, so its picture is kept until the view changes */
       var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0], CL, S.clip.axis, S.clip.f, S.clip.sgn].join(',');
@@ -475,6 +510,7 @@
       var k = f * (ui.mode === 'modes' ? size * 0.05 * ui.amp : ui.scale);
       for (i = 0; i < 3 * nn; i++) W1[i] = W0[i] + k * D[i];
       project(W1, B, X1, Y1, Z1);
+      if (SK) { for (i = 0; i < 3 * SK.nv; i++) SW1[i] = SW0[i] + k * SD[i]; project(SW1, B, SX1, SY1, SZ1, SK.nv); }
       raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); outline(); marks(0.8, 0.55);
       XS = X1; YS = Y1; ZS = Z1;
     } else { img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0(); raster(W0, X0, Y0, Z0, B, hot ? 2 : 0); if (S.mesh) meshLines(X0, Y0, Z0); outline(); marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
@@ -489,7 +525,11 @@
   function sx(v) { return XS[v] / rs; }
   function sy(v) { return YS[v] / rs; }
   /* is this node in front in the picture as it is drawn now */
-  function vis(n) { if (CL && C[n] > 0) return false; var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false; return ZS[n] >= zb[y * bw + x] - 2 * zeps; }
+  function vis(n) {
+    if (CL && C[n] > 0) return false; var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false;
+    var o = y * bw + x;
+    return ZS[n] >= zb[o] - 2 * zeps || (!!LN && LN[n] > 0 && idb[o] === SKID);   // a node of a beam sits inside the tube drawn for it: it counts as seen where its own tube is in front
+  }
   function font(px, bold) { ctx.font = (bold ? '600 ' : '') + px + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'; }
   function label(txt, x, y, col, align, plain) {
     font(12, !plain); ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
@@ -719,7 +759,7 @@
       ctx.fillStyle = pal.halo; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 2 * PI); ctx.fill(); ctx.fillStyle = pal.strong; ctx.beginPath(); ctx.arc(x, y, 4, 0, 2 * PI); ctx.fill();
       var pf = fieldOf(S.field), pc = pf.signed && !ui.result.heat ? curField() : null;
       if (ui.result.heat) tag(FEMRange.num(ui.result.T[p]) + ' \u00b0C', ui.result.timeTag || 'Temperature', x, y - 30, pal.strong);
-      else tag(fmtR(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]), 'u'), (ui.result.light ? ui.result.timeTag : pc ? pf.name + ' ' + fmtR(pc.node[p], 's') : 'von Mises ' + fmtR(ui.nodeVm[p], 's')), x, y - 30, pal.strong);
+      else tag(fmtR(Math.hypot(U[p * ND], U[p * ND + 1], U[p * ND + 2]), 'u'), (ui.result.light ? ui.result.timeTag : pc && !(LN && LN[p] === 2) ? pf.name + ' ' + fmtR(pc.node[p], 's') : 'von Mises ' + fmtR(ui.nodeVm[p], 's')), x, y - 30, pal.strong);
     }
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
@@ -767,6 +807,7 @@
       ui.sc = { kd: 'T', u: '\u00b0C', k: 1, d: [r.lo, r.hi], R: hR, own: false }; ui.maxShown = hR[1];
       for (j = 0; j < 4 * nF; j++) FT[j] = FEMRange.t(hT[FN[j]], hR);
       for (j = 0; j < nn; j++) NT[j] = FEMRange.t(hT[j], hR);
+      if (SK) { ST.fill(NaN); SD.fill(0); }
       TM = 1; return false;
     }
     var U = r.U, i, k, mx = r.maxU, f = fieldOf(S.field), why = f.signed ? r.field.zero(f.id) : '';
@@ -775,12 +816,17 @@
     for (i = 0; i < nn; i++) { D[3 * i] = U[i * ND]; D[3 * i + 1] = U[i * ND + 1]; D[3 * i + 2] = U[i * ND + 2]; }
     if (!ui.nodeVm || ui.nodeVm.length !== nn) ui.nodeVm = new Float32Array(nn); else ui.nodeVm.fill(0);
     for (i = 0; i < 4 * nF; i++) { var v = r.vm[FV[i]]; if (v > ui.nodeVm[FN[i]]) ui.nodeVm[FN[i]] = v; }
+    if (SK) { var sv = skinVm(r).v; for (i = 0; i < SK.nv; i++) if (sv[i] > ui.nodeVm[SK.node[i]]) ui.nodeVm[SK.node[i]] = sv[i]; }   // a node of a beam reads the stress of its wall
     var sc = ui.sc = scaleOf(f), R = sc.R;   // a signed stress has 0 in the middle of its full range; values beyond a range set by hand take the end colours
     ui.maxShown = R[1];
-    if (f.id === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = FEMRange.t(Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]), R); } for (i = 0; i < nn; i++) NT[i] = FEMRange.t(Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]), R); TM = 1; }
+    if (SK) SD = FEMS.skinMotion(EX.model, SK, U);
+    if (f.id === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = FEMRange.t(Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]), R); } for (i = 0; i < nn; i++) NT[i] = FEMRange.t(Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]), R); TM = 1;
+      if (SK) for (i = 0; i < SK.nv; i++) ST[i] = FEMRange.t(Math.hypot(SD[3 * i], SD[3 * i + 1], SD[3 * i + 2]), R); }
     else {
       ui.cv = f.id === 'vm' ? r.vm : curField().v; ui.cmap = function (x) { return FEMRange.t(x, R); };
       for (i = 0; i < 4 * nF; i++) FT[i] = ui.cmap(ui.cv[FV[i]]); TM = 2;
+      /* a beam has its own stress along its wall: it is shown for von Mises; the stress components in the picture's axes belong to the meshed walls only */
+      if (SK) { if (f.id === 'vm') { var sv = skinVm(r).v; for (i = 0; i < SK.nv; i++) ST[i] = sv[i] === sv[i] ? FEMRange.t(sv[i], R) : NaN; } else ST.fill(NaN); }
     }
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
     return !!why;
@@ -954,6 +1000,7 @@
     for (i = 0; i < nn; i++) { D[3 * i] = sh[i * ND]; D[3 * i + 1] = sh[i * ND + 1]; D[3 * i + 2] = sh[i * ND + 2]; }
     for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]); }
     for (i = 0; i < nn; i++) NT[i] = Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]); TM = 1;
+    if (SK) { SD = FEMS.skinMotion(EX.model, SK, sh); for (i = 0; i < SK.nv; i++) ST[i] = Math.hypot(SD[3 * i], SD[3 * i + 1], SD[3 * i + 2]); }
     animT0 = clock() - 425;   // starts at the full swing, so a paused mode shows its shape
   }
 
@@ -1332,7 +1379,7 @@
       $('faceS').hidden = !(SHELL && sf.signed);
       each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
       $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
-      if ($('bSTime')) $('bSTime').hidden = !!ui.result.th;   // the run in time follows the loads alone
+      if ($('bSTime')) $('bSTime').hidden = !!ui.result.th || FEMS.hasParts(EX.model);   // the run in time follows the loads alone
     }
     if (ui.modes) {
       var md = ui.modes.list[ui.modeIx];
@@ -1435,7 +1482,16 @@
   function closeSheets() { $('backdrop').hidden = true; $('modelS').hidden = true; $('detailsS').hidden = true; if (paused) { paused = false; draw(); } }
   function countLine() {
     var ne = EX.model.conn.length / (SHELL ? 4 : 8);
-    return grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';
+    return grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + partsLine() + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';
+  }
+  /* the parts that are not elements, counted by kind: ", 8 beams, 24 links, 1 mass" */
+  function partsLine() {
+    var m = EX.model, n = { beam: 0, rod: 0, spring: 0, link: 0 }, mass = 0, legs = 0, out = '';
+    (m.lines || []).forEach(function (l) { if (n[l.kind] !== undefined) n[l.kind]++; });
+    (m.points || []).forEach(function (p) { if (p.m > 0) mass++; if (p.k) legs++; });
+    function add(c, one, many) { if (c) out += ', ' + grp(c) + ' ' + (c === 1 ? one : many); }
+    add(n.beam, 'beam', 'beams'); add(n.rod, 'rod', 'rods'); add(n.spring, 'spring', 'springs'); add(n.link, 'stiff link', 'stiff links'); add(mass, 'mass', 'masses'); add(legs, 'spring to the ground', 'springs to the ground');
+    return out;
   }
   function syncSheet() {
     var h = '';
@@ -1470,6 +1526,24 @@
   function where(n) { var X = EX.model.X; if (!(n >= 0)) return 'no single point'; return 'x ' + f3(X[3 * n]) + ', y ' + f3(X[3 * n + 1]) + ', z ' + f3(X[3 * n + 2]) + ' m'; }
   var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
     '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
+  /* What the beams, rods, springs, links and masses of the model carry in this result. */
+  function partsDetails(r) {
+    var m = EX.model, sv = skinVm(r), h = '<h3>Beams and other parts</h3><table><tr><th></th><th>Largest</th></tr>', top = { beam: null, rod: null, spring: null }, i;
+    function kn(v) { return f3(v / 1e3) + ' kN'; }
+    r.parts.lines.forEach(function (f, j) { var k = m.lines[j].kind; if (top[k] !== undefined && (top[k] === null || Math.abs(f.N) > Math.abs(top[k]))) top[k] = f.N; });
+    function sign(v) { return Math.abs(v) < 1e-9 ? '' : v > 0 ? ' pull' : ' push'; }
+    if (sv.topAt >= 0) h += '<tr><td>Stress in a beam or rod (von Mises)</td><td>' + fmtR(sv.top, 's') + '</td></tr>';
+    if (top.beam !== null) h += '<tr><td>Force along a beam</td><td>' + kn(Math.abs(top.beam)) + sign(top.beam) + '</td></tr>';
+    if (top.rod !== null) h += '<tr><td>Force in a rod</td><td>' + kn(Math.abs(top.rod)) + sign(top.rod) + '</td></tr>';
+    if (top.spring !== null) h += '<tr><td>Force in a spring</td><td>' + kn(Math.abs(top.spring)) + sign(top.spring) + '</td></tr>';
+    if (r.parts.joint) { var jf = r.parts.joint; h += '<tr><td>Force through the joint</td><td>' + kn(Math.hypot(jf.f[0], jf.f[1], jf.f[2])) + '</td></tr><tr><td>Moment through the joint</td><td>' + f3(Math.hypot(jf.m[0], jf.m[1], jf.m[2]) / 1e3) + ' kN·m</td></tr>'; }
+    var ground = 0; r.parts.points.forEach(function (p) { if (p.f) ground = Math.max(ground, Math.hypot(p.f[0], p.f[1], p.f[2])); });
+    if (ground > 0) h += '<tr><td>Force in a spring to the ground</td><td>' + kn(ground) + '</td></tr>';
+    h += '</table><p>A beam is drawn as the tube or box it stands for, and is worked out as a line with that section: its colour is the stress along its wall from pull, bending, shear and twisting. A stiff link holds two nodes as one rigid piece, a joint is a ring of such links.';
+    var masses = (m.points || []).filter(function (p) { return p.m > 0; });
+    if (masses.length) h += ' The dark block is a mass of ' + masses.map(function (p) { return f3(p.m / 1e3) + ' t'; }).join(', ') + ': it weighs under own weight and swings in the vibration modes.';
+    return h + '</p>';
+  }
   function details() {
     var r = ui.result, h = '', c = r.checks || [];
     if (r.heat) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = window.FEMHeatUI ? window.FEMHeatUI.details(r) : ''; return; }
@@ -1493,10 +1567,11 @@
     h += '<h3>Check against theory</h3>';
     if (c.length) {
       h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
-      c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
+      c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' || q.unit === 'kNm' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit === 'kNm' ? 'kN·m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
       h += '</table><p>' + esc(EX.text) + '</p>';
     } else if (r.th) h += '<p>The temperatures are part of the load, so there is no textbook value to compare with here.</p>';
     else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in the example menu brings it back.</p>';
+    if (SK && r.parts) h += partsDetails(r);
     h += '<h3>Loads and supports in balance</h3><table><tr><th>Direction</th><th>Load kN</th><th>Carried by supports kN</th></tr>';
     for (var i = 0; i < 3; i++) h += '<tr><td>' + AX[i] + '</td><td>' + f3(r.load[i] / 1e3) + '</td><td>' + f3(-r.react[i] / 1e3) + '</td></tr>';
     h += '</table>';
@@ -1645,7 +1720,7 @@
     each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });
     each('#toolsS button[data-ms]', function (b) { b.addEventListener('click', function () { blurVal(); setMode(b.getAttribute('data-ms')); }); });
     on('bSSolve', 'click', solve);
-    on('bSHeat', 'click', function () { blurVal(); setMode('heat'); });
+    on('bSHeat', 'click', function () { blurVal(); if (FEMS.hasParts(EX.model)) { toast(FEMS.MSG.lines, 'warn', 6000); return; } setMode('heat'); });
     on('bSModes', 'click', function () { blurVal(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
     on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
     /* the section plane */

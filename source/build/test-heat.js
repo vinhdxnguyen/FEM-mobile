@@ -78,6 +78,8 @@ X.LIST.forEach(function (e) {
   ok(e.id + ': nothing set is told', X.heatBC(ex, cfg).none === true);
   Hc.bc[a] = { k: 'T', v: 100 }; Hc.bc[b] = { k: 'h', v: 25, ta: 10 };
   var r = X.heatRun(ex, cfg);
+  /* heat has no beams, links or point masses yet: a model that carries them is turned away with a plain message */
+  if (ex.model.lines || ex.model.points) { ok(e.id + ': heat is turned away, since the model has beams and other parts', !r.ok && /beam|part/i.test(r.msg || ''), r.msg); return; }
   ok(e.id + ': heat at rest solves', r.ok && r.heat === true, r.msg);
   if (!r.ok) return;
   /* the coarse blade has long, narrow elements beside a steep fall of temperature: there the answer may dip under the fluid by about 1 % of the range (0.9 % measured) */
