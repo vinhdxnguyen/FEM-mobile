@@ -579,6 +579,60 @@ var FEMSX = (function (F, H) {
     })(k);
     return { rings: rings, blocks: blocks };
   }
+  /* A block of solid cells beside a shell mesh: ni x nj x nk bricks whose nodes go into M and whose corners are added to sconn.
+     fn(s, r, t) must be right-handed. Returns the block, laid out as Mesh.brick lays one out. */
+  function solidBlock(M, sconn, sblocks, name, S, R, T, fn) {
+    var ni = S.length - 1, nj = R.length - 1, nk = T.length - 1, w = ni + 1, sl = w * (nj + 1), nodes = new Int32Array(sl * (nk + 1)), i, j, k, e0 = sconn.length / 8;
+    for (k = 0; k <= nk; k++) for (j = 0; j <= nj; j++) for (i = 0; i <= ni; i++) nodes[k * sl + j * w + i] = M.node(fn(S[i], R[j], T[k]));
+    for (k = 0; k < nk; k++) for (j = 0; j < nj; j++) for (i = 0; i < ni; i++) { var a = k * sl + j * w + i; sconn.push(nodes[a], nodes[a + 1], nodes[a + w + 1], nodes[a + w], nodes[a + sl], nodes[a + sl + 1], nodes[a + sl + w + 1], nodes[a + sl + w]); }
+    var b = { name: name, dim: [ni, nj, nk], e0: e0, ne: ni * nj * nk, nodes: nodes }; sblocks.push(b); return b;
+  }
+  /* The walls of the floater as solid cells, one cell through the 50 mm wall, on the same lines as floaterSkin: each column a tube with
+     a deck inside its top and a plate inside its keel, each pontoon a box. The rings are both layers of the wall at a node of the frame. */
+  function floaterCells(M, fl, level, sconn, sblocks) {
+    var GEO = B3.GEO, t = AFLOAT.wall, nc = [16, 24, 32][level], step = [7.5, 3.75, 2.5][level], al = 2 * PI / nc, fat = Math.pow(Math.sin(al) / al * (2 + Math.cos(al)) / 3, -0.25);
+    var rings = {}, cz = GEO.colz, nq = nc / 4, Q = lin(nq), W = [0, 1], i, j, c, k, e0 = sconn.length / 8;
+    for (c = 0; c < 4; c++) (function (c) {
+      var e = c ? B3.arm(c - 1) : [0, 0, 0], cx = c ? GEO.R * e[0] : 0, cy = c ? GEO.R * e[1] : 0, rO = c ? GEO.ro : GEO.rc, rI = (rO - t) * fat, name = c ? 'Outer column ' + c : 'Centre column';
+      /* rows: every level of the frame, rows between them as in the plates, and one row as high as the wall is thick at each end, for the deck and the keel plate to meet */
+      var zs = [cz[0], cz[0] + t], row = [0], top = cz[cz.length - 1];
+      for (j = 1; j < cz.length; j++) {
+        var n = Math.max(1, Math.round((cz[j] - cz[j - 1]) / step));
+        for (i = 1; i <= n; i++) { var z = cz[j - 1] + (cz[j] - cz[j - 1]) * i / n; if (z === top) zs.push(top - t); zs.push(z); }
+        row.push(zs.length - 1);
+      }
+      var nr = zs.length - 1;
+      var wall = solidBlock(M, sconn, sblocks, name, lin(nc), W, lin(nr), function (s, r, u) { var a = al * (Math.round(s * nc) % nc), rr = (rO - r * t) * fat; return [cx + rr * Math.cos(a), cy + rr * Math.sin(a), zs[Math.round(u * nr)]]; });
+      var w = nc + 1, sl = 2 * w;
+      for (j = 0; j < cz.length; j++) { var ring = []; for (k = 0; k < 2; k++) for (i = 0; i < nc; i++) ring.push(wall.nodes[row[j] * sl + k * w + i]); rings['c' + c + ':' + j] = ring; }
+      /* the two ends, inside the wall: a square of cells in the middle and four strips from its sides out to the wall */
+      [[zs[0], zs[1]], [zs[nr - 1], zs[nr]]].forEach(function (zz) {
+        var a = 0.45 * rI;
+        solidBlock(M, sconn, sblocks, name, Q, Q, W, function (s, r, u) { return [cx + a * (2 * s - 1), cy + a * (2 * r - 1), zz[u]]; });
+        for (var q = 0; q < 4; q++) (function (q) {
+          var a0 = -PI / 4 + q * PI / 2, c0 = [a * Math.SQRT2 * Math.cos(a0), a * Math.SQRT2 * Math.sin(a0)], c1 = [a * Math.SQRT2 * Math.cos(a0 + PI / 2), a * Math.SQRT2 * Math.sin(a0 + PI / 2)];
+          solidBlock(M, sconn, sblocks, name, W, Q, W, function (r, s, u) {
+            var ix = (Math.round(s * nq) + q * nq - nc / 8 + nc) % nc, an = al * ix, ex = c0[0] + (c1[0] - c0[0]) * s, ey = c0[1] + (c1[1] - c0[1]) * s;
+            return [cx + ex + r * (rI * Math.cos(an) - ex), cy + ey + r * (rI * Math.sin(an) - ey), zz[u]];
+          });
+        })(q);
+      });
+    })(c);
+    var nb = [4, 6, 8][level], nh = [2, 4, 5][level], np = 2 * (nb + nh), nP = [3, 5, 8][level], sub = 2;
+    function around(ix, B, H) {   // the corner number ix of a box B wide and H high, anticlockwise seen against the pontoon's own direction
+      ix %= np;
+      if (ix <= nb) return [-B / 2 + B * ix / nb, -H / 2];
+      if (ix <= nb + nh) return [B / 2, -H / 2 + H * (ix - nb) / nh];
+      if (ix <= 2 * nb + nh) return [B / 2 - B * (ix - nb - nh) / nb, H / 2];
+      return [-B / 2, H / 2 - H * (ix - 2 * nb - nh) / nh];
+    }
+    for (k = 0; k < 3; k++) (function (k) {
+      var e = B3.arm(k), r1 = GEO.rc, r2 = GEO.R - GEO.ro, name = 'Pontoon ' + (k + 1), na = nP * sub, w = np + 1, sl = 2 * w;
+      var box = solidBlock(M, sconn, sblocks, name, lin(np), W, lin(na), function (s, r, u) { var q = around(Math.round(s * np), GEO.pb - 2 * r * t, GEO.ph - 2 * r * t), d = r1 + (r2 - r1) * Math.round(u * na) / na; return [d * e[0] - q[0] * e[1], d * e[1] + q[0] * e[0], GEO.zp + q[1]]; });
+      for (j = 0; j <= nP; j++) { var ring = []; for (var l = 0; l < 2; l++) for (i = 0; i < np; i++) ring.push(box.nodes[j * sub * sl + l * w + i]); rings['p' + k + ':' + j] = ring; }
+    })(k);
+    return { rings: rings, blocks: null, e0: e0, ne: sconn.length / 8 - e0 };
+  }
   function nearestIx(list, v) { var b = 0; for (var i = 1; i < list.length; i++) if (Math.abs(list[i] - v) < Math.abs(list[b] - v)) b = i; return b; }
   /* The floater as parts beside the mesh. With a `skin` (floaterSkin) the columns and the pontoons are the plates of that skin, and each
      node of the frame holds the ring of the wall around it; without one they are beams. The struts are beams either way. */
@@ -625,10 +679,13 @@ var FEMSX = (function (F, H) {
       sblocks.push({ name: 'Tower', dim: [nc, 1, nz], e0: nHub, ne: nc * nz, nodes: nodes });
     }
     /* the floater's own frame, and its walls where it is plates: these go into the mesh before it is closed */
-    var fl = afloat ? B3.floater({ nPon: [3, 5, 8][level], nStrut: [2, 4, 6][level] }) : null, plates = opt.floater === 'plates', skin = null;
-    if (plates) { mats.push({ name: 'Floater wall', t: AFLOAT.wall, E: fl.E, nu: fl.E / (2 * fl.G) - 1, rho: fl.rho }); skin = floaterSkin(M, fl, level, 4); }
-    var model = M.done(mats), nS = sconn.length / 8, semat = new Uint8Array(nS); for (i = nHub; i < nS; i++) semat[i] = 1;
+    var fl = afloat ? B3.floater({ nPon: [3, 5, 8][level], nStrut: [2, 4, 6][level] }) : null, plates = opt.floater === 'plates', cells = opt.floater === 'solid', skin = null, nTow = sconn.length / 8 - nHub;
+    if (plates || cells) mats.push({ name: 'Floater wall', t: AFLOAT.wall, E: fl.E, nu: fl.E / (2 * fl.G) - 1, rho: fl.rho });
+    if (plates) skin = floaterSkin(M, fl, level, 4);
+    if (cells) { mats[4].fixed = true; skin = floaterCells(M, fl, level, sconn, sblocks); }   // the cells are drawn with their wall, so it is not typed
+    var model = M.done(mats), nS = sconn.length / 8, semat = new Uint8Array(nS); for (i = nHub; i < nS; i++) semat[i] = i < nHub + nTow ? 1 : 2;
     model.solids = { conn: Int32Array.from(sconn), emat: semat, mat: [{ name: 'Hub', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }, { name: 'Tower', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }] };
+    if (cells) model.solids.mat.push({ name: 'Floater', E: fl.E, nu: fl.E / (2 * fl.G) - 1, rho: fl.rho });
     /* the face of the hub toward the tower is joined to the shaft as a whole, so the rims of the fittings are tied everywhere else */
     /* The links of this model are a thousand times as stiff as the plate of a root fitting, not as the stiffest part in it, the steel
        block of the hub: the whole turbine drifts and tilts by far more than its joints give, and links stiffer than they need to be
@@ -667,7 +724,7 @@ var FEMSX = (function (F, H) {
       fair = [1, 2, 3].map(function (c) { return hull.at['c' + c + ':2']; }); wl = [0, 1, 2, 3].map(function (c) { return hull.at['c' + c + ':4']; });
       ['Centre column', 'Outer column 1', 'Outer column 2', 'Outer column 3', 'Pontoon 1', 'Pontoon 2', 'Pontoon 3'].forEach(function (nm) {
         var more = { loads: ['f'], sup: /column/.test(nm) ? [S_FIX] : [] };
-        regions.push(skin ? surface(model, nm, skin.blocks[nm], 1, more) : lineRegion(model, nm, hull.runs[nm], more));
+        regions.push(plates ? surface(model, nm, skin.blocks[nm], 1, more) : lineRegion(model, nm, hull.runs[nm], more));   // as solid cells a column is loaded and held at its bulkheads
       });   // a column can be held fast, as on a quay or on the sea bed
     } else {
       var foot;
@@ -686,6 +743,7 @@ var FEMSX = (function (F, H) {
     /* the beams of the tower follow the material and the wall typed for it */
     function sync(cfg) {
       var m = cfg.mats[3], kk = m.t / T.t0;
+      if (cells) { var f = model.solids.mat[2], mf = cfg.mats[4]; f.E = mf.E; f.nu = mf.nu; f.rho = mf.rho; }
       if (solid) { var c = model.solids.mat[1]; c.E = m.E; c.nu = m.nu; c.rho = m.rho; }
       else tubes.forEach(function (q) { q[0].E = m.E; q[0].nu = m.nu; q[0].rho = m.rho; q[0].sec = towerSec(q[1], kk); });
     }
@@ -709,7 +767,7 @@ var FEMSX = (function (F, H) {
     var simple = ' It is a simple turbine, not a real one: the blades are hollow shells without the thick root and the stiff spar of a real blade, so they bend far more and swing far slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
     if (hull) return Object.assign(common, { afloat: lift,
       def: { sup: {}, loads: push.concat(wind), g: 0 },
-      text: about + ' The tower stands on the centre column of the floater of the 3D floater example: ' + (plates ? 'its four columns and three pontoons as plates of 50 mm steel, each tied to a bulkhead at every level of the frame, and its three struts as beams, with ' : 'three outer columns, three pontoons and three struts as beams, drawn as the tubes and boxes they stand for, with ') + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons, which lets the whole float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. The rotor stands upwind and the wind blows along y. With the own weight on, the push of the water on the hull is a load too.' + simple + ' The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough. Its steel is fixed for now.',
+      text: about + ' The tower stands on the centre column of the floater of the 3D floater example: ' + (plates || cells ? 'its four columns and three pontoons as ' + (cells ? 'solid cells, one through their wall' : 'plates') + ' of 50 mm steel, each tied to a bulkhead at every level of the frame, and its three struts as beams, with ' : 'three outer columns, three pontoons and three struts as beams, drawn as the tubes and boxes they stand for, with ') + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons, which lets the whole float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. The rotor stands upwind and the wind blows along y. With the own weight on, the push of the water on the hull is a load too.' + simple + ' The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough. Its steel is fixed for now.',
       checks: function (cfg, res) {
         var out = [], P = thrust(cfg), GEO = B3.GEO; if (!P || (cfg.psup && cfg.psup.length) || Object.keys(cfg.sup).length) return out;
         /* a body on springs: all of the thrust goes to the mooring, and its moment about the fairlead level to the two outer columns beside the wind */
@@ -730,7 +788,7 @@ var FEMSX = (function (F, H) {
         out.push({ label: 'Movement of the blade tips against the hub', fe: tipsMove(res), ref: bladeBeam(P, cfg.mats[0], cfg.mats[1], G), unit: 'mm' });
         return out;
       } });
-  }, { opts: [{ key: 'tower', label: 'Tower', choices: [['beam', 'Beam'], ['solid', 'Solid cells']] }, { key: 'floater', label: 'Floater', choices: [['beam', 'Beam'], ['plates', 'Plates'], ['none', 'None']] }], parts: [['Blades', 'Plates'], ['Hub', 'Solid cells'], ['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
+  }, { opts: [{ key: 'tower', label: 'Tower', choices: [['beam', 'Beam'], ['solid', 'Solid cells']] }, { key: 'floater', label: 'Floater', choices: [['beam', 'Beam'], ['plates', 'Plates'], ['solid', 'Solid cells', 'hidden'], ['none', 'None']] }], parts: [['Blades', 'Plates'], ['Hub', 'Solid cells'], ['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
 
   /* 6. Solid cantilever */
   add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {

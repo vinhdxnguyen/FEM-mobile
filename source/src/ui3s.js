@@ -1517,7 +1517,7 @@
       (it.parts || []).forEach(function (q) { h += '<div class="field part"><span>' + esc(q[0]) + '</span><b>' + esc(q[1]) + '</b></div>'; });
       (it.opts || []).forEach(function (o) {
         h += '<div class="field part"><span>' + esc(o.label) + '</span><div class="seg">';
-        o.choices.forEach(function (c) { h += '<button data-po="' + esc(o.key) + ':' + esc(c[0]) + '"' + (EX.opt[o.key] === c[0] ? ' class="on"' : '') + '>' + esc(c[1]) + '</button>'; });
+        o.choices.forEach(function (c) { if (c[2] === 'hidden' && EX.opt[o.key] !== c[0]) return; h += '<button data-po="' + esc(o.key) + ':' + esc(c[0]) + '"' + (EX.opt[o.key] === c[0] ? ' class="on"' : '') + '>' + esc(c[1]) + '</button>'; });
         h += '</div></div>';
       });
     }

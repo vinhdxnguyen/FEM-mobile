@@ -12,7 +12,7 @@ const HT = 130, STEEL_RHO = 7850, SHELLS = [744, 3456, 6432], HUB = [24, 192, 45
 // ---------- 1. the list knows the parts ----------
 {
   const it = X.LIST.filter((x) => x.id === 'turbine')[0];
-  ok(it && it.title === 'Wind turbine' && it.opts.length === 2 && it.opts[0].key === 'tower' && it.opts[0].choices.map((c) => c[0]).join() === 'beam,solid' && it.opts[1].key === 'floater' && it.opts[1].choices.map((c) => c[0]).join() === 'beam,plates,none', 'the turbine is in the list, with a choice for its tower and for its floater');
+  ok(it && it.title === 'Wind turbine' && it.opts.length === 2 && it.opts[0].key === 'tower' && it.opts[0].choices.map((c) => c[0]).join() === 'beam,solid' && it.opts[1].key === 'floater' && it.opts[1].choices.map((c) => c[0]).join() === 'beam,plates,solid,none' && it.opts[1].choices[2][2] === 'hidden', 'the turbine is in the list, with a choice for its tower and for its floater');
   ok(it.parts.map((p) => p.join(':')).join() === 'Blades:Plates,Hub:Solid cells,Shaft:Beam,Nacelle:Mass', 'and names the kind of its other parts');
   ok(X.build('turbine', 0).opt.floater === 'beam' && X.build('turbine', 0, { floater: 'none' }).opt.floater === 'none' && X.build('turbine', 0).opt.tower === 'beam' && X.build('turbine', 0, { tower: 'solid' }).opt.tower === 'solid' && X.build('turbine', 0, { tower: 'paper', roof: 1 }).opt.tower === 'beam', 'a choice that is not offered falls back to the first one');
   ok(X.LIST.filter((x) => x.opts).length === 1 && JSON.stringify(X.build('plate', 1).opt) === '{}', 'the other examples have no such choice');
@@ -158,6 +158,51 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
   near(drop(ex, [0, 0, -1]), drop(ref, [0, 0, -1]), 0.03, tag + 'an outer column pushed down sinks as on the hull of beams, within 3 %');
   near(drop(ex, [0, 1, 0]), drop(ref, [0, 1, 0]), 0.07, tag + 'and pushed sideways it gives way as on the hull of beams, within 7 %');
+  const md = X.runModes(ex, cfg, 10), mr = X.runModes(ref, X.defaults(ref), 10);
+  ok(md.ok && mr.ok && md.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - mr.modes[i].f) < 0.02 * mr.modes[i].f), tag + 'its ten slowest modes are those of the hull of beams, within 2 %', md.ok ? md.modes.map((z) => z.f.toFixed(4)).join(' ') : md.error);
+  if (lv > 0) return;
+  const c2 = X.defaults(ex); c2.g = 1; c2.loads.forEach((l) => { l.v = 0; }); const r2 = X.run(ex, c2);
+  ok(r2.ok && Math.abs(r2.load[2]) < 1e-6 * r2.gross && Math.abs(r2.U[ex.hull.at['c0:4'] * 6 + 2]) < 0.2, tag + 'under its own weight the push of the water balances it', r2.ok ? r2.load[2] + ' of ' + r2.gross : r2.error);
+}));
+
+// ---------- 4d. the floater as solid cells: one cell through the wall, both layers of a ring tied to the node of the frame ----------
+[0, 1, 2].forEach((lv) => ['beam', 'solid'].forEach((tw) => {
+  if (lv > 0 && tw === 'solid') return;
+  const ex = X.build('turbine', lv, { tower: tw, floater: 'solid' }), cfg = X.defaults(ex), m = ex.model, sc = m.solids.conn, P = m.X, tag = 'solid floater, ' + tw + ' tower, level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv];
+  const ref = X.build('turbine', lv, { tower: tw, floater: 'beam' });
+  ok(ex.opt.floater === 'solid' && m.conn.length === ref.model.conn.length, tag + 'it builds, with no shell element more than the rotor has');
+  // the cells of the hull: right-handed, and closed wall to wall
+  const cnt = new Map(); let cells = 0, wrong = 0, vol = 0;
+  for (let i = 0; i < sc.length / 8; i++) {
+    if (m.solids.emat[i] !== 2) continue; cells++;
+    const p = (k) => [P[3 * sc[8 * i + k]], P[3 * sc[8 * i + k] + 1], P[3 * sc[8 * i + k] + 2]], o = p(0), a = p(1), b = p(3), c = p(4), u = [0, 1, 2].map((d) => a[d] - o[d]), v = [0, 1, 2].map((d) => b[d] - o[d]), w = [0, 1, 2].map((d) => c[d] - o[d]);
+    const tp = (u[1] * v[2] - u[2] * v[1]) * w[0] + (u[2] * v[0] - u[0] * v[2]) * w[1] + (u[0] * v[1] - u[1] * v[0]) * w[2]; if (!(tp > 0)) wrong++; vol += tp;
+    F.FACE.forEach((f) => { const key = f.map((j) => sc[8 * i + j]).sort((x, y) => x - y).join('_'); cnt.set(key, (cnt.get(key) || 0) + 1); });
+  }
+  let many = 0; cnt.forEach((v) => { if (v > 2) many++; });
+  ok(cells === [984, 2232, 4064][lv] && wrong === 0 && many === 0, tag + 'the hull is ' + cells + ' solid cells, all the right way round, no face shared by three', cells + ' ' + wrong + ' ' + many);
+  near(vol, 532, 0.02, tag + 'about 532 cubic metres of steel in its wall, whatever the mesh');
+  ok(m.solids.mat.length === 3 && m.solids.mat[2].name === 'Floater' && m.solids.mat[2].E === ex.hull.fl.E && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].fixed === true, tag + 'its steel is the frame\'s, and its wall is not typed');
+  const beams = m.lines.filter((l) => l.kind === 'beam').length;
+  ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP + 1) && ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true)), tag + 'only the struts of the floater are beams, and every node of the frame holds both layers of a ring', beams + ' ' + ex.hull.joints.length);
+  ok(ex.regions.filter((r) => /column|Pontoon/.test(r.name)).length === 7 && ex.regions.filter((r) => /column/.test(r.name)).every((r) => r.line && r.sup.length === 1), tag + 'columns and pontoons are loaded and held at their bulkheads');
+  const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
+  near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
+  const r = X.run(ex, cfg);
+  ok(r.ok && r.checks.length === 3 && r.residual < 5e-6, tag + 'it solves on its springs', r.ok ? r.residual : r.error);
+  if (!r.ok) return;
+  ok(Math.abs(r.checks[0].diff) < 1e-3 && Math.abs(r.checks[1].diff) < 1e-3 && Math.abs(r.checks[2].diff) < tolTip[lv], tag + 'drift, tilt and blade tips as with beams', r.checks.map((q) => (q.diff * 100).toFixed(3)).join(' '));
+  ok([0, 1, 2].every((d) => Math.abs(r.load[d] + r.react[d]) < 1e-4 * r.gross), tag + 'the springs carry the load');
+  const ringN = ex.hull.skin.rings['c1:3'][0];
+  ok(r.solid6 && [0, 1, 2, 3, 4, 5].every((q) => isFinite(r.solid6[ringN * 6 + q])), tag + 'the cells of the hull have their stresses at the nodes');
+  if (tw === 'solid') return;
+  // against the hull of beams: the centre column held, an outer column pushed down and sideways. One linear cell through
+  // the wall is a little stiff where a wall bends in its own plane, and comes closer with the mesh.
+  const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
+  const dz = drop(ex, [0, 0, -1]) / drop(ref, [0, 0, -1]), dy = drop(ex, [0, 1, 0]) / drop(ref, [0, 1, 0]);
+  ok(dz > 0.94 && dz < 1.01, tag + 'an outer column pushed down sinks as on the hull of beams, within 6 %', dz.toFixed(4));
+  ok(dy > [0.85, 0.88, 0.9][lv] && dy < 1.01, tag + 'and pushed sideways it gives way a little less: ' + ((1 - dy) * 100).toFixed(1) + ' % stiffer than the hull of beams', dy.toFixed(4));
+  if (lv === 2) return;
   const md = X.runModes(ex, cfg, 10), mr = X.runModes(ref, X.defaults(ref), 10);
   ok(md.ok && mr.ok && md.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - mr.modes[i].f) < 0.02 * mr.modes[i].f), tag + 'its ten slowest modes are those of the hull of beams, within 2 %', md.ok ? md.modes.map((z) => z.f.toFixed(4)).join(' ') : md.error);
   if (lv > 0) return;
