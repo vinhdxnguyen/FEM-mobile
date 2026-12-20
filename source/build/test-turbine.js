@@ -171,6 +171,16 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
   ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP - 1), tag + 'only the struts of the floater are beams, and every node of the frame but the first and the last of each pontoon holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
   ok(ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true && m.lines[q].kind === 'link')) && ex.regions.filter((r) => /column|Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length > 0), tag + 'the bulkheads stay out of the picture, and columns and pontoons are faces to load');
+  // the ties of the joined hull, as in the floater hull example: every mass, spring and push of the water reaches the model, and the sharp corners are marked
+  {
+    const nn = m.X.length / 3, up = new Int32Array(nn).map((_, i) => i), root = (a) => { while (up[a] !== a) { up[a] = up[up[a]]; a = up[a]; } return a; }, join = (a, b) => { up[root(a)] = root(b); };
+    for (let i = 0; i < c.length / 4; i++) for (let k = 1; k < 4; k++) join(c[4 * i], c[4 * i + k]);
+    if (m.solids) for (let i = 0; i < m.solids.conn.length / 8; i++) for (let k = 1; k < 8; k++) join(m.solids.conn[8 * i], m.solids.conn[8 * i + k]);
+    m.lines.forEach((l) => join(l.a, l.b));
+    const Fv = new Float64Array(nn * 6); ex.afloat(Fv); const loaded = new Set(); m.points.forEach((p) => loaded.add(p.n)); for (let i = 0; i < nn; i++) if (Fv[6 * i + 2]) loaded.add(i);
+    let off = 0; loaded.forEach((n) => { if (root(n) !== root(ex.top)) off++; });
+    ok(loaded.size > 20 && off === 0 && ex.blocks.filter((b) => b.sharp).length === 12, tag + 'every mass, spring and push of the water is tied into the model, and the twelve sharp corners of the hull are marked', loaded.size + ' ' + off);
+  }
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
   ok(ex.ballast > 13.5e6 && ex.ballast < ref.ballast, tag + 'a little less ballast than with beams, for the decks and keel plates', ex.ballast + ' ' + ref.ballast);

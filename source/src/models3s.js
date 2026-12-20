@@ -681,7 +681,9 @@ var FEMSX = (function (F, H) {
         blocks[name].push(M.sheet(name, lin(w), lin(2), function (s, r) { var ix = 1 + (flip ? w - Math.round(s * w) : Math.round(s * w)), rr = Math.round(r * 2); return rr === 0 ? A(ix) : rr === 1 ? Md(ix) : O(ix); }, mat));
         [[A(0), A(1), Md(1), O(1)], [A(n2 - 1), A(n2), O(n2 - 1), Md(n2 - 1)]].forEach(function (c4) {
           if (flip) c4 = [c4[1], c4[0], c4[3], c4[2]];
-          blocks[name].push(M.sheet(name, [0, 1], [0, 1], function (s, r) { return c4[r ? 3 - s : s]; }, mat));
+          /* sharp: the stress read at a corner of this element grows as the mesh gets finer, and Details says so where the largest stress sits there */
+          var kite = M.sheet(name, [0, 1], [0, 1], function (s, r) { return c4[r ? 3 - s : s]; }, mat); kite.sharp = true;
+          blocks[name].push(kite);
         });
       });
       [0, 1].forEach(function (far) {
@@ -1425,6 +1427,7 @@ var FEMSX = (function (F, H) {
       for (i = 0; i < nn; i++) if (res.solid6[6 * i] === res.solid6[6 * i]) { var sv6 = F.vonMises3(res.solid6.subarray(6 * i, 6 * i + 6)); if (sv6 > top) { top = sv6; topAt = i; } }
     }
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt;
+    if (topAt >= 0 && ex.kind === 'shell') res.maxVmSharp = ex.blocks.some(function (b) { return b.sharp && Array.prototype.indexOf.call(b.nodes, topAt) >= 0; });   // at a sharp corner of the mesh
     res.field = fields(ex, cfg, res);
     if (F.hasParts(ex.model)) res.parts = { lines: F.lineForces(ex.model, res.U), points: F.pointForces(ex.model, res.U), joint: ex.joint ? F.jointForces(ex.model, res.U, ex.joint) : null };
     var pick = {

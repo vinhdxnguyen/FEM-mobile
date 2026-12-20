@@ -192,6 +192,14 @@ const modes = {}, drops = {};
   ok(ends.length === 3 && ends.every((n) => Math.abs(Math.hypot(m.X[3 * n], m.X[3 * n + 1]) - B3.GEO.rc) < 1e-9), tag + 'the share of each pontoon next to the centre column sits at the wall of that column', ends.length);
 });
 
+// ---------- 3f. the largest stress at a sharp corner of the mesh is named as such ----------
+[0, 1, 2].forEach((lv) => {
+  const ex = X.build('hull', lv, { hull: 'plates' }), tag = 'plates, level ' + lv + ': ';
+  ok(ex.blocks.filter((b) => b.sharp).length === 12, tag + 'the twelve elements that run out to a point where a side of a pontoon touches its column are marked');
+  const c = X.defaults(ex); c.sup['Centre column'] = 'fix'; c.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: [0, 0, -1] }]; const r = X.run(ex, c), r0 = X.run(ex, X.defaults(ex));
+  ok(r.ok && r.maxVmSharp === true && r0.ok && r0.maxVmSharp === false, tag + 'with an outer column pushed down the largest stress sits at such a point, and the result says so; with the push on the centre column it does not', r.maxVmSharp + ' ' + r0.maxVmSharp);
+});
+
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
@@ -217,7 +225,15 @@ const modes = {}, drops = {};
     t.click('#bSDetails'); const body = t.text('detSBody');
     ok(/Drift of the floater along the push/.test(body) && /Largest stress \(von Mises\)/.test(body) && !/NaN|undefined|Infinity/.test(body), k + ': Details shows the checks and the largest stress, with no broken number', body.slice(0, 160));
     ok(k === 'plates' ? /two faces of the plate/.test(body) && /Stress components/.test(body) : !/two faces of the plate/.test(body) && !/Stress components/.test(body) && !/no single point/.test(body) && (k === 'beam' ? /in the wall of a beam/.test(body) : /in the solid cells/.test(body)), k + ': and speaks of plates only where the hull has them', body.slice(0, 260));
+    ok(!/runs out to a sharp point/.test(body), k + ': with the push on the centre column the largest stress is not at a sharp corner, and Details says nothing of one');
     t.click('#detailsS [data-xs]');
+    if (k === 'plates') {   // an outer column pushed down: the largest stress sits where a side of its pontoon touches it, and Details says what that point is
+      const keep = t.cfg().loads; t.cfg().sup['Centre column'] = 'fix'; t.cfg().loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: [0, 0, -1] }];
+      t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'plates: with an outer column pushed down it solves', toast(t));
+      t.click('#bSDetails'); ok(/runs out to a sharp point/.test(t.text('detSBody')) && /grows as the mesh gets finer/.test(t.text('detSBody')), 'plates: Details says the largest stress sits at a sharp corner of the mesh', t.text('detSBody').slice(0, 300));
+      t.click('#detailsS [data-xs]'); delete t.cfg().sup['Centre column']; t.cfg().loads = keep;
+      t.api().solve(); await until(() => !!t.ui().result && !t.api().busy());
+    }
     // a tap on the picture and a column held: nothing breaks on a hull without plates
     t.tapScreen(195, 300); t.frame(); ok(t.errors.length === 0, k + ': a tap on the picture is taken without an error', t.errors.join('|'));
     ok(t.api().modes(10) === true && t.ui().mode === 'modes' && t.ui().modes.list.length === 10 && t.ui().modes.nRigid === 0 && Math.abs(t.ui().modes.list[0].f - 0.0096) < 0.0004, k + ': Modes shows ten, the slow drift on the mooring first', toast(t));

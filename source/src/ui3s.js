@@ -1577,7 +1577,7 @@
     h += '<p>Largest movement</p><div class="big">' + fmtR(r.maxU, 'u') + '</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
     /* a model of beams or of solid cells alone has no plate to speak of: its largest stress is the beams' or the cells' */
     var noPlate = SHELL && !EX.model.conn.length, sv0 = noPlate && !(r.maxVmAt >= 0) ? skinVm(r) : null;
-    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(sv0 ? sv0.top : r.maxVm, 's') + '</div><p>' + (sv0 ? 'in the wall of a beam, where the picture is reddest' : 'at ' + where(r.maxVmAt) + (noPlate ? ', in the solid cells' : SHELL ? ', the worse of the two faces of the plate' : '')) + '. Tap a point of the picture to read its values.</p>';
+    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(sv0 ? sv0.top : r.maxVm, 's') + '</div><p>' + (sv0 ? 'in the wall of a beam, where the picture is reddest' : 'at ' + where(r.maxVmAt) + (noPlate ? ', in the solid cells' : SHELL ? ', the worse of the two faces of the plate' : '')) + '. Tap a point of the picture to read its values.</p>' + (r.maxVmSharp ? '<p>That point is at a corner of the mesh where a plate runs out to a sharp point, as where the side of a pontoon touches the round wall of its column. The stress there has no finite answer: it grows as the mesh gets finer, so take the stress a little way off that point as the one to judge by.</p>' : '');
     if (!noPlate) {
     h += '<h3>Stress components</h3><table><tr><th>' + su + '</th><th>Lowest</th><th>Highest</th></tr>';
     FS.forEach(function (f) {
