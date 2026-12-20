@@ -302,10 +302,44 @@ var FEMSX = (function (F, H) {
     return [xc - sg * yt * Math.sin(th), yc + sg * yt * Math.cos(th)];
   }
   var BLADE = { L: 20, c0: 2.4, c1: 0.8, tw: 12, m: 0.04, p: 0.4, tk: 0.18, web: 0.3 };   // span, chord at root and tip (m), twist at the root (degrees, none at the tip), NACA 4418, web at 30 % of the chord
-  /* a point of the blade: r along the span (0 root, 1 tip), xc along the chord, on the upper or the lower side. The blade turns about the web line. */
-  function bladePt(r, xc, up) {
-    var B = BLADE, c = B.c0 + (B.c1 - B.c0) * r, a = B.tw * (1 - r) * PI / 180, q = naca4(B.m, B.p, B.tk, xc, up), y = (q[0] - B.web) * c, z = q[1] * c;
-    return [B.L * r, y * Math.cos(a) + z * Math.sin(a), -y * Math.sin(a) + z * Math.cos(a)];
+  /* The shape of the blade of the IEA 15 MW reference turbine, in the units of BLADE (the wind turbine grows them by its scales): a round
+     root, as wide as the chord there, for the first 2 % of the span, a blend from the round root to the thickest airfoil, half as thick
+     as it is wide, by 15 %, then thinner airfoils out to the tip; the chord widest at 23 % of the span. From the report of the turbine
+     (IEA Wind TCP Task 37, NREL/TP-5000-75698, 2020): root 5.20 m across, round for 2.34 m, the 50 % airfoil reached at 17.55 m, the
+     largest chord 5.77 m at 27.2 m (Table 2-1 and section 2.1), and the relative thickness of the airfoils placed along the span
+     (FFA-W3-500 at 15 %, -360 at 25 %, -330 at 33 %, -301 at 44 %, -270 at 54 %, -241 at 64 % and -211 from 77 % to the tip). The
+     tip chord, the camber and the twist stay those of BLADE: the report gives no number for them. */
+  var IEA15 = { round: 0.02, blend: 0.15, chord: [[0, 5.2 / 2.4], [27.2 / 117, 5.77 / 2.4], [1, 0.8]],
+    tk: [[0.15, 0.5], [0.25, 0.36], [0.33, 0.33], [0.44, 0.301], [0.54, 0.27], [0.64, 0.241], [0.77, 0.211], [1, 0.211]] };
+  function interp(tab, r) {
+    if (r <= tab[0][0]) return tab[0][1];
+    for (var i = 1; i < tab.length; i++) if (r <= tab[i][0]) return tab[i - 1][1] + (tab[i][1] - tab[i - 1][1]) * (r - tab[i - 1][0]) / (tab[i][0] - tab[i - 1][0]);
+    return tab[tab.length - 1][1];
+  }
+  /* how far a section of a shaped blade has gone from the round root to the airfoil: 0 on the round part, 1 from the end of the blend */
+  function airfoilShare(pf, r) { var u = Math.max(0, Math.min(1, (r - pf.round) / (pf.blend - pf.round))); return u * u * (3 - 2 * u); }
+  /* a point of the blade: r along the span (0 root, 1 tip), xc along the chord, on the upper or the lower side. The blade turns about the web line.
+     With a shape pf (IEA15) the section is a blend of a circle as wide as the chord and the airfoil, and the blade turns about the middle
+     of the circle at the root, moving to the web line as the airfoil takes over. A point of the circle goes by its angle round the
+     outline: a third of the way round at the web line, so that the steps between the stations are even round the circle. */
+  function bladePt(r, xc, up, pf) {
+    var B = BLADE;
+    if (!pf) {
+      var c = B.c0 + (B.c1 - B.c0) * r, a = B.tw * (1 - r) * PI / 180, q = naca4(B.m, B.p, B.tk, xc, up), y = (q[0] - B.web) * c, z = q[1] * c;
+      return [B.L * r, y * Math.cos(a) + z * Math.sin(a), -y * Math.sin(a) + z * Math.cos(a)];
+    }
+    var w = airfoilShare(pf, r), cc = interp(pf.chord, r), aa = B.tw * (1 - r) * PI / 180, af = naca4(B.m, B.p, interp(pf.tk, r), xc, up);
+    var th = PI * (xc <= B.web ? sqrt(xc / B.web) / 3 : 1 / 3 + 2 / 3 * (xc - B.web) / (1 - B.web)), sg = up ? 1 : -1;
+    var px = (1 - w) * (0.5 - 0.5 * Math.cos(th)) + w * af[0], pz = (1 - w) * sg * 0.5 * Math.sin(th) + w * af[1], yy = (px - (0.5 * (1 - w) + B.web * w)) * cc, zz = pz * cc;
+    return [B.L * r, yy * Math.cos(aa) + zz * Math.sin(aa), -yy * Math.sin(aa) + zz * Math.cos(aa)];
+  }
+  /* the rows of a shaped blade along its span: nL steps, with a row at the end of the round root, at the end of the blend and at the widest chord */
+  function bladeRows(pf, nL) {
+    var cut = [0, pf.round, pf.blend, pf.chord[1][0], 1], len = [], n = [], i, j, used = 0, rows = [0];
+    for (i = 0; i < 4; i++) { len.push(cut[i + 1] - cut[i]); n.push(Math.max(1, Math.floor(len[i] * nL))); used += n[i]; }
+    while (used < nL) { var b = 0; for (i = 1; i < 4; i++) if (len[i] / n[i] > len[b] / n[b]) b = i; n[b]++; used++; }
+    for (i = 0; i < 4; i++) for (j = 1; j <= n[i]; j++) rows.push(j === n[i] ? cut[i + 1] : cut[i] + len[i] * j / n[i]);
+    return rows;
   }
   /* chord stations from the tail to the nose, with the web on one of them and smaller steps round the nose */
   function bladeStations(n) {
@@ -317,13 +351,13 @@ var FEMSX = (function (F, H) {
   /* Beam theory for the blade under a force P at the tip, straight down: the drop of the tip.
      Each section is a thin wall (skin and web) with its own stiffness against bending in both directions; the sum runs along the span. */
   function bladeBeam(P, skin, web, G) {
-    var B = BLADE, NS = 200, NC = 120, sum = 0, k, i;
+    var B = BLADE, NS = 200, NC = 120, sum = 0, k, i, pf = G && G.pf;
     for (k = 0; k < NS; k++) {
       var r = (k + 0.5) / NS, pts = [], seg = [], A = 0, Sy = 0, Sz = 0, Jyy = 0, Jzz = 0, Jyz = 0;
-      for (i = 0; i <= NC; i++) pts.push(bladePt(r, 1 - i / NC, true));
-      for (i = 1; i <= NC; i++) pts.push(bladePt(r, i / NC, false));
+      for (i = 0; i <= NC; i++) pts.push(bladePt(r, 1 - i / NC, true, pf));
+      for (i = 1; i <= NC; i++) pts.push(bladePt(r, i / NC, false, pf));
       for (i = 0; i + 1 < pts.length; i++) seg.push([pts[i], pts[i + 1], skin.E * skin.t]);
-      seg.push([bladePt(r, B.web, true), bladePt(r, B.web, false), web.E * web.t]);
+      seg.push([bladePt(r, B.web, true, pf), bladePt(r, B.web, false, pf), web.E * web.t]);
       seg.forEach(function (g) {
         var dy = g[1][1] - g[0][1], dz = g[1][2] - g[0][2], l = Math.hypot(dy, dz), w = g[2] * l, my = (g[0][1] + g[1][1]) / 2, mz = (g[0][2] + g[1][2]) / 2;
         A += w; Sy += w * my; Sz += w * mz; Jyy += w * (my * my + dy * dy / 12); Jzz += w * (mz * mz + dz * dz / 12); Jyz += w * (my * mz + dy * dz / 12);
@@ -335,13 +369,14 @@ var FEMSX = (function (F, H) {
     return G ? sum * Math.pow(G.sL / G.sc, 3) : sum;   // a longer span grows the drop with its cube, a larger section shrinks it the same way
   }
   var GLASS = { E: 25e9, nu: 0.3, rho: 1900 }, BLADE_N = [6, 12, 16], BLADE_NL = [16, 40, 56], BLADE_NW = [2, 3, 4];   // a glass-fibre laminate; elements round half the section, along the span and across the web at the three levels
-  /* The two skins and the web of one blade as three sheets (materials 0, 0 and 1). put(p) moves a point of the blade to its place; without it the blade lies along x. */
-  function bladeSheets(M, level, put, names) {
-    var B = BLADE, n = BLADE_N[level], nL = BLADE_NL[level], nw = BLADE_NW[level], xs = bladeStations(n).xs, to = put || function (p) { return p; };
+  /* The two skins and the web of one blade as three sheets (materials 0, 0 and 1). put(p) moves a point of the blade to its place; without it the blade lies along x.
+     pf: the shape of the blade, if it is not the plain one of BLADE. */
+  function bladeSheets(M, level, put, names, pf) {
+    var B = BLADE, n = BLADE_N[level], nL = BLADE_NL[level], nw = BLADE_NW[level], xs = bladeStations(n).xs, to = put || function (p) { return p; }, R = pf ? bladeRows(pf, nL) : lin(nL);
     function at(s) { return xs[Math.round(s * n)]; }
-    var up = M.sheet(names[0], lin(n), lin(nL), function (s, r) { return to(bladePt(r, at(s), true)); }, 0);
-    var lo = M.sheet(names[1], lin(n), lin(nL), function (s, r) { return to(bladePt(r, at(1 - s), false)); }, 0);
-    var web = M.sheet(names[2], lin(nw), lin(nL), function (s, r) { var a = bladePt(r, B.web, false), b = bladePt(r, B.web, true); return to([a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]); }, 1);
+    var up = M.sheet(names[0], lin(n), R, function (s, r) { return to(bladePt(r, at(s), true, pf)); }, 0);
+    var lo = M.sheet(names[1], lin(n), R, function (s, r) { return to(bladePt(r, at(1 - s), false, pf)); }, 0);
+    var web = M.sheet(names[2], lin(nw), R, function (s, r) { var a = bladePt(r, B.web, false, pf), b = bladePt(r, B.web, true, pf); return to([a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]); }, 1);
     return { up: up, lo: lo, web: web, n: n, nL: nL, nw: nw, xs: xs };
   }
   add('blade', 'Turbine blade', 'shell', 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root', function (level) {
@@ -421,9 +456,10 @@ var FEMSX = (function (F, H) {
      to the cells under it, so the fitting cannot hinge on the hub. The rotor turns about y; blade 1 points up (z). */
   var ROTOR = { Rh: 0.8, D: 0.8, Lt: 0.8, shift: 0.47 };   // from the axis to a side of the hub, the hub's length along the axis, the length of a root fitting, and how far a blade is moved along its chord to sit in the middle of its side (m)
   /* The mesh of a rotor, put into M: three blades, their root fittings (material 2) and the cells of the hub.
-     G.sL and G.sc scale the span of a blade and its section; the hub and the fittings grow with the section. G.o is the middle of the hub. */
+     G.sL and G.sc scale the span of a blade and its section; the hub and the fittings grow with the section. G.o is the middle of the hub.
+     G.pf: the shape of the blades (IEA15), if not the plain one; G.hub: { Rh, D, Lt } in metres, if the hub is not the one that grows with the section. */
   function rotorMesh(M, level, G) {
-    var B = BLADE, Q = ROTOR, sL = G.sL, sc = G.sc, O = G.o, Rh = Q.Rh * sc, D = Q.D * sc, Lt = Q.Lt * sc, shift = Q.shift * sc, Wd = 2 * sqrt(3) * Rh, n = BLADE_N[level], q = [2, 4, 6][level], m = n - q, nc = [2, 3, 4][level], h = m / 2;
+    var B = BLADE, Q = ROTOR, sL = G.sL, sc = G.sc, O = G.o, pf = G.pf, Hb = G.hub, Rh = Hb ? Hb.Rh : Q.Rh * sc, D = Hb ? Hb.D : Q.D * sc, Lt = Hb ? Hb.Lt : Q.Lt * sc, shift = pf ? 0 : Q.shift * sc, Wd = 2 * sqrt(3) * Rh, n = BLADE_N[level], q = [2, 4, 6][level], m = n - q, nc = [2, 3, 4][level], h = m / 2;
     function ang(k) { return 2 * PI * k / 3; }
     /* a point given by its distance from the axis, its place along the side (u) and along the axis (v), on the side of blade k */
     function at(k, rad, u, v) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return [rad * sn + u * c + O[0], v + O[1], rad * c - u * sn + O[2]]; }
@@ -441,10 +477,10 @@ var FEMSX = (function (F, H) {
     }
     var winds = [], k, xs = null;
     for (k = 0; k < 3; k++) {
-      var sh = bladeSheets(M, level, put(k), ['Blade ' + (k + 1) + ' upper skin', 'Blade ' + (k + 1) + ' lower skin', 'Blade ' + (k + 1) + ' web']);
+      var sh = bladeSheets(M, level, put(k), ['Blade ' + (k + 1) + ' upper skin', 'Blade ' + (k + 1) + ' lower skin', 'Blade ' + (k + 1) + ' web'], pf);
       winds.push(sh.lo); xs = sh.xs;
     }
-    function root(i) { return i <= n ? bladePt(0, xs[i], true) : bladePt(0, xs[2 * n - i], false); }
+    function root(i) { return i <= n ? bladePt(0, xs[i], true, pf) : bladePt(0, xs[2 * n - i], false, pf); }
     /* the twist turns the root's outline against the drum, so the walk round the side starts where the two line up best */
     var turn = 0, best = Infinity, o, i;
     for (o = -q; o <= q; o++) {
@@ -518,7 +554,7 @@ var FEMSX = (function (F, H) {
   /* 8. Wind turbine: the rotor grown to blades of 117 m, on a shaft at the top of a steel tower, with the nacelle as a mass.
      Each part has its own kind of element: plates for the blades, solid cells for the hub, a beam for the shaft, and beams or solid
      cells for the tower, as chosen. The tower stands on the z axis, the hub sits upwind of it, and the wind blows along y. */
-  var TURBINE = { sL: 5.85, sc: 2.4, H: 130, D0: 10, D1: 6.5, t0: 0.06, t1: 0.03, over: 12, mass: 630e3, wall: 0.035, fit: 0.08, shaft: [3, 0.1], push: 2e3 };   // scales of the blade's span and section; the tower's height, width and wall at the foot and at the top; from the tower's axis to the middle of the hub; the nacelle (kg); walls of the blades and of the root fittings; the shaft's width and wall; the push on each tip (N)
+  var TURBINE = { sL: 5.85, sc: 2.4, H: 130, D0: 10, D1: 6.5, t0: 0.06, t1: 0.03, over: 12, mass: 630.888e3, wall: 0.026, fit: 0.08, shaft: [3, 0.1], push: 2e3, hub: { Rh: 1.92, D: 5.5, Lt: 2.05 }, hubMass: 190e3 };   // scales of the blade's span and section; the tower's height, width and wall at the foot and at the top; from the tower's axis to the middle of the hub; the nacelle without its hub (kg); walls of the blades and of the root fittings; the shaft's width and wall; the push on each tip (N); the hub (m): from its axis to a side, its length along the axis, the length of a root fitting; the hub with its three root fittings (kg)
   function towerAt(z) { var T = TURBINE, a = z / T.H; return { D: T.D0 + (T.D1 - T.D0) * a, t: T.t0 + (T.t1 - T.t0) * a }; }
   /* the tube of the tower at height z, for a wall k times the one drawn: the wall keeps its middle line */
   function towerSec(z, k) { var w = towerAt(z); return B3.tube(w.D - w.t + w.t * k, w.t * k); }
@@ -746,7 +782,7 @@ var FEMSX = (function (F, H) {
     return { fl: fl, at: at, runs: runs, share: share, springs: springs, top: at['c0:6'], joints: joints, skin: skin || null };
   }
   add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a solid hub, a nacelle, a steel tower of 130 m and a floater, each part in its own kind of element', function (level, opt) {
-    var T = TURBINE, solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + z0] }, M = new Mesh('shell'), R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o, k, i, j, t;
+    var T = TURBINE, solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + z0], pf: IEA15, hub: T.hub }, M = new Mesh('shell'), R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o, k, i, j, t;
     var mats = [Object.assign({ name: 'Skin', t: T.wall }, GLASS), Object.assign({ name: 'Web', t: T.wall }, GLASS), Object.assign({ name: 'Root fitting', t: T.fit }, STEEL)];
     mats.push(Object.assign({ name: 'Tower wall at the foot', t: T.t0 }, STEEL)); if (solid) mats[3].fixed = true;   // the cells are drawn with their wall, so it is not typed; the steel is the same entry both ways
     var sconn = R.sconn.slice(), sblocks = R.sblocks.slice(), nHub = sconn.length / 8, ringTop = [], ringFoot = [], footAll = [];
@@ -768,7 +804,20 @@ var FEMSX = (function (F, H) {
     if (plates) skin = floaterSkin(M, fl, level, 4);
     if (cells) { mats[4].fixed = true; skin = floaterCells(M, fl, level, sconn, sblocks); }   // the cells are drawn with their wall, so it is not typed
     var model = M.done(mats), nS = sconn.length / 8, semat = new Uint8Array(nS); for (i = nHub; i < nS; i++) semat[i] = i < nHub + nTow ? 1 : 2;
-    model.solids = { conn: Int32Array.from(sconn), emat: semat, mat: [{ name: 'Hub', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }, { name: 'Tower', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }] };
+    /* The hub is a block of steel as stiff as steel, but a real hub is a hollow casting: with its three root fittings, which stand for
+       the pitch bearings, it weighs what the hub of the reference turbine weighs, 190 t (NREL/TP-5000-75698, Table 5-1) */
+    var X = model.X, hubV = 0, fitM = 0;
+    function corner(n) { return [X[3 * n], X[3 * n + 1], X[3 * n + 2]]; }
+    function tet(a, b, c, d) { var u = sub3(b, a), v = sub3(c, a), w = sub3(d, a); return Math.abs(u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0])) / 6; }
+    function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+    function cross(u, v) { return Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); }
+    for (i = 0; i < nHub; i++) { var hc = []; for (j = 0; j < 8; j++) hc.push(corner(sconn[8 * i + j])); hubV += tet(hc[0], hc[1], hc[3], hc[4]) + tet(hc[1], hc[2], hc[3], hc[6]) + tet(hc[1], hc[4], hc[5], hc[6]) + tet(hc[3], hc[4], hc[6], hc[7]) + tet(hc[1], hc[3], hc[4], hc[6]); }
+    for (i = 0; i < model.conn.length / 4; i++) if (model.emat[i] === 2) {
+      var q4 = [0, 1, 2, 3].map(function (j) { return corner(model.conn[4 * i + j]); }), a1 = sub3(q4[1], q4[0]), a3 = sub3(q4[3], q4[0]), b1 = sub3(q4[3], q4[2]), b3 = sub3(q4[1], q4[2]);
+      fitM += (cross(a1, a3) + cross(b1, b3)) / 2 * T.fit * STEEL.rho;
+    }
+    var hubRho = Math.max(0, T.hubMass - fitM) / hubV;
+    model.solids = { conn: Int32Array.from(sconn), emat: semat, mat: [{ name: 'Hub', E: STEEL.E, nu: STEEL.nu, rho: hubRho }, { name: 'Tower', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }] };
     if (cells) model.solids.mat.push({ name: 'Floater', E: fl.E, nu: fl.E / (2 * fl.G) - 1, rho: fl.rho });
     /* the face of the hub toward the tower is joined to the shaft as a whole, so the rims of the fittings are tied everywhere else */
     /* The links of this model are a thousand times as stiff as the plate of a root fitting, not as the stiffest part in it, the steel
@@ -793,7 +842,7 @@ var FEMSX = (function (F, H) {
       top = line[nb];
     }
     var jtHub = F.joint(model, hubC, rear, KL), jtTop = solid ? F.joint(model, top, ringTop, KL) : null;
-    model.lines.push({ kind: 'beam', a: hubC, b: top, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho, up: [0, 0, 1] });
+    model.lines.push({ kind: 'beam', a: hubC, b: top, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: 0, up: [0, 0, 1] });   // its mass is in the nacelle's
     model.points = [{ n: top, m: T.mass }];
     var regions = [], tips = [], jtFoot = null, ballast = 0, fair = [], wl = [];
     if (hull) {
@@ -847,8 +896,8 @@ var FEMSX = (function (F, H) {
     }
     function tipsMove(res) { var mv = 0; tips.forEach(function (q) { mv += res.U[q * 6 + 1]; }); return mv / tips.length - res.U[hubC * 6 + 1]; }
     var common = { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, top: top, hub: hubC, joints: [jtHub, jtTop, jtFoot], hull: hull, ballast: ballast };
-    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element. The blades are plates: the blade of the Turbine blade example, grown to 117 m with a 35 mm wall. The hub is solid cells, a three-sided steel block. The shaft is a beam from the hub to the top of the tower, where the nacelle sits as a mass of 630 t. The tower is a steel tube of 130 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
-    var simple = ' It is a simple turbine, not a real one: the blades are hollow shells without the thick root and the stiff spar of a real blade, so they bend far more and swing far slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
+    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. The hub is solid cells, a three-sided block 7.9 m across that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. The shaft is a beam from the hub to the top of the tower, where the nacelle sits as a mass of 631 t. The tower is a steel tube of 130 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
+    var simple = ' It is a simple turbine, not a real one: the blades are hollow shells of one glass laminate without the stiff carbon spar of a real blade, so they bend more and swing slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
     if (hull) return Object.assign(common, { afloat: lift,
       def: { sup: {}, loads: push.concat(wind), g: 0 },
       text: about + ' The tower stands on the centre column of the floater of the 3D floater example: ' + (plates || cells ? 'its four columns and three pontoons as ' + (cells ? 'solid cells, one through their wall' : 'plates') + ' of 50 mm steel, each tied to a bulkhead at every level of the frame, and its three struts as beams, with ' : 'three outer columns, three pontoons and three struts as beams, drawn as the tubes and boxes they stand for, with ') + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons, which lets the whole float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. The rotor stands upwind and the wind blows along y. With the own weight on, the push of the water on the hull is a load too.' + simple + ' The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough. Its steel is fixed for now.',
