@@ -319,13 +319,19 @@ var FEMSX = (function (F, H) {
     }
     return sum;
   }
-  add('blade', 'Turbine blade', 'shell', 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root', function (level) {
-    var B = BLADE, n = [6, 12, 16][level], nL = [16, 40, 56][level], st = bladeStations(n), xs = st.xs, nw = [2, 3, 4][level];
-    var GLASS = { E: 25e9, nu: 0.3, rho: 1900 }, mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS)], M = new Mesh('shell');
+  var GLASS = { E: 25e9, nu: 0.3, rho: 1900 }, BLADE_N = [6, 12, 16], BLADE_NL = [16, 40, 56], BLADE_NW = [2, 3, 4];   // a glass-fibre laminate; elements round half the section, along the span and across the web at the three levels
+  /* The two skins and the web of one blade as three sheets (materials 0, 0 and 1). put(p) moves a point of the blade to its place; without it the blade lies along x. */
+  function bladeSheets(M, level, put, names) {
+    var B = BLADE, n = BLADE_N[level], nL = BLADE_NL[level], nw = BLADE_NW[level], xs = bladeStations(n).xs, to = put || function (p) { return p; };
     function at(s) { return xs[Math.round(s * n)]; }
-    var up = M.sheet('Upper skin', lin(n), lin(nL), function (s, r) { return bladePt(r, at(s), true); }, 0);
-    var lo = M.sheet('Lower skin', lin(n), lin(nL), function (s, r) { return bladePt(r, at(1 - s), false); }, 0);
-    M.sheet('Web', lin(nw), lin(nL), function (s, r) { var a = bladePt(r, B.web, false), b = bladePt(r, B.web, true); return [a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]; }, 1);
+    var up = M.sheet(names[0], lin(n), lin(nL), function (s, r) { return to(bladePt(r, at(s), true)); }, 0);
+    var lo = M.sheet(names[1], lin(n), lin(nL), function (s, r) { return to(bladePt(r, at(1 - s), false)); }, 0);
+    var web = M.sheet(names[2], lin(nw), lin(nL), function (s, r) { var a = bladePt(r, B.web, false), b = bladePt(r, B.web, true); return to([a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]); }, 1);
+    return { up: up, lo: lo, web: web, n: n, nL: nL, nw: nw, xs: xs };
+  }
+  add('blade', 'Turbine blade', 'shell', 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root', function (level) {
+    var B = BLADE, mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS)], M = new Mesh('shell');
+    var sh = bladeSheets(M, level, null, ['Upper skin', 'Lower skin', 'Web']), up = sh.up, lo = sh.lo;
     var model = M.done(mats);
     var regions = [
       edge(model, 'Root', function (x) { return near(x, 0); }, { sup: [S_FIX, S_PIN] }),
@@ -344,6 +350,85 @@ var FEMSX = (function (F, H) {
           var drop = 0; tip.forEach(function (i) { drop -= res.U[i * 6 + 2]; });
           out.push({ label: 'Drop of the tip', fe: drop / tip.length, ref: bladeBeam(f.v, cfg.mats[0], cfg.mats[1]), unit: 'mm' });
         }
+        return out;
+      } };
+  });
+
+  /* 7. Turbine rotor: three of the blades on a hollow hub. The hub is a flat three-sided drum of steel plate: a nose plate in front and a
+     back plate with the shaft opening, as far apart as the blade is thick. Each blade ends in a root fitting, a short steel sleeve that
+     widens from the blade's outline to one whole side of the drum, so the skins run straight into the edges of the two plates and
+     blade, fitting and hub share their nodes. The rotor turns about y; blade 1 points up (z). */
+  var ROTOR = { Rh: 0.8, D: 0.8, Lt: 0.8, shift: 0.47, hole: 0.4 };   // from the axis to a side of the hub, the hub's length along the axis, the length of a root fitting, how far a blade is moved along its chord to sit in the middle of its side (m), and the shaft opening as a share of the back plate
+  add('rotor', 'Turbine rotor', 'shell', 'Three NACA 4418 blades on a hollow steel hub, held at the shaft flange', function (level) {
+    var B = BLADE, Q = ROTOR, Rh = Q.Rh, D = Q.D, Wd = 2 * sqrt(3) * Rh, n = BLADE_N[level], q = [2, 4, 6][level], m = n - q, nc = [2, 3, 4][level], nb = [1, 2, 3][level], h = m / 2;
+    var mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS), Object.assign({ name: 'Hub', t: 0.04 }, STEEL)], M = new Mesh('shell');
+    function ang(k) { return 2 * PI * k / 3; }
+    /* a point given by its distance from the axis, its place along the side (u) and along the axis (v), on the side of blade k */
+    function at(k, rad, u, v) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return [rad * sn + u * c, v, rad * c - u * sn]; }
+    function put(k) { return function (p) { return at(k, Rh + Q.Lt + p[0], p[1] - Q.shift, p[2]); }; }
+    /* the edge of a side of the drum, walked the same way round as the blade's outline: from the middle of the tail end, over the front, round the nose end and back along the rear */
+    function rim(i) {
+      var hq = q / 2, j;
+      if (i <= hq) return [Wd / 2, D * i / q];
+      if (i <= hq + m) { j = i - hq; return [Wd / 2 - Wd * j / m, D / 2]; }
+      if (i <= n) { j = i - hq - m; return [-Wd / 2, D / 2 - D * j / q]; }
+      i -= n;
+      if (i <= hq) return [-Wd / 2, -D * i / q];
+      if (i <= hq + m) { j = i - hq; return [-Wd / 2 + Wd * j / m, -D / 2]; }
+      j = i - hq - m; return [Wd / 2, -D / 2 + D * j / q];
+    }
+    var winds = [], k, xs = null;
+    for (k = 0; k < 3; k++) {
+      var sh = bladeSheets(M, level, put(k), ['Blade ' + (k + 1) + ' upper skin', 'Blade ' + (k + 1) + ' lower skin', 'Blade ' + (k + 1) + ' web']);
+      winds.push(sh.lo); xs = sh.xs;
+    }
+    function root(i) { return i <= n ? bladePt(0, xs[i], true) : bladePt(0, xs[2 * n - i], false); }
+    /* the twist turns the root's outline against the drum, so the walk round the side starts where the two line up best */
+    var turn = 0, best = Infinity, o, i;
+    for (o = -q; o <= q; o++) {
+      var sum = 0;
+      for (i = 0; i < 2 * n; i++) { var p0 = root(i), e0 = rim(((i + o) % (2 * n) + 2 * n) % (2 * n)); sum += (e0[0] - p0[1] + Q.shift) * (e0[0] - p0[1] + Q.shift) + (e0[1] - p0[2]) * (e0[1] - p0[2]); }
+      if (sum < best - 1e-12) { best = sum; turn = o; }
+    }
+    function fitting(k) {
+      return function (s, r) {
+        var i = Math.round(s * 2 * n) % (2 * n), p = root(i), e = rim(((i + turn) % (2 * n) + 2 * n) % (2 * n)), u1 = p[1] - Q.shift, v1 = p[2];
+        return r === 1 ? put(k)(p) : at(k, Rh + Q.Lt * r, e[0] + (u1 - e[0]) * r, e[1] + (v1 - e[1]) * r);
+      };
+    }
+    for (k = 0; k < 3; k++) M.sheet('Root fitting ' + (k + 1), lin(2 * n), lin(nc), fitting(k), 2);
+    /* the nose plate: a triangle cut into three four-sided parts that meet on the axis */
+    function nose(k) {
+      var a = at(k, Rh, Wd / 2, D / 2), b = at((k + 1) % 3, Rh, 0, D / 2), c = [0, D / 2, 0], d = at(k, Rh, 0, D / 2);
+      return function (s, r) { var o = []; for (var j = 0; j < 3; j++) o.push(a[j] * (1 - s) * (1 - r) + b[j] * s * (1 - r) + c[j] * s * r + d[j] * (1 - s) * r); return o; };
+    }
+    for (k = 0; k < 3; k++) M.sheet('Hub nose ' + (k + 1), lin(h), lin(h), nose(k), 2);
+    /* the back plate: rings from the shaft opening out to the three sides */
+    M.sheet('Hub back', lin(3 * m), lin(nb), function (s, r) {
+      var j = Math.round(s * 3 * m) % (3 * m), kk = Math.floor(j / m), p = at(kk, Rh, -Wd / 2 + Wd * (j - kk * m) / m, -D / 2), f = Q.hole + (1 - Q.hole) * r;
+      return [p[0] * f, p[1], p[2] * f];
+    }, 2);
+    var model = M.done(mats);
+    function along(k) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return function (x, z) { return x * sn + z * c; }; }
+    var rads = [along(0), along(1), along(2)];
+    var regions = [edge(model, 'Shaft flange', function (x, y, z) { return near(y, -D / 2) && near(Math.max(rads[0](x, z), rads[1](x, z), rads[2](x, z)), Q.hole * Rh); }, { sup: [S_FIX, S_PIN] })], tips = [];
+    for (k = 0; k < 3; k++) (function (k) {
+      function isTip(x, y, z) { return near(rads[k](x, z), Rh + Q.Lt + B.L); }
+      regions.push(edge(model, 'Tip ' + (k + 1), isTip, { loads: ['f'] }));
+      tips = tips.concat(nodesWhere(model, isTip));
+    })(k);
+    for (k = 0; k < 3; k++) regions.push(surface(model, 'Blade ' + (k + 1), [winds[k]], -1, { loads: ['p'] }));
+    var push = [0, 1, 2].map(function (j) { return { r: 'Tip ' + (j + 1), k: 'f', v: 2e3, d: [0, 1, 0] }; }), wind = [0, 1, 2].map(function (j) { return { r: 'Blade ' + (j + 1), k: 'p', v: 0 }; });
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6],
+      def: { sup: { 'Shaft flange': 'fix' }, loads: push.concat(wind), g: 0 },
+      text: 'Three of the blades from the Turbine blade example, 120 degrees apart, on a hollow hub of 40 mm steel plate. Each blade sits on a short steel root fitting that widens to one side of the hub. The rotor turns about y and the wind blows along y; the faces named Blade 1 to 3 are the sides the wind meets. It is a simple rotor, not a real one: a real hub is a rounded casting and a real blade ends in a round root. The check is beam theory for one blade on a root that does not give; fitting and hub do give a little, so the tips move slightly more.',
+      checks: function (cfg, res) {
+        var out = [], fs = [0, 1, 2].map(function (j) { return load(cfg, 'Tip ' + (j + 1), 'f'); });
+        if ((cfg.sup['Shaft flange'] || 'free') !== 'fix' || cfg.g || placed(cfg) || fs.some(function (f) { return !f; })) return out;
+        var live = cfg.loads.filter(function (l) { return l.v !== 0; });
+        if (live.length !== 3 || !fs.every(function (f) { return live.indexOf(f) >= 0 && f.v === fs[0].v && f.d[0] === 0 && f.d[1] === 1 && f.d[2] === 0; })) return out;
+        var mv = 0; tips.forEach(function (i) { mv += res.U[i * 6 + 1]; });
+        out.push({ label: 'Movement of the blade tips', fe: mv / tips.length, ref: bladeBeam(fs[0].v, cfg.mats[0], cfg.mats[1]), unit: 'mm' });
         return out;
       } };
   });
@@ -955,6 +1040,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, ROTOR: ROTOR, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;
