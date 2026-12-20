@@ -551,12 +551,12 @@ var FEMSX = (function (F, H) {
       for (i = 1; i <= nr; i++) zs.push(i === nr ? lev[j] : lev[j - 1] + (lev[j] - lev[j - 1]) * i / nr);
       if (cz.indexOf(lev[j]) >= 0) row.push(zs.length - 1);
     }
-    var zLow = zs.filter(function (z) { return z <= zd; });   // from the keel to the deck of the pontoons
+    var zLow = zs.filter(function (z) { return z <= zd; }), walls = [];   // from the keel to the deck of the pontoons
     for (c = 0; c < 4; c++) (function (c) {
       var e = c ? B3.arm(c - 1) : [0, 0, 0], cx = c ? GEO.R * e[0] : 0, cy = c ? GEO.R * e[1] : 0, rm = ((c ? GEO.ro : GEO.rc) - t / 2) * fat, name = c ? 'Outer column ' + c : 'Centre column';
       var H = cz[cz.length - 1] - cz[0], R = zs.map(function (z) { return (z - cz[0]) / H; });
       var wall = M.sheet(name, lin(nc), R, function (s, r) { var a = al * (Math.round(s * nc) % nc), z = zs[Math.round(r * H * 1e6) / 1e6 === 0 ? 0 : nearestIx(zs, cz[0] + r * H)]; return [cx + rm * Math.cos(a), cy + rm * Math.sin(a), z]; }, mat, { wrap: true });
-      blocks[name] = [wall];
+      blocks[name] = [wall]; walls[c] = wall;
       for (j = 0; j < cz.length; j++) { var ring = []; for (i = 0; i < nc; i++) ring.push(wall.nodes[row[j] * (nc + 1) + i]); rings['c' + c + ':' + j] = ring; }
       /* the two ends: a square of elements in the middle, and four strips from its sides out to the wall */
       [cz[0], cz[cz.length - 1]].forEach(function (z) {
@@ -580,11 +580,34 @@ var FEMSX = (function (F, H) {
       if (ix <= 2 * nb + nh) return [bm / 2 - bm * (ix - nb - nh) / nb, zLow[nh]];
       return [-bm / 2, zLow[nh - (ix - 2 * nb - nh)]];
     }
+    /* Round the centre column the three pontoons are one piece with it and with each other. Their sides run on until they meet, in three
+       corners between the pontoons; their decks and their keels run on to the wall of the column and end on its own nodes, a third of the
+       way round each. So a pontoon starts as a mouth a little way out, and from there to the column it is a deck, a keel and two sides. */
+    var ks = (nc / 3 - nb) / 2, nrad = [1, 1, 2][level], n3 = nc / 3, rcn = bm / 2 / Math.sin(PI / 3), dC = rcn / 2, dm = 6.5, iD = zs.indexOf(zd), corner = {}, P = M.P;
+    function cornerAt(deg) { deg = ((Math.round(deg) % 360) + 360) % 360; return corner[deg] || (corner[deg] = [rcn * Math.cos(deg * PI / 180), rcn * Math.sin(deg * PI / 180)]); }
     for (k = 0; k < 3; k++) (function (k) {
-      var e = B3.arm(k), r1 = GEO.rc, r2 = GEO.R - GEO.ro, name = 'Pontoon ' + (k + 1), na = nP * sub;
-      var box = M.sheet(name, lin(np), lin(na), function (s, r) { var q = around(Math.round(s * np)), d = r1 + (r2 - r1) * Math.round(r * na) / na; return [d * e[0] - q[0] * e[1], d * e[1] + q[0] * e[0], q[1]]; }, mat, { wrap: true });
+      var e = B3.arm(k), r1 = GEO.rc, r2 = GEO.R - GEO.ro, name = 'Pontoon ' + (k + 1), na = nP * sub, th = GEO.ang[k];
+      var D = [dm]; for (j = 1; j <= nP; j++) { var d0 = D[D.length - 1], d1 = r1 + (r2 - r1) * j / nP; for (i = 1; i <= sub; i++) D.push(i === sub ? d1 : d0 + (d1 - d0) * i / sub); }
+      var box = M.sheet(name, lin(np), lin(na), function (s, r) { var q = around(Math.round(s * np)), d = D[Math.round(r * na)]; return [d * e[0] - q[0] * e[1], d * e[1] + q[0] * e[0], q[1]]; }, mat, { wrap: true });
       blocks[name] = [box];
       for (j = 0; j <= nP; j++) { var ring = []; for (i = 0; i < np; i++) ring.push(box.nodes[j * sub * (np + 1) + i]); rings['p' + k + ':' + j] = ring; }
+      /* the edge of this pontoon's third: a corner, along one side to the mouth, across the mouth, and back along the other side to the next corner */
+      var c0 = cornerAt(th - 60), c1 = cornerAt(th + 60), i0 = Math.round(((th - 60 + 360) % 360) / 360 * nc);
+      function edge(ix) {
+        if (ix === 0) return c0; if (ix === n3) return c1;
+        var q = ix <= ks ? -bm / 2 : ix >= ks + nb ? bm / 2 : -bm / 2 + bm * (ix - ks) / nb, d = ix < ks ? dC + (dm - dC) * ix / ks : ix > ks + nb ? dC + (dm - dC) * (n3 - ix) / ks : dm;
+        return [d * e[0] - q * e[1], d * e[1] + q * e[0]];
+      }
+      [0, iD].forEach(function (rw) {   // the keel, level with the keel of the column, and the deck
+        blocks[name].push(M.sheet(name, lin(n3), lin(nrad), function (s, r) {
+          var ix = Math.round(s * n3), rr = Math.round(r * nrad), n = walls[0].nodes[rw * (nc + 1) + (i0 + ix) % nc], u = edge(ix);
+          if (rr === 0) return [P[3 * n], P[3 * n + 1], P[3 * n + 2]];
+          return rr === nrad ? [u[0], u[1], zs[rw]] : [P[3 * n] + (u[0] - P[3 * n]) * rr / nrad, P[3 * n + 1] + (u[1] - P[3 * n + 1]) * rr / nrad, zs[rw]];
+        }, mat));
+      });
+      [0, 1].forEach(function (far) {   // the two sides, from a corner to the mouth
+        blocks[name].push(M.sheet(name, lin(ks), lin(nh), function (s, r) { var ix = Math.round(s * ks), u = edge(far ? n3 - ix : ix); return [u[0], u[1], zLow[Math.round(r * nh)]]; }, mat));
+      });
     })(k);
     return { rings: rings, blocks: blocks };
   }

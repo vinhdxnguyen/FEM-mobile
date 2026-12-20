@@ -131,7 +131,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   if (lv > 0 && tw === 'solid') return;
   const ex = X.build('turbine', lv, { tower: tw, floater: 'plates' }), cfg = X.defaults(ex), m = ex.model, c = m.conn, tag = 'plates, ' + tw + ' tower, level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv], np = 2 * ([4, 6, 8][lv] + [3, 4, 6][lv]);
   const ref = X.build('turbine', lv, { tower: tw, floater: 'beam' });
-  // the mesh of the hull: closed but for the two ends of each pontoon, where it meets a column
+  // the mesh of the hull: one piece round the centre column, open only at the far end of each pontoon, where it meets its outer column
   const cnt = new Map(); let hullE = 0, bad = 0;
   for (let i = 0; i < c.length / 4; i++) {
     if (m.emat[i] !== 4) continue; hullE++;
@@ -139,8 +139,8 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
     for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4], key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
   }
   let free = 0, many = 0; cnt.forEach((v) => { if (v === 1) free++; if (v > 2) many++; });
-  ok(hullE === [1404, 2232, 6144][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
-  ok(free === 6 * np && many === 0, tag + 'its mesh is closed but for the ends of the pontoons, and no edge is shared by three', free + ' ' + many);
+  ok(hullE === [1488, 2304, 6480][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
+  ok(free === 3 * np && many === 2 * [24, 24, 48][lv], tag + 'its mesh is closed but for the far ends of the pontoons, and three plates meet only round the centre column', free + ' ' + many);
   ok(cfg.mats.length === 5 && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].t === 0.05 && cfg.mats[4].E === ex.hull.fl.E && ex.hull.fl.secs[0].t === 0.05, tag + 'its wall is the 50 mm steel of the frame, a material of its own');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
   ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP + 1), tag + 'only the struts of the floater are beams, and every node of the frame holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
@@ -156,8 +156,8 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   if (lv === 2 || tw === 'solid') return;
   // the hull of plates against the hull of beams: the centre column held, an outer column pushed down and sideways
   const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
-  near(drop(ex, [0, 0, -1]), drop(ref, [0, 0, -1]), 0.03, tag + 'an outer column pushed down sinks as on the hull of beams, within 3 %');
-  near(drop(ex, [0, 1, 0]), drop(ref, [0, 1, 0]), 0.07, tag + 'and pushed sideways it gives way as on the hull of beams, within 7 %');
+  near(drop(ex, [0, 0, -1]), drop(ref, [0, 0, -1]), 0.11, tag + 'an outer column pushed down sinks a little less than on the hull of beams, within 11 %');
+  near(drop(ex, [0, 1, 0]), drop(ref, [0, 1, 0]), 0.13, tag + 'and pushed sideways it gives way a little less than on the hull of beams, within 13 %');
   const md = X.runModes(ex, cfg, 10), mr = X.runModes(ref, X.defaults(ref), 10);
   ok(md.ok && mr.ok && md.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - mr.modes[i].f) < 0.02 * mr.modes[i].f), tag + 'its ten slowest modes are those of the hull of beams, within 2 %', md.ok ? md.modes.map((z) => z.f.toFixed(4)).join(' ') : md.error);
   if (lv > 0) return;
