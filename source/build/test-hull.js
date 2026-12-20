@@ -7,7 +7,7 @@ let pass = 0, fail = 0;
 function ok(c, name, extra) { if (c) pass++; else { fail++; console.log('FAIL', name, extra === undefined ? '' : extra); } }
 function near(a, b, rel, name) { ok(Math.abs(a - b) <= rel * Math.abs(b) + 1e-12, name, 'got ' + a + ' want ' + b); }
 async function until(f) { for (let i = 0; i < 3000; i++) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; }
-const KINDS = ['plates', 'beam', 'solid'], RHOW = 1025, MOOR = 25e3, SHELLS = [1497, 2316, 6516], CELLS = [984, 2232, 4064];
+const KINDS = ['plates', 'beam', 'solid'], RHOW = 1025, MOOR = 25e3, SHELLS = [1701, 2520, 7080], CELLS = [984, 2232, 4064];
 
 // ---------- 1. the example and its choice ----------
 {
@@ -115,35 +115,40 @@ const modes = {}, drops = {};
   ok(lines === 9, tag + 'the centre column has a line of nodes between each two pontoons, and an outer column where each side of its pontoon touches it', lines);
 });
 
-// ---------- 3d. the hull of plates is one piece round the centre column ----------
+// ---------- 3d. the hull of plates is one piece: round the centre column, and at the three outer columns ----------
 [0, 1, 2].forEach((lv) => {
   const G = B3.GEO, ex = X.build('hull', lv, { hull: 'plates' }), m = ex.model, c = m.conn, P = m.X, tag = 'plates, level ' + lv + ': ', zd = G.zp + G.ph / 2;
   const wall = ex.blocks.filter((b) => b.wrap && b.name === 'Centre column')[0], box = ex.blocks.filter((b) => b.wrap && /Pontoon/.test(b.name))[0], nc = wall.dim[0], np = box.dim[0];
-  const rm = Math.hypot(P[3 * wall.nodes[0]], P[3 * wall.nodes[0] + 1]), cnt = new Map(); let bad = 0, minA = 180;
+  const rm = Math.hypot(P[3 * wall.nodes[0]], P[3 * wall.nodes[0] + 1]), cnt = new Map(); let bad = 0, minA = 180, sharp = 0, sharpFar = 0;
+  const outerW = ex.blocks.filter((b) => b.wrap && /Outer column/.test(b.name)), axes = [0, 1, 2].map((k) => { const e = B3.arm(k); return [G.R * e[0], G.R * e[1]]; });
+  const rmo = Math.hypot(P[3 * outerW[0].nodes[0]] - axes[0][0], P[3 * outerW[0].nodes[0] + 1] - axes[0][1]);
+  const onOuter = (n) => axes.some((c) => Math.abs(Math.hypot(P[3 * n] - c[0], P[3 * n + 1] - c[1]) - rmo) < 1e-6) && P[3 * n + 2] <= zd + 1e-9;
   for (let i = 0; i < c.length / 4; i++) {
     const q = [c[4 * i], c[4 * i + 1], c[4 * i + 2], c[4 * i + 3]]; if (new Set(q).size < 4) bad++;
     for (let k = 0; k < 4; k++) {
       const a = q[k], b = q[(k + 1) % 4], key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1);
       const o = q[(k + 3) % 4], u = [0, 1, 2].map((d) => P[3 * o + d] - P[3 * a + d]), v = [0, 1, 2].map((d) => P[3 * b + d] - P[3 * a + d]);
-      minA = Math.min(minA, Math.acos((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / Math.hypot(u[0], u[1], u[2]) / Math.hypot(v[0], v[1], v[2])) * 180 / Math.PI);
+      const ang = Math.acos((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / Math.hypot(u[0], u[1], u[2]) / Math.hypot(v[0], v[1], v[2])) * 180 / Math.PI;
+      minA = Math.min(minA, ang); if (ang < 25) { sharp++; if (onOuter(a)) sharpFar++; }
     }
   }
   const rcn0 = (G.pb - 0.05) / 2 / Math.sin(Math.PI / 3), spoke = (n) => { const r = Math.hypot(P[3 * n], P[3 * n + 1]), a = Math.atan2(P[3 * n + 1], P[3 * n]) * 180 / Math.PI; return r > rm - 1e-6 && r < rcn0 + 1e-6 && Math.abs(a / 120 - Math.round(a / 120)) < 1e-6 && P[3 * n + 2] <= zd + 1e-9; };
-  let free = 0, three = 0, more = 0, onRing = 0, onSpoke = 0, farOut = 0;
+  let free = 0, three = 0, more = 0, onRing = 0, onSpoke = 0, onFar = 0;
   cnt.forEach((v, key) => {
     const ab = key.split('_').map(Number), r = ab.map((n) => Math.hypot(P[3 * n], P[3 * n + 1])), z = ab.map((n) => P[3 * n + 2]);
-    if (v === 1) { free++; if (r[0] > 40 && r[1] > 40) farOut++; }
+    if (v === 1) free++;
     if (v > 3) more++;
-    if (v === 3) { three++; if (r.every((x) => Math.abs(x - rm) < 1e-6) && z[0] === z[1] && (z[0] === G.zk || z[0] === zd)) onRing++; else if (spoke(ab[0]) && spoke(ab[1])) onSpoke++; }
+    if (v === 3) { three++; if (r.every((x) => Math.abs(x - rm) < 1e-6) && z[0] === z[1] && (z[0] === G.zk || z[0] === zd)) onRing++; else if (spoke(ab[0]) && spoke(ab[1])) onSpoke++; else if (onOuter(ab[0]) && onOuter(ab[1])) onFar++; }
   });
-  ok(bad === 0 && free === 3 * np && farOut === free, tag + 'the only open edges left are the far ends of the three pontoons', free + ' ' + farOut + ' of ' + 3 * np);
-  ok(onRing === 2 * nc && onSpoke > 0 && onRing + onSpoke === three && more === 0, tag + 'three plates meet only round the centre column, at the keel and at the deck of the pontoons, and along the three bulkheads from the column to the corners', three + ' ' + onRing + ' ' + onSpoke + ' ' + more);
-  ok(minA > 25, tag + 'no corner of an element is sharper than 25 degrees', minA.toFixed(1));
+  const nhh = new Set(Array.from(box.nodes).map((n) => Math.round(P[3 * n + 2] * 1e6))).size - 1;   // rows up the side of a pontoon
+  ok(bad === 0 && free === 0, tag + 'the hull has no open edge left: it is one closed body', free);
+  ok(onRing === 2 * nc && onSpoke > 0 && onFar === 3 * (nc + 2 * nhh) && onRing + onSpoke + onFar === three && more === 0, tag + 'three plates meet only on the wall of a column, at the keel, at the deck of the pontoons and where a side touches an outer column, and along the three bulkheads', three + ' ' + onRing + ' ' + onSpoke + ' ' + onFar + ' ' + more);
+  ok(sharp === 12 && sharpFar === 12 && minA > 3.5, tag + 'the only sharp corners are the twelve points where a deck or a keel runs out between a side and the round wall of an outer column', sharp + ' ' + sharpFar + ' ' + minA.toFixed(1));
   // the corners where two pontoons meet: one line of nodes for both, from keel to deck
   const rcn = (G.pb - 0.05) / 2 / Math.sin(Math.PI / 3), rows = new Set(); let cornerN = 0;
   for (let n = 0; n < P.length / 3; n++) if (Math.abs(Math.hypot(P[3 * n], P[3 * n + 1]) - rcn) < 1e-6 && P[3 * n + 2] <= zd + 1e-9) { cornerN++; rows.add(P[3 * n + 2]); }
   ok(cornerN === 3 * rows.size && rows.has(G.zk) && rows.has(zd), tag + 'the sides of two pontoons share one line of nodes at each of the three corners between them', cornerN + ' ' + rows.size);
-  ok(ex.regions.filter((r) => /Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length === box.ne + (ex.blocks.filter((b) => b.name === r.name).reduce((sum, b) => sum + b.ne, 0) - box.ne)) && ex.blocks.filter((b) => b.name === 'Pontoon 1').length === 6, tag + 'the deck, the keel, the two sides and the bulkhead at the column belong to their pontoon');
+  ok(ex.regions.filter((r) => /Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length === box.ne + (ex.blocks.filter((b) => b.name === r.name).reduce((sum, b) => sum + b.ne, 0) - box.ne)) && ex.blocks.filter((b) => b.name === 'Pontoon 1').length === 14, tag + 'the decks, the keels, the sides and the bulkhead at both columns belong to their pontoon');
   // the mouth of a pontoon holds no ring any more: no link of a bulkhead ends on a node of the wall within 8 m of the middle, outside the column
   const tied = new Set(); m.lines.forEach((l) => { if (l.kind === 'link' && l.inside) { tied.add(l.a); tied.add(l.b); } });
   let near0 = 0; tied.forEach((n) => { const r = Math.hypot(P[3 * n], P[3 * n + 1]); if (r > rm + 1e-3 && r < 8 && P[3 * n + 2] <= zd + 1e-9) near0++; });
@@ -159,7 +164,7 @@ const modes = {}, drops = {};
   t.click('#bSExamples'); await t.wait(10);
   const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
   ok(!parts(t).hidden && rows.join() === 'Struts:Beam,Ballast:Mass,Water and mooring:Springs,Columns and pontoons:Plates*/Beam/Solid cells', 'the list of parts names the struts, the ballast and the springs, and offers the hull three ways', rows.join());
-  ok(/^2,316 shell elements/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')) && /Floater wall thickness/.test(t.text('matS')), 'as plates the mesh line counts its shell elements, and its wall can be typed', t.text('meshSInfo'));
+  ok(/^2,520 shell elements/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')) && /Floater wall thickness/.test(t.text('matS')), 'as plates the mesh line counts its shell elements, and its wall can be typed', t.text('meshSInfo'));
   t.click('#modelS [data-xs]');
   for (const k of KINDS) {
     if (t.ex().opt.hull !== k) { t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="hull:' + k + '"]'); t.click('#modelS [data-xs]'); }

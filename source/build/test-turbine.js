@@ -131,7 +131,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   if (lv > 0 && tw === 'solid') return;
   const ex = X.build('turbine', lv, { tower: tw, floater: 'plates' }), cfg = X.defaults(ex), m = ex.model, c = m.conn, tag = 'plates, ' + tw + ' tower, level ' + lv + ': ', nP = [3, 5, 8][lv], nS = [2, 4, 6][lv], np = 2 * ([4, 6, 8][lv] + [3, 4, 6][lv]);
   const ref = X.build('turbine', lv, { tower: tw, floater: 'beam' });
-  // the mesh of the hull: one piece round the centre column, open only at the far end of each pontoon, where it meets its outer column
+  // the mesh of the hull: one closed piece, the pontoons joined to the centre column and to their outer columns
   const cnt = new Map(); let hullE = 0, bad = 0;
   for (let i = 0; i < c.length / 4; i++) {
     if (m.emat[i] !== 4) continue; hullE++;
@@ -139,8 +139,8 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
     for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4], key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
   }
   let free = 0, many = 0; cnt.forEach((v) => { if (v === 1) free++; if (v > 2) many++; });
-  ok(hullE === [1497, 2316, 6516][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
-  ok(free === 3 * np && many === 2 * [24, 24, 48][lv] + 3 * (2 * [1, 1, 2][lv] + 2 * [3, 4, 6][lv]), tag + 'its mesh is closed but for the far ends of the pontoons, and three plates meet only round the centre column and along its three bulkheads', free + ' ' + many);
+  ok(hullE === [1701, 2520, 7080][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
+  ok(np > 0 && free === 0 && many === 2 * [24, 24, 48][lv] + 3 * (2 * [1, 1, 2][lv] + 2 * [3, 4, 6][lv]) + 3 * ([24, 24, 48][lv] + 2 * [3, 4, 6][lv]), tag + 'its mesh is one closed body, and three plates meet only on the walls of the columns and along the three bulkheads', free + ' ' + many);
   ok(cfg.mats.length === 5 && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].t === 0.05 && cfg.mats[4].E === ex.hull.fl.E && ex.hull.fl.secs[0].t === 0.05, tag + 'its wall is the 50 mm steel of the frame, a material of its own');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
   ok(beams === 3 * nS + 1 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * nP, tag + 'only the struts of the floater are beams, and every node of the frame but the first of each pontoon holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
