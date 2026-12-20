@@ -177,7 +177,7 @@ var FEMS = (function () {
        'spring' k (N/m) along its line; when both ends sit in one place, k in every direction.
        'link'   holds its two ends as one rigid piece. k (N/m) says how stiff; left out, it is LINK times the stiffest part it meets.
                 Shell models only. */
-  var LINK = 1e4;
+  var LINK = 1e3;   // a thousand times stiffer than what it joins: the give of a link is then far below the error of any mesh, and the solver keeps its precision
   function nLines(model) { return model.lines ? model.lines.length : 0; }
   function beams() { return typeof FEM3 !== 'undefined' ? FEM3 : require('./core3d.js'); }
   /* The stiffness the stiff links are measured against: the stiffest of the walls, beams, rods and springs of the model. */
@@ -259,6 +259,58 @@ var FEMS = (function () {
       out.push({ kind: q.kind, L: q.L, N: f[6], ext: ul[6] - ul[0], f: f, R: q.R });
     }
     return out;
+  }
+  /* ---------- joints: one node tied to a ring or a patch of nodes ----------
+     A beam ends in a single node, a wall is many nodes. Tying the beam to one node of the wall would put its whole force and
+     moment on a point, which no thin wall can take: the stress there grows without end as the mesh is refined, and the wall
+     gives no firm hold against turning. A joint ties the beam's end node to several nodes of the wall with stiff links, so that
+     they move as one rigid piece, as the flange or the end plate of a real joint does. */
+  /* Add a node at p = [x, y, z] that belongs to no element yet. Gives its number. */
+  function addNode(model, p) {
+    var n = model.X.length / 3, X = new Float64Array(3 * n + 3);
+    X.set(model.X); X[3 * n] = p[0]; X[3 * n + 1] = p[1]; X[3 * n + 2] = p[2];
+    model.X = X;
+    return n;
+  }
+  /* The nodes of the mesh within r of the point p (nodes that only line parts use are left out), nearest first. */
+  function nodesNear(model, p, r) {
+    var X = model.X, used = new Uint8Array(X.length / 3), out = [], i;
+    for (i = 0; i < model.conn.length; i++) used[model.conn[i]] = 1;
+    for (i = 0; i < used.length; i++) if (used[i]) { var d = Math.hypot(X[3 * i] - p[0], X[3 * i + 1] - p[1], X[3 * i + 2] - p[2]); if (d <= r) out.push([d, i]); }
+    out.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    return out.map(function (q) { return q[1]; });
+  }
+  /* Tie the node `centre` to every node of `ring` with stiff links (shell models). A ring node that sits on the centre itself
+     cannot take a link and is refused. Gives { centre, lines: the numbers of the links in model.lines }. opt.k sets their stiffness. */
+  function joint(model, centre, ring, opt) {
+    if (dims(model).nd !== 6) throw new Error('joint: a joint needs nodes that can turn, so it is for shell models');
+    if (!ring || !ring.length) throw new Error('joint: there is no node to tie to');
+    if (!model.lines) model.lines = [];
+    var out = { centre: centre, lines: [] }, X = model.X, seen = {}, i;
+    for (i = 0; i < ring.length; i++) {
+      var b = ring[i];
+      if (b === centre || seen[b]) continue;
+      if (!(Math.hypot(X[3 * b] - X[3 * centre], X[3 * b + 1] - X[3 * centre + 1], X[3 * b + 2] - X[3 * centre + 2]) > 0)) throw new Error('joint: a node of the ring sits on the centre');
+      seen[b] = 1;
+      var l = { kind: 'link', a: centre, b: b }; if (opt && opt.k !== undefined) l.k = opt.k;
+      out.lines.push(model.lines.length); model.lines.push(l);
+    }
+    if (!out.lines.length) throw new Error('joint: there is no node to tie to');
+    return out;
+  }
+  /* What a joint passes on for nodal values U: the force and the moment about its centre that its links put on the ring together,
+     in the model's axes, and the largest force in a single link. */
+  function jointForces(model, U, jt) {
+    var all = lineForces(model, U), X = model.X, f = [0, 0, 0], m = [0, 0, 0], most = 0, c = jt.centre, i, d;
+    for (i = 0; i < jt.lines.length; i++) {
+      var q = all[jt.lines[i]], l = model.lines[jt.lines[i]], R = q.R, fb = [0, 0, 0], mb = [0, 0, 0];
+      // the link's own end forces at b (entries 6 to 11) act on the link; the ring gets the opposite. Turn them to the model's axes.
+      for (d = 0; d < 3; d++) { fb[d] = -(R[d] * q.f[6] + R[3 + d] * q.f[7] + R[6 + d] * q.f[8]); mb[d] = -(R[d] * q.f[9] + R[3 + d] * q.f[10] + R[6 + d] * q.f[11]); }
+      var r = [X[3 * l.b] - X[3 * c], X[3 * l.b + 1] - X[3 * c + 1], X[3 * l.b + 2] - X[3 * c + 2]], rxf = cross(r, fb);
+      for (d = 0; d < 3; d++) { f[d] += fb[d]; m[d] += mb[d] + rxf[d]; }
+      most = Math.max(most, Math.hypot(fb[0], fb[1], fb[2]));
+    }
+    return { f: f, m: m, most: most };
   }
   /* The first line part or point that cannot be used, as a refusal to solve; null when all are fine. */
   function linesRefused(model) {
@@ -474,7 +526,7 @@ var FEMS = (function () {
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
-    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, pointFault: pointFault, pointForces: pointForces, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();
