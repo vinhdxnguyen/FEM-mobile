@@ -181,5 +181,40 @@ function half(nxs, ny, nz, seam) {
   ok(fm.ok && fm.modes.filter((x) => x.rigid).length === 6, 'and floats in six rigid ways in the modes', fm.ok ? fm.modes.map((x) => x.f.toFixed(2)).join(' ') : fm.error);
 }
 
+// ---------- 6. the same, with the bricks carried by a shell model as parts (model.solids) ----------
+{
+  const q = half(10, 4, 2, false), ns = q.m.nShell, sh = new Int32Array(4 * ns), so = new Int32Array(q.m.conn.subarray(8 * ns));
+  for (let e = 0; e < ns; e++) for (let k = 0; k < 4; k++) sh[4 * e + k] = q.m.conn[8 * e + k];
+  const m = { kind: 'shell', X: q.m.X, conn: sh, mat: [q.m.mat[0]], solids: { conn: so, mat: [{ E, nu: 0, rho: RHO }] } };
+  ok(F.nSolids(m) === 80 && F.hasParts(m) && F.dims(m).nen === 4 && F.dims(m).ne === ns, 'a shell model keeps its own mesh and counts the bricks as parts');
+  const j1 = F.seam(q.m, q.edge), j2 = F.seam(m, q.edge);
+  ok(j2.length === j1.length && j2.every((j, i) => j.lines.length === j1[i].lines.length), 'the seam finds the same brick nodes');
+  const r1 = F.solve(q.m, q.fix, q.Fv), r2 = F.solve(m, q.fix, q.Fv);
+  let d = 0, mx = 0; if (r1.ok && r2.ok) for (let i = 0; i < r1.U.length; i++) { d = Math.max(d, Math.abs(r1.U[i] - r2.U[i])); mx = Math.max(mx, Math.abs(r1.U[i])); }
+  ok(r1.ok && r2.ok && d <= 1e-12 * mx, 'and it gives the numbers of the joined model', r2.ok ? d / mx : r2.error);
+  const f1 = F.modes(q.m, q.fix, 3), f2 = F.modes(m, q.fix, 3);
+  ok(f1.ok && f2.ok && f2.modes.every((x, i) => Math.abs(x.f - f1.modes[i].f) < 1e-9 * x.f) && Math.abs(f2.mass - f1.mass) < 1e-9 * f1.mass, 'in the vibration modes and the mass too', f2.ok ? '' : f2.error);
+  const w1 = new Float64Array(q.Fv.length), w2 = new Float64Array(q.Fv.length); near(F.weight(m, [0, 0, -9.81], w2), F.weight(q.m, [0, 0, -9.81], w1), 1e-12, 'and in the weight');
+  ok(F.signature(m) !== F.signature(Object.assign({}, m, { solids: null })), 'the bricks are part of what makes a model itself');
+  // the faces the bricks are drawn with: the outside of the block, on its nodes
+  const sk = F.partSkin(m, 0.01); let nf = 0; for (let i = 0; i < sk.kind.length; i++) if (sk.kind[i] === 5) nf++;
+  ok(nf === 2 * (10 * 4 + 10 * 2 + 4 * 2) && sk.edge.length > 0, 'the bricks are drawn by their outside faces', nf);
+  let outward = true; const cx = L / 4, cy = b / 2;
+  for (let i = 0; i < sk.kind.length; i++) if (sk.kind[i] === 5) {
+    const v = [0, 1, 2, 3].map((k) => sk.quad[4 * i + k]), P = v.map((k) => [sk.V[3 * k], sk.V[3 * k + 1], sk.V[3 * k + 2]]);
+    const u = [P[2][0] - P[0][0], P[2][1] - P[0][1], P[2][2] - P[0][2]], w = [P[3][0] - P[1][0], P[3][1] - P[1][1], P[3][2] - P[1][2]];
+    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], c = [(P[0][0] + P[2][0]) / 2 - cx, (P[0][1] + P[2][1]) / 2 - cy, (P[0][2] + P[2][2]) / 2];
+    if (n[0] * c[0] + n[1] * c[1] + n[2] * c[2] <= 0) outward = false;
+  }
+  ok(outward, 'each turned to the outside');
+  const vm = F.skinStress(m, sk, r2.U, 'vm'), sx = F.skinSolid(m, sk, r2.U, 'xx'), p1 = F.skinSolid(m, sk, r2.U, 'p1'), p3 = F.skinSolid(m, sk, r2.U, 'p3');
+  const root = P * L * (h / 2) / (b * h * h * h / 12);
+  // without the blocks an example knows, a node takes the mean of the cells round it: with two cells through the depth that is the stress half way out
+  ok(vm.sTop > 0.4 * root && vm.sTop < 0.6 * root && vm.sAt >= 0 && m.X[3 * vm.sAt] < 0.2, 'the largest stress of the bricks is the bending stress near the root, as their centres see it', vm.sTop / root);
+  ok(Math.abs(sx.hi + sx.lo) < 0.05 * sx.hi && sx.hi > 0.4 * root && p1.hi >= sx.hi - 1e-6 * sx.hi && p3.lo <= sx.lo + 1e-6 * sx.hi, 'pull on top, push below, and the principal stresses outside them', sx.lo + ' ' + sx.hi);
+  near(F.stressOf6([3, 0, 0, 4, 0, 0], 'p1'), 5.772001872658765, 1e-9, 'a principal stress by hand'); near(F.stressOf6([1, 2, 3, 0, 0, 0], 'p3'), 1, 1e-12, 'and without shear');
+  const DYN = require('../src/dyn.js'); delete m.lines; ok(DYN.m3s(F, m, q.fix, q.Fv, { planOnly: true }).error === 'lines', 'a run in time is refused for now');
+}
+
 console.log(pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

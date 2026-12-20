@@ -4,7 +4,7 @@ const H = require('./harnessS.js');
 let pass = 0, fail = 0;
 function ok(c, msg) { if (c) pass++; else { fail++; console.log('FAIL', msg); } }
 function near(a, b, tol, msg) { ok(Math.abs(a - b) <= tol * Math.max(1e-300, Math.abs(b)), msg + ' (' + a + ' vs ' + b + ')'); }
-const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'beam', 'hole', 'pipe'];
+const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor', 'beam', 'hole', 'pipe'];
 const KEY = 'femmobile3s.v1';
 function drawn(t) { const b = t.api().buffers(); let n = 0; for (let i = 3; i < b.img.data.length; i += 4) if (b.img.data[i]) n++; return n; }
 function sum(t) { const b = t.api().buffers(); let s = 0; for (let i = 0; i < b.img.data.length; i += 7) s = (s * 31 + b.img.data[i]) >>> 0; return s; }
@@ -24,7 +24,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(!!t.api() && !t.ui().on, 'the examples screen is off at the start');
   ok(!t.doc.getElementById('app').classList.contains('m3s'), 'no m3s class at the start');
   ok(t.shown('#tools') && !t.shown('#toolsS') && !t.shown('#optsS') && !t.shown('#bSBack'), 'the 2D tools show and the new ones do not');
-  ok(sel(t, '#menu [data-exo]').length === 10, 'ten example buttons in the menu');
+  ok(sel(t, '#menu [data-exo]').length === 11, 'eleven example buttons in the menu');
   ok(sel(t, '#menu [data-ex]').length === 4, 'the four 2D examples are still there');
   ok(/Plates, shells and solids/.test(t.doc.getElementById('menu').textContent), 'the menu has the heading');
   const brand0 = t.doc.querySelector('#top .brand').textContent;
@@ -316,7 +316,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#plate', calm: true }); await t.wait(10);
   t.click('#bSMenu');
   ok(!t.hidden('modelS') && !t.hidden('backdrop'), 'the example sheet opens');
-  ok(sel(t, '#exSList [data-exs]').length === 10 && sel(t, '#exSList .cur').length === 1 && sel(t, '#exSList .cur')[0].textContent === 'Square plate', 'ten examples, the present one marked');
+  ok(sel(t, '#exSList [data-exs]').length === 11 && sel(t, '#exSList .cur').length === 1 && sel(t, '#exSList .cur')[0].textContent === 'Square plate', 'eleven examples, the present one marked');
   ok(sel(t, '#exS2 [data-ex2]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring|Pile in waves' && sel(t, '#exS2 [data-exs="floater"]').length === 1, 'the sheet also offers the four 2D examples and the floater');
   ok(/256 shell elements with 4 nodes, 289 nodes, [\d,]+ unknowns\./.test(t.text('meshSInfo')), t.text('meshSInfo'));
   ok(sel(t, '[data-lv="1"]')[0].classList.contains('on') && t.doc.getElementById('bSReset').disabled, 'Normal mesh, and nothing to put back yet');
@@ -351,7 +351,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#roof' }); await t.wait(10);
   t.click('#bSMenu'); t.click('#exS2 [data-exs="floater"]');
   ok(!t.ui().on && t.win.FEMSketch3D.ui.on && t.hidden('modelS') && t.shown('#tools3') && !t.shown('#toolsS'), 'the floater opens from the example sheet');
-  ok(sel(t, '#model3 [data-exo]').length === 10 && sel(t, '#model3 [data-ex2]').length === 4, 'the floater sheet lists the ten examples and the 2D ones');
+  ok(sel(t, '#model3 [data-exo]').length === 11 && sel(t, '#model3 [data-ex2]').length === 4, 'the floater sheet lists the eleven examples and the 2D ones');
   t.click('#b3Menu'); t.click('#model3 [data-exo="roof"]');
   ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'and an example picked there opens');
   ok(t.doc.querySelector('#top .brand').textContent === 'Barrel roof', 'with its title');
@@ -361,7 +361,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   // every menu offers the same full list of examples, and each one opens on its own screen
   const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
   const allEx = labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]');
-  ok(allEx.split('|').length === 15 && /^Cantilever\|Portal frame\|Ring\|Pile in waves\|3D floater\|Square plate\|/.test(allEx), 'the 2D menu lists all fifteen examples: ' + allEx);
+  ok(allEx.split('|').length === 16 && /^Cantilever\|Portal frame\|Ring\|Pile in waves\|3D floater\|Square plate\|/.test(allEx), 'the 2D menu lists all sixteen examples: ' + allEx);
   ok(labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]') === allEx, 'the floater menu lists the same twelve: ' + labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]'));
   t.click('#bMenu'); t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');
   ok(labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]') === allEx, 'the plates, shells and solids menu lists the same twelve: ' + labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]'));
@@ -749,6 +749,8 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
       t = H.open({ hash: '#' + id }); await t.wait(10); t.frame();
       const e = t.ex(), N = e.model.X.length / 3; let n = -1, best = -1;
       const inMesh = new Uint8Array(N); for (const c of e.model.conn) inMesh[c] = 1;
+      if (e.model.solids) { t.cam().s *= 5; t.frame(); }   // the rotor's blades are a few pixels wide in the whole view: look closer before tapping beside a node
+      if (e.model.solids) { for (const l of e.model.lines || []) { inMesh[l.a] = 0; inMesh[l.b] = 0; } for (const c of e.model.solids.conn) inMesh[c] = 0; }   // a tap beside the solid cells and their links may land on them
       for (let i = 0; i < N; i++) { if (!inMesh[i] || !t.api().visible(i)) continue; const s1 = t.api().screen(i); const d = -Math.hypot(s1[0] - 195, s1[1] - 260); if (n < 0 || d > best) { best = d; n = i; } }
       const sp = t.api().screen(n);
       for (const [f, dx, dy] of [['n', 0, 0], ['e', 3, 3], ['f', 6, 8]]) { pickSel(t, f); t.tapScreen(sp[0] + dx, sp[1] + dy); t.click('[data-ms="load"]'); t.click('[data-pkind="load"]'); }
@@ -773,6 +775,8 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
       let t = H.open({ hash: '#' + id }); await t.wait(10); t.frame();
       const e = t.ex(), N = e.model.X.length / 3; let n = -1, best = -1;
       const inMesh = new Uint8Array(N); for (const c of e.model.conn) inMesh[c] = 1;
+      if (e.model.solids) { t.cam().s *= 5; t.frame(); }   // the rotor's blades are a few pixels wide in the whole view: look closer before tapping beside a node
+      if (e.model.solids) { for (const l of e.model.lines || []) { inMesh[l.a] = 0; inMesh[l.b] = 0; } for (const c of e.model.solids.conn) inMesh[c] = 0; }   // a tap beside the solid cells and their links may land on them
       for (let i = 0; i < N; i++) { if (!inMesh[i] || !t.api().visible(i)) continue; const s1 = t.api().screen(i); const d = -Math.hypot(s1[0] - 195, s1[1] - 260); if (n < 0 || d > best) { best = d; n = i; } }
       const sp = t.api().screen(n);
       for (const [f, dx, dy] of [['n', 0, 0], ['e', 3, 3], ['f', 6, 8]]) { pickSel(t, f); t.tapScreen(sp[0] + dx, sp[1] + dy); t.click('[data-ms="load"]'); t.click('[data-pkind="load"]'); }

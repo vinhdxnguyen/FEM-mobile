@@ -88,13 +88,13 @@ var FEMS = (function () {
      can spin about its own line: join it to the bricks with a joint over several nodes (`joint`, `seam`). */
   function turning(model) {
     var D = dims(model), on = new Uint8Array(D.nn), e, k, i;
-    for (e = 0; e < D.ne; e++) if (isShell(model, e)) for (k = 0; k < 4; k++) on[model.conn[8 * e + k]] = 1;
+    for (e = 0; e < D.ne; e++) if (isShell(model, e)) for (k = 0; k < 4; k++) on[model.conn[D.nen * e + k]] = 1;
     for (i = 0; i < nLines(model); i++) { var l = model.lines[i]; if (l && (l.kind === 'beam' || l.kind === 'link') && l.a >= 0 && l.a < D.nn && l.b >= 0 && l.b < D.nn) { on[l.a] = 1; on[l.b] = 1; } }
     return on;
   }
   /* The supports of a joined model with the turns that nothing stiffens held as well; any other model: fix as it is. */
   function turnsHeld(model, fix) {
-    if (model.kind !== 'joined') return fix;
+    if (model.kind !== 'joined' && !nSolids(model)) return fix;
     var on = turning(model), out = Uint8Array.from(fix), free = {}, n, k, i;
     // a spring to the ground that resists a turn frees that one turn of its node
     for (i = 0; i < nPoints(model); i++) { var p = model.points[i], ks = p && pointSpring(p, 6); if (ks) for (k = 3; k < 6; k++) if (ks[k] > 0) free[6 * p.n + k] = true; }
@@ -112,13 +112,21 @@ var FEMS = (function () {
     for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
     for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
     if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
-    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|' + JSON.stringify(model.lines) : '') + (nPoints(model) ? '|' + JSON.stringify(model.points) : '');
+    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|' + JSON.stringify(model.lines) : '') + (nPoints(model) ? '|' + JSON.stringify(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '');
   }
   function makeModel(model) {
-    var D = dims(model), mats = [];
+    var D = dims(model), mats = [], h;
     model.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), model.kind === 'joined' ? Number(m.t) || 0 : Number(m.t), Number(m.rho)); });
-    var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
-    var h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : 1, D.nn, D.ne, px, pc, pe, model.mat.length, pm, model.kd === undefined ? KD : Number(model.kd));
+    if (nSolids(model)) {   // shells with bricks beside them: one joined model for the core, the shells first
+      var nb = nSolids(model), sc = model.solids.conn, c8 = new Uint32Array(8 * (D.ne + nb)), em = new Uint32Array(D.ne + nb), e, k;
+      for (e = 0; e < D.ne; e++) { for (k = 0; k < 8; k++) c8[8 * e + k] = model.conn[4 * e + (k & 3)]; em[e] = model.emat ? model.emat[e] : 0; }
+      for (e = 0; e < nb; e++) { for (k = 0; k < 8; k++) c8[8 * (D.ne + e) + k] = sc[8 * e + k]; em[D.ne + e] = model.mat.length + (model.solids.emat ? model.solids.emat[e] : 0); }
+      model.solids.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), 0, Number(m.rho)); });
+      h = W.x.m3s_new(2, D.nn, D.ne + nb, W.put(model.X, 'f64'), W.put(c8, 'u32'), W.put(em, 'u32'), mats.length / 4, W.put(mats, 'f64'), model.kd === undefined ? KD : Number(model.kd));
+    } else {
+      var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
+      h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : 1, D.nn, D.ne, px, pc, pe, model.mat.length, pm, model.kd === undefined ? KD : Number(model.kd));
+    }
     W.done();
     var n = nLines(model);
     if (n) {
@@ -149,7 +157,11 @@ var FEMS = (function () {
           On a shell model [kx, ky, kz, krx, kry, krz] also holds the node's turning (N m per radian).
      Springs to the ground hold a model as supports do; a model may stand on them alone. */
   function nPoints(model) { return model.points ? model.points.length : 0; }
-  function hasParts(model) { return nLines(model) + nPoints(model) > 0; }
+  /* Bricks beside the shells of a shell model: model.solids = { conn: nodes eight by eight, mat: [{ E, nu, rho }], emat: material of each
+     (optional) }. The core gets the two as one joined model (see `join`); the screen keeps the shells as its mesh and draws the bricks
+     as it draws the other parts. */
+  function nSolids(model) { return model.kind === 'shell' && model.solids && model.solids.conn ? model.solids.conn.length / 8 : 0; }
+  function hasParts(model) { return nLines(model) + nPoints(model) + nSolids(model) > 0; }
   /* The springs of a point over the nd unknowns of its node, or null when it has none. */
   function pointSpring(pt, nd) {
     var k = pt.k, out = new Float64Array(nd), any = false, d;
@@ -220,6 +232,10 @@ var FEMS = (function () {
         var mt = model.mat[model.emat ? model.emat[i] : 0], a = c[8 * i], b = c[8 * i + 1];
         r = Math.max(r, Number(mt.E) * (Number(mt.t) > 0 ? Number(mt.t) : Math.hypot(X[3 * b] - X[3 * a], X[3 * b + 1] - X[3 * a + 1], X[3 * b + 2] - X[3 * a + 2])));
       }
+    }
+    for (i = 0; i < nSolids(model); i++) {
+      var sm = model.solids.mat[model.solids.emat ? model.solids.emat[i] : 0], sa = model.solids.conn[8 * i], sb = model.solids.conn[8 * i + 1];
+      r = Math.max(r, Number(sm.E) * Math.hypot(X[3 * sb] - X[3 * sa], X[3 * sb + 1] - X[3 * sa + 1], X[3 * sb + 2] - X[3 * sa + 2]));
     }
     for (i = 0; i < nLines(model); i++) {
       var l = model.lines[i], L = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]);
@@ -341,15 +357,16 @@ var FEMS = (function () {
      nearest one on each side. So the edge turns as the solid under it does, and hands its moment to the whole depth it covers.
      opt.reach limits how far such a node may be (default: no limit), opt.k sets the stiffness. Gives the joints, one a node. */
   function seam(model, nodes, opt) {
-    if (model.kind !== 'joined') throw new Error('seam: it joins a shell to bricks, so it is for joined models');
+    if (model.kind !== 'joined' && !nSolids(model)) throw new Error('seam: it joins a shell to bricks, so it is for models that have both');
     opt = opt || {};
-    var X = model.X, c = model.conn, ne = c.length / 8, nn = X.length / 3, nrm = new Float64Array(3 * nn), thick = new Float64Array(nn), solid = new Uint8Array(nn), e, k, out = [];
+    var X = model.X, c = model.conn, row = dims(model).nen, ne = c.length / row, nn = X.length / 3, nrm = new Float64Array(3 * nn), thick = new Float64Array(nn), solid = new Uint8Array(nn), e, k, out = [];
+    for (e = 0; e < 8 * nSolids(model); e++) solid[model.solids.conn[e]] = 1;
     for (e = 0; e < ne; e++) {
       if (!isShell(model, e)) { for (k = 0; k < 8; k++) solid[c[8 * e + k]] = 1; continue; }
-      var a = c[8 * e], b = c[8 * e + 1], d = c[8 * e + 2], f = c[8 * e + 3], te = Number(model.mat[model.emat ? model.emat[e] : 0].t);
+      var a = c[row * e], b = c[row * e + 1], d = c[row * e + 2], f = c[row * e + 3], te = Number(model.mat[model.emat ? model.emat[e] : 0].t);
       var p = [X[3 * d] - X[3 * a], X[3 * d + 1] - X[3 * a + 1], X[3 * d + 2] - X[3 * a + 2]], q = [X[3 * f] - X[3 * b], X[3 * f + 1] - X[3 * b + 1], X[3 * f + 2] - X[3 * b + 2]];
       var n = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], s = Math.hypot(n[0], n[1], n[2]) || 1;
-      for (k = 0; k < 4; k++) { var m = c[8 * e + k], sg = nrm[3 * m] * n[0] + nrm[3 * m + 1] * n[1] + nrm[3 * m + 2] * n[2] < 0 ? -1 : 1; nrm[3 * m] += sg * n[0] / s; nrm[3 * m + 1] += sg * n[1] / s; nrm[3 * m + 2] += sg * n[2] / s; if (te > thick[m]) thick[m] = te; }
+      for (k = 0; k < 4; k++) { var m = c[row * e + k], sg = nrm[3 * m] * n[0] + nrm[3 * m + 1] * n[1] + nrm[3 * m + 2] * n[2] < 0 ? -1 : 1; nrm[3 * m] += sg * n[0] / s; nrm[3 * m + 1] += sg * n[1] / s; nrm[3 * m + 2] += sg * n[2] / s; if (te > thick[m]) thick[m] = te; }
     }
     for (var i = 0; i < nodes.length; i++) {
       var A = nodes[i], nl = Math.hypot(nrm[3 * A], nrm[3 * A + 1], nrm[3 * A + 2]), best = [-1, -1], bd = [Infinity, Infinity], under = [], foot = 0.525 * thick[A];
@@ -425,8 +442,58 @@ var FEMS = (function () {
       if (p.m > 0) block(p.n, [0, 0, 0], [5 * thin, 5 * thin, 5 * thin], -1 - i, 3);
       if (pointSpring(p, nd)) { block(p.n, [0, 0, -6 * thin], [1.2 * thin, 1.2 * thin, 6 * thin], -1 - i, 4); block(p.n, [0, 0, -12.6 * thin], [6 * thin, 6 * thin, 0.6 * thin], -1 - i, 4); }
     }
+    /* bricks beside the shells: their outside faces (a face that only one brick has), on the nodes themselves; kind 5 */
+    var edge = [], nb = nSolids(model);
+    if (nb) {
+      var sc = model.solids.conn, once = new Map(), at = new Map(), es = new Set(), e, f, key;
+      for (e = 0; e < nb; e++) for (f = 0; f < 6; f++) {
+        key = FACE[f].map(function (j) { return sc[8 * e + j]; }).sort(function (a, b) { return a - b; }).join(',');
+        once.set(key, once.has(key) ? null : [e, f]);
+      }
+      var sv = function (n) { var v = at.get(n); if (v === undefined) { v = pt(n, [0, 0, 0], 0); at.set(n, v); } return v; };
+      once.forEach(function (hit) {
+        if (!hit) return;
+        var c4 = FACE[hit[1]].map(function (j) { return sv(sc[8 * hit[0] + j]); });
+        quad.push(c4[0], c4[1], c4[2], c4[3]); ql.push(-1 - nPoints(model) - hit[0]); kind.push(5);
+        for (k = 0; k < 4; k++) { var a = c4[k], b = c4[(k + 1) % 4], ek = a < b ? a + '_' + b : b + '_' + a; if (!es.has(ek)) { es.add(ek); edge.push(a, b); } }
+      });
+    }
     return { nv: node.length, V: new Float32Array(V), node: new Int32Array(node), end: new Uint8Array(end), wy: new Float32Array(wy), wz: new Float32Array(wz),
-      quad: new Int32Array(quad), ql: new Int32Array(ql), kind: new Uint8Array(kind) };
+      quad: new Int32Array(quad), ql: new Int32Array(ql), kind: new Uint8Array(kind), edge: new Int32Array(edge) };
+  }
+  /* The stresses of the bricks beside the shells, smoothed from their centres to their nodes: six a node (xx yy zz xy yz zx, Pa),
+     NaN at a node that no brick has. */
+  function solidNodal(model, U, cen) {
+    var nb = nSolids(model), D = dims(model), out = new Float64Array(6 * D.nn).fill(NaN); if (!nb) return out;
+    cen = cen || centres(model, U); var cnt = new Uint16Array(D.nn), sc = model.solids.conn, e, k, j, n;
+    for (e = 0; e < nb; e++) for (k = 0; k < 8; k++) { n = sc[8 * e + k]; if (!cnt[n]) for (j = 0; j < 6; j++) out[6 * n + j] = 0; cnt[n]++; for (j = 0; j < 6; j++) out[6 * n + j] += cen[6 * (D.ne + e) + j]; }
+    for (n = 0; n < D.nn; n++) if (cnt[n] > 1) for (j = 0; j < 6; j++) out[6 * n + j] /= cnt[n];
+    return out;
+  }
+  var COMP6 = ['xx', 'yy', 'zz', 'xy', 'yz', 'zx'];
+  /* One result out of six stresses: 'vm', a component, or the largest ('p1') or smallest ('p3') principal stress. */
+  function stressOf6(s, id) {
+    var c = COMP6.indexOf(id); if (c >= 0) return s[c];
+    if (id === 'vm') return vonMises3(s);
+    var a = s[0], b = s[1], cc = s[2], d = s[3], e = s[4], f = s[5], off = d * d + e * e + f * f, q = (a + b + cc) / 3;
+    if (off <= 1e-24 * (a * a + b * b + cc * cc + 1e-300)) return id === 'p1' ? Math.max(a, b, cc) : Math.min(a, b, cc);
+    var p = sqrt(((a - q) * (a - q) + (b - q) * (b - q) + (cc - q) * (cc - q) + 2 * off) / 6);
+    var A = (a - q) / p, B = (b - q) / p, C = (cc - q) / p, Dd = d / p, Ee = e / p, Ff = f / p;
+    var r = (A * (B * C - Ee * Ee) - Dd * (Dd * C - Ee * Ff) + Ff * (Dd * Ee - B * Ff)) / 2, phi = Math.acos(Math.max(-1, Math.min(1, r))) / 3;
+    return id === 'p1' ? q + 2 * p * Math.cos(phi) : q + 2 * p * Math.cos(phi + 2 * Math.PI / 3);
+  }
+  /* A result on the faces of the bricks drawn by partSkin: its value at every point of the surface (NaN off the bricks), the lowest
+     and the highest, and the nodes they are at. id as in stressOf6. S6: the stresses at the nodes when they are already worked out. */
+  function skinSolid(model, sk, U, id, S6) {
+    var out = new Float32Array(sk.nv).fill(NaN), lo = Infinity, hi = -Infinity, loAt = -1, hiAt = -1, q, k;
+    if (!nSolids(model)) return { v: out, lo: 0, hi: 0, loAt: -1, hiAt: -1 };
+    S6 = S6 || solidNodal(model, U);
+    for (q = 0; q < sk.ql.length; q++) if (sk.kind[q] === 5) for (k = 0; k < 4; k++) {
+      var v = sk.quad[4 * q + k]; if (out[v] === out[v]) continue;
+      var n = sk.node[v], x = stressOf6(S6.subarray(6 * n, 6 * n + 6), id); out[v] = x;
+      if (x < lo) { lo = x; loAt = n; } if (x > hi) { hi = x; hiAt = n; }
+    }
+    return { v: out, lo: isFinite(lo) ? lo : 0, hi: isFinite(hi) ? hi : 0, loAt: loAt, hiAt: hiAt };
   }
   /* How far every point of that surface moves for nodal values U (3 each): it rides on its node and turns with it.
      U may hold nd values per node (a result) or be a mode shape in the same layout. */
@@ -442,7 +509,7 @@ var FEMS = (function () {
   /* The stress in the wall of every beam and rod for nodal values U, at the points of the surface: id is 'vm' (von Mises),
      'xx' (along the part) or 'tau' (shear in the wall), in Pa. Points of links, springs, masses and legs get NaN: they have no wall.
      Also gives the largest von Mises value of any beam or rod and the part it is in. */
-  function skinStress(model, sk, U, id) {
+  function skinStress(model, sk, U, id, S6) {
     var B3 = beams(), lf = lineForces(model, U), out = new Float32Array(sk.nv).fill(NaN), per = new Int32Array(sk.nv).fill(-1), top = 0, topAt = -1, q, k;
     for (q = 0; q < sk.ql.length; q++) if (sk.kind[q] === 0) for (k = 0; k < 4; k++) per[sk.quad[4 * q + k]] = sk.ql[q];
     for (var v = 0; v < sk.nv; v++) {
@@ -456,7 +523,9 @@ var FEMS = (function () {
       var vm = B3.stressOf('vm', s); if (vm > top) { top = vm; topAt = i; }
       out[v] = id === 'vm' ? vm : B3.stressOf(id === 'xx' ? 'xx' : 'tau', s);
     }
-    return { v: out, top: top, topAt: topAt };
+    var sTop = 0, sAt = -1;
+    if (id === 'vm' && nSolids(model)) { var ss = skinSolid(model, sk, U, 'vm', S6); for (v = 0; v < sk.nv; v++) if (ss.v[v] === ss.v[v]) out[v] = ss.v[v]; sTop = ss.hi; sAt = ss.hiAt; }
+    return { v: out, top: top, topAt: topAt, sTop: sTop, sAt: sAt };
   }
   /* The first line part or point that cannot be used, as a refusal to solve; null when all are fine. */
   function linesRefused(model) {
@@ -535,7 +604,7 @@ var FEMS = (function () {
     var D = dims(model);
     if (!D.nn || (!D.ne && !hasParts(model))) return fail('empty');
     var no = linesRefused(model); if (no) return no;
-    if (model.kind === 'joined') {   // the turns held for the bricks are no support: a model nothing else holds is told so
+    if (model.kind === 'joined' || nSolids(model)) {   // the turns held for the bricks are no support: a model nothing else holds is told so
       var heldAny = false, i; for (i = 0; i < fix.length && !heldAny; i++) if (fix[i]) heldAny = true;
       for (i = 0; i < nPoints(model) && !heldAny; i++) if (pointSpring(model.points[i], 6)) heldAny = true;
       if (!heldAny) return fail('nosupport');
@@ -678,7 +747,7 @@ var FEMS = (function () {
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
-    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, isShell: isShell, turning: turning, turnsHeld: turnsHeld, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

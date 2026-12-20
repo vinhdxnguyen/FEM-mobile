@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the device so it opens with no connection.
 // With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
-const CACHE = 'fem-mobile-dad05bc9bc';
+const CACHE = 'fem-mobile-4526b37063';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png'];
 const WAIT = 3000;
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });

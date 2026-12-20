@@ -328,13 +328,19 @@ var FEMSX = (function (F, H) {
     }
     return sum;
   }
-  add('blade', 'Turbine blade', 'shell', 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root', function (level) {
-    var B = BLADE, n = [6, 12, 16][level], nL = [16, 40, 56][level], st = bladeStations(n), xs = st.xs, nw = [2, 3, 4][level];
-    var GLASS = { E: 25e9, nu: 0.3, rho: 1900 }, mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS)], M = new Mesh('shell');
+  var GLASS = { E: 25e9, nu: 0.3, rho: 1900 }, BLADE_N = [6, 12, 16], BLADE_NL = [16, 40, 56], BLADE_NW = [2, 3, 4];   // a glass-fibre laminate; elements round half the section, along the span and across the web at the three levels
+  /* The two skins and the web of one blade as three sheets (materials 0, 0 and 1). put(p) moves a point of the blade to its place; without it the blade lies along x. */
+  function bladeSheets(M, level, put, names) {
+    var B = BLADE, n = BLADE_N[level], nL = BLADE_NL[level], nw = BLADE_NW[level], xs = bladeStations(n).xs, to = put || function (p) { return p; };
     function at(s) { return xs[Math.round(s * n)]; }
-    var up = M.sheet('Upper skin', lin(n), lin(nL), function (s, r) { return bladePt(r, at(s), true); }, 0);
-    var lo = M.sheet('Lower skin', lin(n), lin(nL), function (s, r) { return bladePt(r, at(1 - s), false); }, 0);
-    M.sheet('Web', lin(nw), lin(nL), function (s, r) { var a = bladePt(r, B.web, false), b = bladePt(r, B.web, true); return [a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]; }, 1);
+    var up = M.sheet(names[0], lin(n), lin(nL), function (s, r) { return to(bladePt(r, at(s), true)); }, 0);
+    var lo = M.sheet(names[1], lin(n), lin(nL), function (s, r) { return to(bladePt(r, at(1 - s), false)); }, 0);
+    var web = M.sheet(names[2], lin(nw), lin(nL), function (s, r) { var a = bladePt(r, B.web, false), b = bladePt(r, B.web, true); return to([a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]); }, 1);
+    return { up: up, lo: lo, web: web, n: n, nL: nL, nw: nw, xs: xs };
+  }
+  add('blade', 'Turbine blade', 'shell', 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root', function (level) {
+    var B = BLADE, mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS)], M = new Mesh('shell');
+    var sh = bladeSheets(M, level, null, ['Upper skin', 'Lower skin', 'Web']), up = sh.up, lo = sh.lo;
     var model = M.done(mats);
     var regions = [
       edge(model, 'Root', function (x) { return near(x, 0); }, { sup: [S_FIX, S_PIN] }),
@@ -400,6 +406,95 @@ var FEMSX = (function (F, H) {
         if ((cfg.sup.Base || 'free') !== 'fix' || !alike(cfg) || (cfg.psup && cfg.psup.length)) return null;
         var m = cfg.mats[0], sc = sec(cfg), f = sqrt(3 * m.E * sc.Iy / (T.H * T.H * T.H * (T.mass + 33 / 140 * m.rho * sc.A * T.H))) / (2 * PI);
         return [f, f];   // the first bending mode, once each way: the nacelle on the tower as a spring, with a share of the tower's own mass
+      } };
+  });
+
+  /* 7. Turbine rotor: three of the blades on a solid hub. The hub is a three-sided block of steel, meshed in solid cells that the
+     shell model carries beside its own mesh (model.solids). Each blade ends in a root fitting, a short steel sleeve that widens from the
+     blade's outline to one whole side of the hub. The rim of a fitting shares the nodes round its side of the hub, and a seam ties it
+     to the cells under it, so the fitting cannot hinge on the hub. The rotor turns about y; blade 1 points up (z). */
+  var ROTOR = { Rh: 0.8, D: 0.8, Lt: 0.8, shift: 0.47 };   // from the axis to a side of the hub, the hub's length along the axis, the length of a root fitting, and how far a blade is moved along its chord to sit in the middle of its side (m)
+  add('rotor', 'Turbine rotor', 'shell', 'Three NACA 4418 blades on a solid steel hub, held at the back of the hub', function (level) {
+    var B = BLADE, Q = ROTOR, Rh = Q.Rh, D = Q.D, Wd = 2 * sqrt(3) * Rh, n = BLADE_N[level], q = [2, 4, 6][level], m = n - q, nc = [2, 3, 4][level], h = m / 2;
+    var mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS), Object.assign({ name: 'Root fitting', t: 0.04 }, STEEL)], M = new Mesh('shell');
+    function ang(k) { return 2 * PI * k / 3; }
+    /* a point given by its distance from the axis, its place along the side (u) and along the axis (v), on the side of blade k */
+    function at(k, rad, u, v) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return [rad * sn + u * c, v, rad * c - u * sn]; }
+    function put(k) { return function (p) { return at(k, Rh + Q.Lt + p[0], p[1] - Q.shift, p[2]); }; }
+    /* the edge of a side of the drum, walked the same way round as the blade's outline: from the middle of the tail end, over the front, round the nose end and back along the rear */
+    function rim(i) {
+      var hq = q / 2, j;
+      if (i <= hq) return [Wd / 2, D * i / q];
+      if (i <= hq + m) { j = i - hq; return [Wd / 2 - Wd * j / m, D / 2]; }
+      if (i <= n) { j = i - hq - m; return [-Wd / 2, D / 2 - D * j / q]; }
+      i -= n;
+      if (i <= hq) return [-Wd / 2, -D * i / q];
+      if (i <= hq + m) { j = i - hq; return [-Wd / 2 + Wd * j / m, -D / 2]; }
+      j = i - hq - m; return [Wd / 2, -D / 2 + D * j / q];
+    }
+    var winds = [], k, xs = null;
+    for (k = 0; k < 3; k++) {
+      var sh = bladeSheets(M, level, put(k), ['Blade ' + (k + 1) + ' upper skin', 'Blade ' + (k + 1) + ' lower skin', 'Blade ' + (k + 1) + ' web']);
+      winds.push(sh.lo); xs = sh.xs;
+    }
+    function root(i) { return i <= n ? bladePt(0, xs[i], true) : bladePt(0, xs[2 * n - i], false); }
+    /* the twist turns the root's outline against the drum, so the walk round the side starts where the two line up best */
+    var turn = 0, best = Infinity, o, i;
+    for (o = -q; o <= q; o++) {
+      var sum = 0;
+      for (i = 0; i < 2 * n; i++) { var p0 = root(i), e0 = rim(((i + o) % (2 * n) + 2 * n) % (2 * n)); sum += (e0[0] - p0[1] + Q.shift) * (e0[0] - p0[1] + Q.shift) + (e0[1] - p0[2]) * (e0[1] - p0[2]); }
+      if (sum < best - 1e-12) { best = sum; turn = o; }
+    }
+    function fitting(k) {
+      return function (s, r) {
+        var i = Math.round(s * 2 * n) % (2 * n), p = root(i), e = rim(((i + turn) % (2 * n) + 2 * n) % (2 * n)), u1 = p[1] - Q.shift, v1 = p[2];
+        return r === 1 ? put(k)(p) : at(k, Rh + Q.Lt * r, e[0] + (u1 - e[0]) * r, e[1] + (v1 - e[1]) * r);
+      };
+    }
+    var fits = []; for (k = 0; k < 3; k++) fits.push(M.sheet('Root fitting ' + (k + 1), lin(2 * n), lin(nc), fitting(k), 2));
+    /* the hub: a three-sided block cut into three four-sided parts that meet on the axis, q cells long. Its nodes round each side
+       are the nodes of that side's fitting. */
+    function part(k) {
+      var a = at(k, Rh, Wd / 2, 0), b = at((k + 1) % 3, Rh, 0, 0), c = [0, 0, 0], d = at(k, Rh, 0, 0);
+      return function (s, r) { var o = []; for (var j = 0; j < 3; j++) o.push(a[j] * (1 - s) * (1 - r) + b[j] * s * (1 - r) + c[j] * s * r + d[j] * (1 - s) * r); return o; };
+    }
+    var sconn = [], sblocks = [], S = lin(h), T = lin(q), w = h + 1, sl = w * w;
+    for (k = 0; k < 3; k++) {
+      var fn = part(k), p0 = fn(0, 0), ps = fn(1, 0), pr = fn(0, 1), nodes = new Int32Array(sl * (q + 1)), e0 = sconn.length / 8, a, t, j;
+      var flip = (ps[2] - p0[2]) * (pr[0] - p0[0]) - (ps[0] - p0[0]) * (pr[2] - p0[2]) < 0;   // s, r and the axis must turn the right way
+      for (t = 0; t <= q; t++) for (j = 0; j <= h; j++) for (i = 0; i <= h; i++) { var pp = flip ? fn(S[j], S[i]) : fn(S[i], S[j]); nodes[t * sl + j * w + i] = M.node([pp[0], -D / 2 + D * T[t], pp[2]]); }
+      for (t = 0; t < q; t++) for (j = 0; j < h; j++) for (i = 0; i < h; i++) { a = t * sl + j * w + i; sconn.push(nodes[a], nodes[a + 1], nodes[a + w + 1], nodes[a + w], nodes[a + sl], nodes[a + sl + 1], nodes[a + sl + w + 1], nodes[a + sl + w]); }
+      sblocks.push({ name: 'Hub', dim: [h, h, q], e0: e0, ne: h * h * q, nodes: nodes });
+    }
+    var model = M.done(mats);
+    model.solids = { conn: Int32Array.from(sconn), mat: [{ name: 'Hub', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }] };
+    /* the rims of the three fittings, each node once, tied to the cells of the hub */
+    /* the back face is the part that is held: a link from a held rim node would hold the next layer of cells with it, so the rim is tied everywhere else */
+    var rimSet = new Set(); fits.forEach(function (fb) { for (var u = 0; u <= 2 * n; u++) if (M.P[3 * fb.nodes[u] + 1] > -D / 2 + 1e-9) rimSet.add(fb.nodes[u]); });
+    var seams = F.seam(model, Array.from(rimSet));
+    function along(k) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return function (x, z) { return x * sn + z * c; }; }
+    var rads = [along(0), along(1), along(2)];
+    function onBack(x, y, z) { return near(y, -D / 2) && Math.max(rads[0](x, z), rads[1](x, z), rads[2](x, z)) < Rh + 1e-6; }
+    var back = edge(model, 'Hub back', onBack, { sup: [S_FIX, S_PIN] }); back.nodes = nodesWhere(model, onBack);   // the whole back face is held, drawn by its outline
+    var regions = [back], tips = [];
+    for (k = 0; k < 3; k++) (function (k) {
+      function isTip(x, y, z) { return near(rads[k](x, z), Rh + Q.Lt + B.L); }
+      regions.push(edge(model, 'Tip ' + (k + 1), isTip, { loads: ['f'] }));
+      tips = tips.concat(nodesWhere(model, isTip));
+    })(k);
+    for (k = 0; k < 3; k++) regions.push(surface(model, 'Blade ' + (k + 1), [winds[k]], -1, { loads: ['p'] }));
+    var push = [0, 1, 2].map(function (j) { return { r: 'Tip ' + (j + 1), k: 'f', v: 2e3, d: [0, 1, 0] }; }), wind = [0, 1, 2].map(function (j) { return { r: 'Blade ' + (j + 1), k: 'p', v: 0 }; });
+    return { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6],
+      def: { sup: { 'Hub back': 'fix' }, loads: push.concat(wind), g: 0 },
+      text: 'Three of the blades from the Turbine blade example, 120 degrees apart, on a solid steel hub, a three-sided block meshed in solid cells. Each blade sits on a short root fitting of 40 mm steel plate that widens to one side of the hub and is tied to the cells under its rim. The whole back of the hub is held. The rotor turns about y and the wind blows along y; the faces named Blade 1 to 3 are the sides the wind meets. It is a simple rotor, not a real one: a real hub is a rounded casting and a real blade ends in a round root. The check is beam theory for one blade on a root that does not give; fitting and hub do give a little, so the tips move slightly more.',
+      checks: function (cfg, res) {
+        var out = [], fs = [0, 1, 2].map(function (j) { return load(cfg, 'Tip ' + (j + 1), 'f'); });
+        if ((cfg.sup['Hub back'] || 'free') !== 'fix' || cfg.g || placed(cfg) || fs.some(function (f) { return !f; })) return out;
+        var live = cfg.loads.filter(function (l) { return l.v !== 0; });
+        if (live.length !== 3 || !fs.every(function (f) { return live.indexOf(f) >= 0 && f.v === fs[0].v && f.d[0] === 0 && f.d[1] === 1 && f.d[2] === 0; })) return out;
+        var mv = 0; tips.forEach(function (i) { mv += res.U[i * 6 + 1]; });
+        out.push({ label: 'Movement of the blade tips', fe: mv / tips.length, ref: bladeBeam(fs[0].v, cfg.mats[0], cfg.mats[1]), unit: 'mm' });
+        return out;
       } };
   });
 
@@ -681,6 +776,19 @@ var FEMSX = (function (F, H) {
     return { v: dst, shape: out };
   }
   /* cen: the values at the element centres, when they have been worked out already */
+  /* The solid cells that a shell example carries beside its mesh: their stresses at the nodes, six a node, brought from the cell
+     centres as `recover` does for a solid example; NaN at a node no cell has. */
+  function solidNodes(ex, cen) {
+    var m = ex.model, ne = m.conn.length / 4, nn = m.X.length / 3, sum = new Float64Array(nn * 6), cnt = new Float64Array(nn), view = { model: { X: m.X, conn: m.solids.conn } }, i, c;
+    if (!ex.solidBlocks) return F.solidNodal(m, null, cen);
+    ex.solidBlocks.forEach(function (b) {
+      var h = b.h || (b.h = sizes(view, b)), cur = { v: cen.subarray((ne + b.e0) * 6, (ne + b.e0 + b.ne) * 6), shape: b.dim.slice() }, ax;
+      for (ax = 0; ax < 3; ax++) cur = spread(cur.v, cur.shape, ax, h[ax], false, 6);
+      for (var q = 0; q < b.nodes.length; q++) { var n = b.nodes[q]; cnt[n]++; for (c = 0; c < 6; c++) sum[n * 6 + c] += cur.v[q * 6 + c]; }
+    });
+    for (i = 0; i < nn; i++) for (c = 0; c < 6; c++) sum[i * 6 + c] = cnt[i] ? sum[i * 6 + c] / cnt[i] : NaN;
+    return sum;
+  }
   function recover(ex, U, cen) {
     if (!cen) cen = F.centres(ex.model, U);
     var shell = ex.kind === 'shell', nn = ex.model.X.length / 3, per = [], sum = shell ? null : new Float64Array(nn * 6), cnt = shell ? null : new Float64Array(nn);
@@ -817,6 +925,7 @@ var FEMSX = (function (F, H) {
       for (i = 0; i < nn; i++) { if (T[i] < tl) tl = T[i]; if (T[i] > th) th = T[i]; }
       res.th = { T: T, t0: bc.th.t0, lo: tl, hi: th, even: bc.th.even, given: bc.th.given, ms: bc.th.ms };
     }
+    if (F.nSolids(ex.model)) cen = cen || F.centres(ex.model, res.U);
     var rec = recover(ex, res.U, cen); res.rec = rec;
     /* von Mises stress at the corners of every element, for colouring: 4 per shell element, 8 per brick */
     var nen = ex.kind === 'shell' ? 4 : 8, ne = ex.model.conn.length / nen, vm = new Float32Array(ne * nen), top = 0, topAt = -1;
@@ -830,6 +939,10 @@ var FEMSX = (function (F, H) {
       var nv = new Float32Array(nn);
       for (i = 0; i < nn; i++) { nv[i] = F.vonMises3(rec.nodal.subarray(i * 6, i * 6 + 6)); if (nv[i] > top) { top = nv[i]; topAt = i; } }
       for (i = 0; i < ne * 8; i++) vm[i] = nv[ex.model.conn[i]];
+    }
+    if (F.nSolids(ex.model)) {   // the solid cells beside the shells: their stresses at the nodes, and their share in the largest stress
+      res.solid6 = solidNodes(ex, cen);
+      for (i = 0; i < nn; i++) if (res.solid6[6 * i] === res.solid6[6 * i]) { var sv6 = F.vonMises3(res.solid6.subarray(6 * i, 6 * i + 6)); if (sv6 > top) { top = sv6; topAt = i; } }
     }
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt;
     res.field = fields(ex, cfg, res);
@@ -872,7 +985,7 @@ var FEMSX = (function (F, H) {
     var sig = F.signature(m);
     if (sent.gen === gen && sent.sig === sig) return null;
     sent = { gen: gen, sig: sig };
-    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat, lines: m.lines, points: m.points };
+    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat, lines: m.lines, points: m.points, solids: m.solids };
   }
   function runBg(ex, cfg, bg, done, prog, o) {
     var bc = null;
@@ -1015,6 +1128,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

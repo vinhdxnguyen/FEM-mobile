@@ -19,7 +19,7 @@ async function longestPause(during) {
   await during(); clearInterval(iv); return worst;
 }
 
-const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'beam', 'hole', 'pipe'];
+const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor', 'beam', 'hole', 'pipe'];
 
 (async () => {
   /* ---------- the page: the calculation code is there once, in named script elements ---------- */
@@ -72,7 +72,7 @@ const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'beam', 'hole', 'pipe'];
     ok(st.made - st.ended === 1 && st.made <= jobs / 3, 'a worker is used again for the next job, and replaced only after a job that took much memory', st.made + ' made for ' + jobs + ' jobs');
     /* the model's arrays cross only when they changed */
     const sends = st.posted.filter((p) => p.t === 'job'), withModel = sends.filter((p) => p.hasModel).length;
-    ok(sends.length === jobs && withModel >= 24 && withModel <= 24 + st.made - 1, 'the model is sent once for each mesh (and to a new worker), not once for each job', withModel + ' of ' + sends.length);
+    ok(sends.length === jobs && withModel >= 3 * IDS.length && withModel <= 3 * IDS.length + st.made - 1, 'the model is sent once for each mesh (and to a new worker), not once for each job', withModel + ' of ' + sends.length);
     w.FEMBG.tune({ keep: 1e12 });
     api.pick('plate'); api.level(1); await t.wait(5); t.click('#bSSolve'); await until(() => !!t.ui().result && !api.busy());
     api.changed(1); t.click('#bSSolve'); await until(() => !!t.ui().result && !api.busy());

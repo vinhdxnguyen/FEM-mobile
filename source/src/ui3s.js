@@ -34,7 +34,7 @@
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
   /* the surface of the parts that are not elements (beams as tubes or boxes, links and springs as sticks, masses as blocks):
      its points at rest and moved, on the screen both ways, their colour values and movements, and which nodes carry a part */
-  var SK = null, SW0, SW1, SX0, SY0, SZ0, SX1, SY1, SZ1, ST, SD, LN = null, SKID = 30000;
+  var SK = null, SW0, SW1, SX0, SY0, SZ0, SX1, SY1, SZ1, ST, SD, LN = null, BN = null, SKID = 30000;
   var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
   var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
   var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, bgJob = null, workTick = 0, hits = [];
@@ -60,12 +60,14 @@
     var r = ui.result, lo = Infinity, hi = -Infinity, i, v;
     if (f.id === 'u' && r.span) return r.span;   // a state from a run in time keeps the scale of the whole run
     if (f.id === 'u') { for (i = 0; i < nn; i++) { v = Math.hypot(r.U[i * ND], r.U[i * ND + 1], r.U[i * ND + 2]); if (v < lo) lo = v; if (v > hi) hi = v; } }
-    else if (f.id === 'vm') { for (i = 0; i < 4 * nF; i++) { v = r.vm[FV[i]]; if (v < lo) lo = v; if (v > hi) hi = v; } if (SK) { v = skinVm(r).top; if (v > hi) hi = v; if (!isFinite(lo)) lo = 0; } }
-    else { var c = curField(); lo = c.lo; hi = c.hi; }
+    else if (f.id === 'vm') { for (i = 0; i < 4 * nF; i++) { v = r.vm[FV[i]]; if (v < lo) lo = v; if (v > hi) hi = v; } if (SK) { v = Math.max(skinVm(r).top, skinVm(r).sTop); if (v > hi) hi = v; if (!isFinite(lo)) lo = 0; } }
+    else { var c = curField(); lo = c.lo; hi = c.hi; if (SK && FEMS.nSolids(EX.model)) { var sf = skinSolid(r, f.id); if (sf.lo < lo) lo = sf.lo; if (sf.hi > hi) hi = sf.hi; } }
     return isFinite(lo) ? [lo, hi] : [0, 0];
   }
   /* von Mises stress in the walls of the beams and rods of this result, at the points of their surface (worked out once) */
-  function skinVm(r) { return r.skinVm || (r.skinVm = FEMS.skinStress(EX.model, SK, r.U, 'vm')); }
+  function skinVm(r) { return r.skinVm || (r.skinVm = FEMS.skinStress(EX.model, SK, r.U, 'vm', r.solid6)); }
+  /* a stress component or principal stress on the faces of the solid cells drawn with the parts (worked out once for each) */
+  function skinSolid(r, id) { var c = r.skinS || (r.skinS = {}); return c[id] || (c[id] = FEMS.skinSolid(EX.model, SK, r.U, id, r.solid6)); }
   /* the colour scale: the range set by hand for this result, or its full range, and the unit */
   function scaleOf(f) {
     var kd = FEMRange.kindOf(f.id), u = resUnit(kd), d = dataOf(f), own = ui.ranges[f.id];
@@ -205,13 +207,14 @@
     for (i = 0; i < nn; i++) for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], X[3 * i + k]); hi[k] = Math.max(hi[k], X[3 * i + k]); }
     size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
     BX = [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]; C = new Float32Array(nn); NT = new Float32Array(nn); TM = 0; CEPS = 1e-6 * size;
-    SK = FEMS.hasParts(m) ? FEMS.partSkin(m, 0.004 * size) : null; LN = null;
+    SK = FEMS.hasParts(m) ? FEMS.partSkin(m, 0.004 * size) : null; LN = null; BN = null;
     if (SK) {
       var nv = SK.nv; LN = new Uint8Array(nn);
       SW0 = SK.V; SW1 = new Float32Array(3 * nv); SX0 = new Float32Array(nv); SY0 = new Float32Array(nv); SZ0 = new Float32Array(nv); SX1 = new Float32Array(nv); SY1 = new Float32Array(nv); SZ1 = new Float32Array(nv);
       ST = new Float32Array(nv).fill(NaN); SD = new Float32Array(3 * nv);
       for (i = 0; i < nv; i++) { LN[SK.node[i]] = 2; for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], SW0[3 * i + k]); hi[k] = Math.max(hi[k], SW0[3 * i + k]); } }
       for (i = 0; i < m.conn.length; i++) if (LN[m.conn[i]]) LN[m.conn[i]] = 1;   // 1: a node of the mesh that also carries a part, 2: a node of parts alone
+      BN = null; if (FEMS.nSolids(m)) { BN = new Uint8Array(nn); for (i = 0; i < m.solids.conn.length; i++) BN[m.solids.conn[i]] = 1; }   // nodes of solid cells lie on the faces drawn for them
       size = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1; BX = [[lo[0], hi[0]], [lo[1], hi[1]], [lo[2], hi[2]]]; CEPS = 1e-6 * size;
     }
     if (SHELL) {
@@ -432,7 +435,7 @@
      A beam is coloured by the result where it has a value there; a link, a spring or a mass keeps its own colour. */
   function rasterSkin(W, X, Y, Z, B, style) {
     var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
-    var Q = SK.quad, KC = [[pal.dry[0] * 0.9 + pal.acc3[0] * 0.1, pal.dry[1] * 0.9 + pal.acc3[1] * 0.1, pal.dry[2] * 0.9 + pal.acc3[2] * 0.1], pal.cap, pal.acc3, [96, 102, 116], pal.sup3], q;
+    var Q = SK.quad, KC = [[pal.dry[0] * 0.9 + pal.acc3[0] * 0.1, pal.dry[1] * 0.9 + pal.acc3[1] * 0.1, pal.dry[2] * 0.9 + pal.acc3[2] * 0.1], pal.cap, pal.acc3, [96, 102, 116], pal.sup3, pal.dry], q;
     for (q = 0; q < SK.ql.length; q++) {
       var o = 4 * q, a = Q[o], b = Q[o + 1], c = Q[o + 2], e = Q[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
       var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
@@ -451,6 +454,10 @@
   function meshLines(X, Y, Z) {
     for (var q = 0; q < EL.length; q += 2) { var a = EL[q], b = EL[q + 1]; if (CL && C[a] > 0 && C[b] > 0) continue; markLine(X[a], Y[a], Z[a], X[b], Y[b], Z[b], CL ? C[a] : -1, CL ? C[b] : -1); }
     if (CL && !SHELL) capLines(X, Y, Z);
+    if (SK && SK.edge.length) {   // the edges of the solid cells drawn with the parts
+      var mv = X === X1, sx = mv ? SX1 : SX0, sy2 = mv ? SY1 : SY0, sz = mv ? SZ1 : SZ0, E2 = SK.edge;
+      for (q = 0; q < E2.length; q += 2) markLine(sx[E2[q]], sy2[E2[q]], sz[E2[q]], sx[E2[q + 1]], sy2[E2[q + 1]], sz[E2[q + 1]], -1, -1);
+    }
   }
   function markLine(x0, y0, z0, x1, y1, z1, k0, k1) {
     var dx = x1 - x0, dy = y1 - y0, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
@@ -528,7 +535,7 @@
   function vis(n) {
     if (CL && C[n] > 0) return false; var x = XS[n] | 0, y = YS[n] | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) return false;
     var o = y * bw + x;
-    return ZS[n] >= zb[o] - 2 * zeps || (!!LN && LN[n] > 0 && idb[o] === SKID);   // a node of a beam sits inside the tube drawn for it: it counts as seen where its own tube is in front
+    return ZS[n] >= zb[o] - 2 * zeps || (!!LN && LN[n] > 0 && !(BN && BN[n]) && idb[o] === SKID);   // a node of a beam sits inside the tube drawn for it: it counts as seen where its own tube is in front. A node of a solid cell lies on its faces and is seen by its depth alone
   }
   function font(px, bold) { ctx.font = (bold ? '600 ' : '') + px + 'px -apple-system, system-ui, "Segoe UI", Roboto, sans-serif'; }
   function label(txt, x, y, col, align, plain) {
@@ -826,7 +833,7 @@
       ui.cv = f.id === 'vm' ? r.vm : curField().v; ui.cmap = function (x) { return FEMRange.t(x, R); };
       for (i = 0; i < 4 * nF; i++) FT[i] = ui.cmap(ui.cv[FV[i]]); TM = 2;
       /* a beam has its own stress along its wall: it is shown for von Mises; the stress components in the picture's axes belong to the meshed walls only */
-      if (SK) { if (f.id === 'vm') { var sv = skinVm(r).v; for (i = 0; i < SK.nv; i++) ST[i] = sv[i] === sv[i] ? FEMRange.t(sv[i], R) : NaN; } else ST.fill(NaN); }
+      if (SK) { var sv = f.id === 'vm' ? skinVm(r).v : FEMS.nSolids(EX.model) ? skinSolid(r, f.id).v : null; if (sv) for (i = 0; i < SK.nv; i++) ST[i] = sv[i] === sv[i] ? FEMRange.t(sv[i], R) : NaN; else ST.fill(NaN); }
     }
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
     return !!why;
@@ -1490,7 +1497,7 @@
     (m.lines || []).forEach(function (l) { if (n[l.kind] !== undefined) n[l.kind]++; });
     (m.points || []).forEach(function (p) { if (p.m > 0) mass++; if (p.k) legs++; });
     function add(c, one, many) { if (c) out += ', ' + grp(c) + ' ' + (c === 1 ? one : many); }
-    add(n.beam, 'beam', 'beams'); add(n.rod, 'rod', 'rods'); add(n.spring, 'spring', 'springs'); add(n.link, 'stiff link', 'stiff links'); add(mass, 'mass', 'masses'); add(legs, 'spring to the ground', 'springs to the ground');
+    add(n.beam, 'beam', 'beams'); add(n.rod, 'rod', 'rods'); add(n.spring, 'spring', 'springs'); add(n.link, 'stiff link', 'stiff links'); add(FEMS.nSolids(m), 'solid cell', 'solid cells'); add(mass, 'mass', 'masses'); add(legs, 'spring to the ground', 'springs to the ground');
     return out;
   }
   function syncSheet() {
@@ -1528,18 +1535,20 @@
     '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
   /* What the beams, rods, springs, links and masses of the model carry in this result. */
   function partsDetails(r) {
-    var m = EX.model, sv = skinVm(r), h = '<h3>Beams and other parts</h3><table><tr><th></th><th>Largest</th></tr>', top = { beam: null, rod: null, spring: null }, i;
+    var m = EX.model, sv = skinVm(r), h = '<h3>' + (FEMS.nSolids(m) && !(m.lines || []).some(function (l) { return l.kind === 'beam' || l.kind === 'rod'; }) ? 'Solid cells and links' : 'Beams and other parts') + '</h3><table><tr><th></th><th>Largest</th></tr>', top = { beam: null, rod: null, spring: null }, i;
     function kn(v) { return f3(v / 1e3) + ' kN'; }
     r.parts.lines.forEach(function (f, j) { var k = m.lines[j].kind; if (top[k] !== undefined && (top[k] === null || Math.abs(f.N) > Math.abs(top[k]))) top[k] = f.N; });
     function sign(v) { return Math.abs(v) < 1e-9 ? '' : v > 0 ? ' pull' : ' push'; }
     if (sv.topAt >= 0) h += '<tr><td>Stress in a beam or rod (von Mises)</td><td>' + fmtR(sv.top, 's') + '</td></tr>';
+    if (sv.sAt >= 0) h += '<tr><td>Stress in the solid cells (von Mises)</td><td>' + fmtR(sv.sTop, 's') + '</td></tr>';
     if (top.beam !== null) h += '<tr><td>Force along a beam</td><td>' + kn(Math.abs(top.beam)) + sign(top.beam) + '</td></tr>';
     if (top.rod !== null) h += '<tr><td>Force in a rod</td><td>' + kn(Math.abs(top.rod)) + sign(top.rod) + '</td></tr>';
     if (top.spring !== null) h += '<tr><td>Force in a spring</td><td>' + kn(Math.abs(top.spring)) + sign(top.spring) + '</td></tr>';
     if (r.parts.joint) { var jf = r.parts.joint; h += '<tr><td>Force through the joint</td><td>' + kn(Math.hypot(jf.f[0], jf.f[1], jf.f[2])) + '</td></tr><tr><td>Moment through the joint</td><td>' + f3(Math.hypot(jf.m[0], jf.m[1], jf.m[2]) / 1e3) + ' kN·m</td></tr>'; }
     var ground = 0; r.parts.points.forEach(function (p) { if (p.f) ground = Math.max(ground, Math.hypot(p.f[0], p.f[1], p.f[2])); });
     if (ground > 0) h += '<tr><td>Force in a spring to the ground</td><td>' + kn(ground) + '</td></tr>';
-    h += '</table><p>A beam is drawn as the tube or box it stands for, and is worked out as a line with that section: its colour is the stress along its wall from pull, bending, shear and twisting. A stiff link holds two nodes as one rigid piece, a joint is a ring of such links.';
+    var nSol = FEMS.nSolids(m), nBeam = (m.lines || []).some(function (l) { return l.kind === 'beam' || l.kind === 'rod'; });
+    h += '</table><p>' + (nBeam ? 'A beam is drawn as the tube or box it stands for, and is worked out as a line with that section: its colour is the stress along its wall from pull, bending, shear and twisting. ' : '') + (nSol ? 'The solid cells are worked out together with the plates in one model. Their stresses are brought from the cell centres to the nodes, as in the solid examples. A solid cell moves its nodes and does not turn them, so where a plate meets the cells stiff links tie its edge to the cells beside it. ' : '') + 'A stiff link holds two nodes as one rigid piece' + (nBeam ? ', a joint is a ring of such links.' : '.');
     var masses = (m.points || []).filter(function (p) { return p.m > 0; });
     if (masses.length) h += ' The dark block is a mass of ' + masses.map(function (p) { return f3(p.m / 1e3) + ' t'; }).join(', ') + ': it weighs under own weight and swings in the vibration modes.';
     return h + '</p>';
