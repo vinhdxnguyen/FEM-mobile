@@ -845,6 +845,23 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
       t.close();
     }
   }
+  // ---------- the textbook symbols of supports, shared with the other screens ----------
+  {
+    const spy = (t) => { const Y = t.win.FEMSym, d0 = Y.draw, seen = []; Y.draw = function (c, k, x, y, o) { seen.push({ k, dir: o.dir }); return d0.apply(this, arguments); }; t.win.FEMSketchS.draw(); Y.draw = d0; return seen; };
+    let u = H.open({ hash: '#plate' }); await u.wait(300);
+    let seen = spy(u);
+    ok(seen.length === 12 && seen.every((q) => q.k === 'pin' && q.dir[1] > 0.5), 'the four simply supported edges of the plate each show three pins standing below them: ' + JSON.stringify(seen.map((q) => q.k + ' ' + q.dir.map((v) => v.toFixed(2)))));
+    u.close();
+    u = H.open({ hash: '#box' }); await u.wait(300); seen = spy(u);
+    ok(seen.length >= 1 && seen.every((q) => q.k === 'fixed' && q.dir[0] < 0), 'the built-in end of the box shows a fixed support on its side away from the box: ' + JSON.stringify(seen.map((q) => q.k + ' ' + q.dir.map((v) => v.toFixed(2)))));
+    u.close();
+    u = H.open({ hash: '#pipe' }); await u.wait(300); seen = spy(u);
+    ok(seen.length >= 3 && seen.every((q) => q.k === 'roller'), 'the symmetry faces of the pipe show rollers: ' + JSON.stringify(seen.map((q) => q.k)));
+    u.close();
+    u = H.open({ hash: '#hull' }); await u.wait(300); seen = spy(u);
+    ok(seen.filter((q) => q.k === 'water').length === 4 && seen.filter((q) => q.k === 'spring').length === 3 && seen.length === 7, 'the floater shows its seven springs and no other symbol: ' + JSON.stringify(seen.map((q) => q.k)));
+    u.close();
+  }
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('STOPPED', e && e.stack || e); console.log(pass + ' passed, ' + (fail + 1) + ' failed'); process.exit(1); });

@@ -697,6 +697,65 @@
       tag(n > 1 ? g.txt + ', ' + n + ' ' + NOUN[g.t][1] : g.txt, '', best[0], best[1] - (key === 'none' ? 14 : 0), g.col);
     });
   }
+  /* ---------- the textbook symbols of supports, the same as on the other screens (FEMSym) ---------- */
+  var PSUPM = { fix: 63, pin: 7, x: 1, y: 2, z: 4 };   // what a support on picked nodes holds, as PSUP in models3s.js
+  /* the side of the model a support stands on: from the middle of the model's box out to the point c, along the axis it is furthest
+     out on (for its size that way); straight down for a support in the middle */
+  function outAxis(c) {
+    var a, best = -1, e = [0, 0, -1];
+    for (a = 0; a < 3; a++) { var h = (BX[a][1] - BX[a][0]) / 2, d = h > 1e-9 * size ? (c[a] - (BX[a][0] + BX[a][1]) / 2) / h : 0; if (Math.abs(d) > best) { best = Math.abs(d); e = [0, 0, 0]; e[a] = d < 0 ? -1 : 1; } }
+    return best > 0.2 ? e : [0, 0, -1];
+  }
+  function axisOut(a, c) { var e = [0, 0, 0]; e[a] = c[a] - (BX[a][0] + BX[a][1]) / 2 > 1e-6 * size ? 1 : -1; return e; }
+  /* which symbol a support gets from what it holds (bits 0 to 2 the moves along x, y and z, bits 3 to 5 the turns), and the way it
+     stands: fixed as a wall on the side of the model it holds, pinned on the ground below as on the other screens, a roller along the
+     one move it holds, a roller below where it holds the up and down move and one more (as a simply supported end is drawn), and
+     otherwise a guide along the move it leaves free */
+  function supSym(key, m, c) {
+    var t = m & 7, n = (t & 1) + (t >> 1 & 1) + (t >> 2 & 1);
+    if (!n) return null;
+    if (key === 'fix' || (SHELL && (m & 63) === 63)) return { k: 'fixed', u: outAxis(c) };
+    if (n === 3) return { k: 'pin', u: [0, 0, -1] };
+    if (n === 1) return { k: 'roller', u: axisOut(t === 1 ? 0 : t === 2 ? 1 : 2, c) };
+    if (t & 4) return { k: 'roller', u: [0, 0, -1] };
+    var e = [0, 0, 0]; e[!(t & 1) ? 0 : !(t & 2) ? 1 : 2] = 1; return { k: 'guide', u: e };
+  }
+  /* where on a held set of nodes its symbol goes: the node nearest its middle on screen, and when it is long two more a fifth of the
+     way in from its far ends, so that two held edges that meet at a corner do not put theirs on one another */
+  function symAt(ns) {
+    var seen = ns.filter(vis); if (seen.length) ns = seen;
+    if (!ns.length) return [];
+    var mx = 0, my = 0, i, n = ns.length, near = ns[0], nd = Infinity, a = ns[0], ad = -1, b = ns[0], bd = -1;
+    for (i = 0; i < n; i++) { mx += sx(ns[i]) / n; my += sy(ns[i]) / n; }
+    for (i = 0; i < n; i++) { var d = Math.hypot(sx(ns[i]) - mx, sy(ns[i]) - my); if (d < nd) { nd = d; near = ns[i]; } if (d > ad) { ad = d; a = ns[i]; } }
+    for (i = 0; i < n; i++) { var e = Math.hypot(sx(ns[i]) - sx(a), sy(ns[i]) - sy(a)); if (e > bd) { bd = e; b = ns[i]; } }
+    if (bd <= 70) return [near];
+    function at(f) { var x = sx(a) + f * (sx(b) - sx(a)), y = sy(a) + f * (sy(b) - sy(a)), q = ns[0], qd = Infinity; ns.forEach(function (m) { var d = Math.hypot(sx(m) - x, sy(m) - y); if (d < qd) { qd = d; q = m; } }); return q; }
+    return [near, at(0.2), at(0.8)];
+  }
+  function drawSym(B, s, ns) {
+    if (!s || !window.FEMSym) return;
+    var d = onScreen(B, s.u), L = Math.hypot(d[0], d[1]), dir;
+    if (L > 0.3) dir = [d[0] / L, d[1] / L];
+    else if (s.k === 'guide') dir = [0, 1];
+    else { d = onScreen(B, [0, 0, -1]); L = Math.hypot(d[0], d[1]); dir = L > 0.3 ? [d[0] / L, d[1] / L] : [0, 1]; }   // seen end on: it stands below
+    var faint = !ns.some(vis);   // none of its nodes can be seen, as inside a column: all drawn faint
+    symAt(ns).forEach(function (n) {
+      var x = sx(n), y = sy(n);
+      ctx.globalAlpha = faint || (CL && C[n] > 0) ? 0.3 : 1;   // faint where the section has taken it away
+      FEMSym.draw(ctx, s.k, x, y, { dir: dir, col: pal.sup, halo: pal.halo, bg: pal.halo });
+      placed.push([x - 18 + 18 * Math.min(0, dir[0]), y - 18 + 18 * Math.min(0, dir[1]), x + 18 + 18 * Math.max(0, dir[0]), y + 18 + 18 * Math.max(0, dir[1])]);   // the names of parts keep clear of it
+    });
+    ctx.globalAlpha = 1;
+  }
+  function mid(ns) { var c = [0, 0, 0], X = EX.model.X, n = ns.length; ns.forEach(function (i) { c[0] += X[3 * i] / n; c[1] += X[3 * i + 1] / n; c[2] += X[3 * i + 2] / n; }); return c; }
+  /* the held edges and faces, each with its symbol */
+  function drawRegionSyms(B) {
+    EX.regions.forEach(function (r) {
+      var s = FEMSX.supportOf(r, CFG.sup[r.name]); if (!s || !r.nodes || !r.nodes.length) return;
+      drawSym(B, supSym(s.k, s.m, mid(r.nodes)), r.nodes);
+    });
+  }
   /* supports on picked nodes, edges and faces: their nodes marked, and what holds them in Support */
   function drawPsup(B) {
     var sg = {};
@@ -709,6 +768,7 @@
         ctx.strokeStyle = pal.halo; ctx.lineWidth = 6.5; ctx.stroke(); ctx.strokeStyle = pal.sup; ctx.lineWidth = 3.4; ctx.stroke();
       }
       ns.forEach(function (n) { var q = scr(B, nodeAt(n)); ctx.fillStyle = pal.halo; ctx.fillRect(q[0] - 5.5, q[1] - 5.5, 11, 11); ctx.fillStyle = pal.sup; ctx.fillRect(q[0] - 3.5, q[1] - 3.5, 7, 7); });
+      drawSym(B, supSym(s.k, PSUPM[s.k] || 0, mid(ns)), ns);
       if (ui.mode === 'support') { var g = sg[s.k] || (sg[s.k] = []); g.push([at[0], at[1] + 18]); }
     });
     Object.keys(sg).forEach(function (k) { var L = sg[k], n = L.length, cx = 0, cy = 0, best = L[0], bd = Infinity; L.forEach(function (q) { cx += q[0] / n; cy += q[1] / n; }); L.forEach(function (q) { var d = Math.hypot(q[0] - cx, q[1] - cy); if (d < bd) { bd = d; best = q; } }); tag(n > 1 ? SUPK[k] + ', ' + n : SUPK[k], '', best[0], best[1], pal.sup); });
@@ -761,7 +821,7 @@
         else if (held) { ctx.strokeStyle = hb && hb.k !== 'h' ? pal.load : pal.sup; ctx.lineWidth = 3.6; ctx.stroke(); }
         else { ctx.strokeStyle = pal.accent; ctx.lineWidth = 2.4; ctx.setLineDash([5, 6]); ctx.stroke(); ctx.setLineDash([]); }
       });
-      if (!heat) drawLoads(B);
+      if (!heat) { drawRegionSyms(B); drawLoads(B); }
       if (ui.mode === 'erase') drawRm(B);
       if (ui.mode === 'erase') EX.regions.forEach(function (r) {   // what can be erased is named, with what it carries
         if (!carries(r)) return;
@@ -1714,7 +1774,7 @@
       '<div id="partsS" hidden></div>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
-      '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
+      '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only. Each support shows its usual symbol: a hatched wall for fixed, a triangle for pinned, a triangle on wheels for a roller that holds one way, two rails for a guide that leaves one way free.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
       '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
@@ -1997,7 +2057,7 @@
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { if (window.console) console.error(err); }
   window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, option: setOption, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
-    example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, regionAt: regionAt,
+    example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, tagAt: function (name) { var r = region(name), i; for (i = hits.length - 1; i >= 0; i--) if (hits[i].r === r) return [(hits[i].x0 + hits[i].x1) / 2, (hits[i].y0 + hits[i].y1) / 2]; return null; }, regionAt: regionAt,
     labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; },
     x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; },
       solve: solve, changed: function (w) { changed(w); syncInfo(); }, setMode: setMode, heatShow: heatShow, heatEnd: heatEnd, heatText: heatText, heatSet: function () { return heatSet(CFG); }, region: region, bgOn: bgOn,

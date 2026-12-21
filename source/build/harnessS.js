@@ -58,7 +58,7 @@ function open(opts) {
     frame() { api().draw(Date.now()); },
     tapScreen(x, y) { ev('pointerdown', 1, x, y); ev('pointerup', 1, x, y); },
     // where a named edge or face can be tapped: the middle of what can be seen of it
-    regionXY(name) { t.frame(); if (!t.ex().byName[name]) throw new Error('no region ' + name); const p = api().spot(name); return p ? [p.x, p.y] : null; },
+    regionXY(name) { t.frame(); if (!t.ex().byName[name]) throw new Error('no region ' + name); const g = api().tagAt && api().tagAt(name); if (g) return g; const p = api().spot(name); return p ? [p.x, p.y] : null; },   // its name where one is shown, as a finger would, else its middle
     tapRegion(name) { const p = t.regionXY(name); if (!p) throw new Error('region not in view: ' + name); t.tapScreen(p[0], p[1]); },
     drag(a, b) { ev('pointerdown', 1, a[0], a[1]); for (let i = 1; i <= 8; i++) ev('pointermove', 1, a[0] + (b[0] - a[0]) * i / 8, a[1] + (b[1] - a[1]) * i / 8); ev('pointerup', 1, b[0], b[1]); },
     pinch(a0, b0, a1, b1) {
