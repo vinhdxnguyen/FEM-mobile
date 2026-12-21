@@ -89,7 +89,8 @@ const EI = 210e9 * 1943e-8, RA = 7850 * 28.5e-4;
   t.click('#bFit');
   ok(t.ui().mode === 'modes', 'fit keeps the view open');
   // density and material while the modes are open
-  t.click('#bParams');
+  { const vis = (q) => { const e = t.doc.querySelector(q); return !!e && !e.closest('[hidden]'); }; ok(vis('#oModes [data-par]') && !vis('#bParams'), 'Parameters sits in the Modes row while the modes are open'); }
+  t.click('#oModes [data-par]'); ok(!t.hidden('params2'), 'and opens from there');
   t.setInput('inRho', 31400, 'change');
   ok(t.ui().mode === 'modes' && t.ui().mi === 2 && near(t.ui().modes.modes[0].f, R.modes[0].f / 2, 1e-6), 'four times the density halves the frequencies, same mode kept', t.ui().modes.modes[0].f);
   ok(t.doc.getElementById('preset').value === '-1', 'preset shows custom after a density change', t.doc.getElementById('preset').value);

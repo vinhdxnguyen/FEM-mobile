@@ -1432,7 +1432,7 @@ var FEMRange = (function () {
     $('bFit').addEventListener('click', function () { disarmClear(); zoomFit(); draw(); });
     /* the menu holds the examples, the same on every screen, and how to use the screen it is opened from; the values are in Parameters */
     $('bMenu').addEventListener('click', function () { each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== '2d'; }); each('#menu .btn.cur', function (b) { b.classList.remove('cur'); b.removeAttribute('aria-current'); }); openSheet('menu'); });
-    $('bParams').addEventListener('click', function () { syncAll(); openSheet('params2'); });
+    each('#bParams, #oResult [data-par], #oModes [data-par]', function (b) { b.addEventListener('click', function () { syncAll(); openSheet('params2'); }); });   // in the rows of Draw, Solve and Modes
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });
     function setSnap(v) { cfg.gridSnap = v; save(); syncAll(); }

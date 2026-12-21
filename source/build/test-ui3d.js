@@ -31,6 +31,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A the floater is drawn', painted(t) > 0.12 && painted(t) < 0.7, painted(t));
   ok('A view row shows', !t.hidden('o3View') && t.hidden('o3Result'));
   t.click('#b3Solve'); t.ui().anim = 1; t.frame();
+  { const vis = (q) => { const e = t.doc.querySelector(q); return !!e && !e.closest('[hidden]'); }; ok('A with a result on screen, Parameters sits in the Solve row', vis('#o3Result [data-par]') && !vis('#b3Params')); t.click('#o3Result [data-par]'); ok('A and opens from there', !t.hidden('model3')); t.click('#model3 [data-x3]'); }
   ok('A solve gives a result', t.ui().mode === 'result' && !!t.ui().result && !t.hidden('o3Result'));
   ok('A bending only is on with water springs', t.ui().elastic === true && /Bending up to [\d.]+ mm/.test(t.text('res3Max')), t.text('res3Max'));
   ok('A water springs sit half way up the pontoons', t.S().supports.filter((q) => q.type === 'water').every((q) => /^c\d:1$/.test(q.key)));
@@ -600,7 +601,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#b3Params'); t.click('[data-c3="waves"]');
   ok('W the waves case: no supports, in water with a wave', t.S().supports.length === 0 && t.S().water.on && t.S().water.wave && t.S().water.draft === 20);
   t.click('[data-m3="load"]'); t.click('[data-k3="w"]');
-  ok('W the Water kind shows its chips and hides the value', t.hidden('l3Val') && t.hidden('dirs3') && !t.hidden('t3Water') && !t.doc.getElementById('b3Water') && /20 m draft/.test(t.text('h3Load')), t.text('h3Load'));
+  ok('W the Water kind shows its chips and hides the value', t.hidden('l3Val') && t.hidden('dirs3') && !t.hidden('t3Water') && !t.doc.getElementById('b3Water') && !t.hidden('b3WaterP') && /20 m draft/.test(t.text('h3Load')), t.text('h3Load'));
   t.frame();
   t.click('#b3Solve'); t.ui().anim = 1; t.frame();
   const r = t.ui().result, w = t.ui().wat;
@@ -615,7 +616,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   let det = t.text('det3Body');
   ok('W details give the inputs and the loads by part', /Draft 20 m/.test(det) && /Wave: height 6 m, period 10 s/.test(det) && /Wavelength 156/.test(det) && /Still-water pressure/.test(det) && /Morison on the struts/.test(det) && /Out of balance/.test(det) && /inertia relief balances/.test(det) && /speeds it up/.test(det), det.slice(0, 1500));
   t.click('#details3 [data-x3]');
-  t.click('#b3Params');
+  t.click('#b3WaterP');
   ok('W Parameters opens with the water values, not at the case question', !t.hidden('model3') && t.hidden('m3Ask') && !!t.doc.querySelector('#model3 #h3Water') && t.doc.getElementById('in3Draft').value === '20' && /ballast that balances them/.test(t.text('w3Line')), t.text('w3Line'));
   ok('W the sheet shows the main fields first and keeps the rest under More settings', !t.hidden('w3Main') && !t.hidden('w3WaveF') && t.hidden('w3More') && t.text('b3WMore') === 'More settings', t.text('b3WMore'));
   t.click('#b3WMore');

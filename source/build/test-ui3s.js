@@ -327,7 +327,9 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(/256 shell elements with 4 nodes, 289 nodes, [\d,]+ unknowns\./.test(t.text('meshSInfo')), t.text('meshSInfo'));
   ok(sel(t, '[data-lv="1"]')[0].classList.contains('on') && t.doc.getElementById('bSReset').disabled, 'Normal mesh, and nothing to put back yet');
   ok(sel(t, '#matS input').length === 4 && t.doc.querySelector('[data-mat="t0"]').value === '20' && t.doc.querySelector('[data-mat="E"]').value === '210', 'thickness and material can be typed');
-  t.click('#modelS [data-xs]'); t.api().solve(); const base = centreU(t); t.click('#bSParams');
+  t.click('#modelS [data-xs]'); t.api().solve(); const base = centreU(t);
+  { const vis = (q) => { const e = t.doc.querySelector(q); return !!e && !e.closest('[hidden]'); }; ok(t.ui().mode === 'result' && vis('#oSResult [data-par]') && !vis('#bSParams'), 'with a result on screen, Parameters sits in the Solve row'); }
+  t.click('#oSResult [data-par]'); ok(!t.hidden('modelS'), 'and opens from there');
   t.setInput('[data-mat="t0"]', '40', 'change');
   ok(t.cfg().mats[0].t === 0.04 && !t.ui().result && /Solving/.test(toast(t)), 'a new thickness is taken, and the solve says so');
   ok(await solved(t), 'the result is worked out again');

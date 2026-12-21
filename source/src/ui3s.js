@@ -1614,7 +1614,7 @@
     var W = EX.water; $('waterS').hidden = !W; if (!W) return;
     var d = CFG.draft, b = W.ballastAt(d);
     $('inSDraft').value = +d.toPrecision(6);
-    $('waterSLine').textContent = 'The ballast that lets it float at this draft: ' + grp(Math.round(b / 1000)) + ' t. The draft goes from ' + trim(W.range[0], 2) + ' to ' + trim(W.range[1], 2) + ' m, so that the waterline stays on the columns and their water springs keep their stiffness. The draft changes the ballast, so the own weight, the push of the water and the vibration modes, but not the bobbing and tilting under a load.';
+    $('waterSLine').textContent = 'The ballast that lets it float at this draft: ' + grp(Math.round(b / 1000)) + ' t. The draft goes from ' + trim(W.range[0], 2) + ' to ' + trim(W.range[1], 2) + ' m, so that the waterline stays on the columns and their water springs keep their stiffness. The draft changes the ballast, and with it the own weight, the push of the water and the vibration modes. In this model it does not change the drift and tilt under a push.';
   }
   function setDraft(val, box) {
     var W = EX.water, v = parseFloat(val);
@@ -1690,7 +1690,7 @@
       c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' || q.unit === 'kNm' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit === 'kNm' ? 'kN·m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
       h += '</table><p>' + esc(EX.text) + '</p>';
     } else if (r.th) h += '<p>The temperatures are part of the load, so there is no textbook value to compare with here.</p>';
-    else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in the example menu brings it back.</p>';
+    else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in Parameters brings it back.</p>';
     if (SK && r.parts) h += partsDetails(r);
     h += '<h3>Loads and supports in balance</h3><table><tr><th>Direction</th><th>Load kN</th><th>Carried by supports kN</th></tr>';
     for (var i = 0; i < 3; i++) h += '<tr><td>' + AX[i] + '</td><td>' + f3(r.load[i] / 1e3) + '</td><td>' + f3(-r.react[i] / 1e3) + '</td></tr>';
@@ -1776,9 +1776,9 @@
       FS.map(function (f) { return '<option value="' + f.id + '">' + f.menu + '</option>'; }).join('') + '</select>' +
       '<div class="seg" id="faceS" role="group" aria-label="Face of the plate" hidden>' + FACES.map(function (q) { return '<button data-face="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
-      '<button id="bSReplay" class="chip">Replay</button><button id="rgSRangeBtn" class="chip" hidden>Range</button><button id="bSDetails" class="chip">Details</button></div>' + FEMRange.rowHtml('rgS') +
+      '<button id="bSReplay" class="chip">Replay</button><button id="rgSRangeBtn" class="chip" hidden>Range</button><button id="bSDetails" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' + FEMRange.rowHtml('rgS') +
       '<div id="oSModes" class="orow" hidden><div class="stepper"><button id="bSModePrev" aria-label="Previous mode">&#8249;</button><span id="resSMode" class="wS"></span><button id="bSModeNext" aria-label="Next mode">&#8250;</button></div>' +
-      '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button></div>' +
+      '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' +
       '</section><nav id="toolsS">' +
       '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="select">' + ICON.select + '<span>Select</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button><button data-ms="erase">' + ICON.erase + '<span>Erase</span></button>' +
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
@@ -1858,7 +1858,7 @@
       each('#menu .btnrow .btn', function (b) { var on = b.getAttribute('data-exo') === S.id; b.classList.toggle('cur', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
       openSheet('menu');
     });
-    on('bSParams', 'click', function () { disarmS(); syncSheet(); openSheet('modelS'); });
+    each('#bSParams, #oSResult [data-par], #oSModes [data-par]', function (b) { b.addEventListener('click', function () { disarmS(); syncSheet(); openSheet('modelS'); }); });   // in the rows of View, Solve and Modes
     each('#menu [data-close]', function (b) { b.addEventListener('click', closeSheets); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });

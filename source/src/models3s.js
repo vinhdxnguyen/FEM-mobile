@@ -569,7 +569,7 @@ var FEMSX = (function (F, H) {
      their own tubes and boxes, and where a member starts at the wall of a column, a stiff link carries it from the column's axis.
      Each column stands on a water spring half way up the pontoons, and the three outer columns are held sideways at the fairlead level
      by springs that stand for the mooring. Gives the nodes by their keys, the members as runs of nodes, and the points to add. */
-  var AFLOAT = { moor: 25e3, rhoW: 1025, wall: 0.05, draft: [7.5, 34.5] };
+  var AFLOAT = { moor: 25e3, rhoW: 1025, wall: 0.05, draft: [7.5, 34.5] };   // sideways hold at each fairlead (N/m in x and in y), density of the sea (kg/m3), the wall (m), the range of the draft (m)
   /* The draft of a floater, keel to waterline (m): the one set in Parameters, or the drawn 20 m. It is kept between the deck of the
      pontoons and the deck of the columns, so that the waterline cuts the columns alone and their water springs stay what they are. */
   function draftOf(cfg) { var d = cfg ? +cfg.draft : NaN; return isFinite(d) && d >= AFLOAT.draft[0] && d <= AFLOAT.draft[1] ? d : 20; }
@@ -581,7 +581,7 @@ var FEMSX = (function (F, H) {
     var GEO = B3.GEO, gw = AFLOAT.rhoW * 9.81, cols = 0;
     [0, 1, 2, 3].forEach(function (c) { var r = c ? GEO.ro : GEO.rc, v = PI * r * r * d; cols += v; Fv[hull.at['c' + c + ':0'] * 6 + 2] += gw * v; });
     Object.keys(hull.share).forEach(function (q) { Fv[+q * 6 + 2] += gw * (B3.hullVolume(d) - cols) * hull.share[q]; });
-  }   // sideways hold at each fairlead (N/m in x and in y), density of the sea (kg/m3)
+  }
   /* The walls of the floater as plates, on the frame `fl` of the 3D floater screen: each column a tube of shell elements with a deck at
      its top and a plate at its keel, each pontoon a box from column to column. The wall has a ring of nodes at every node of the frame,
      where a bulkhead holds it in shape; floaterParts ties each ring to its node. Returns { rings: by the key of the frame's node, or

@@ -80,7 +80,7 @@ async function solve2(t) { t.click('#bSolve'); return until(() => t.ui().mode ==
   t.click('#bTime'); await t.wait(20);
   ok(!t.hidden('timeS') && !t.hidden('backdrop'), 'In time opens its sheet');
   ok(t.hidden('tmHowBox'), 'with a wave there is no choice of how the load comes on');
-  ok(/wave from the menu/.test(t.text('tmWhat')), 'the sheet says the wave runs through');
+  ok(/wave from Parameters/.test(t.text('tmWhat')), 'the sheet says the wave runs through');
   ok(/own first period is [\d.]+ s/.test(t.text('tmInfo')) && /wave period 8 s/.test(t.text('tmInfo')) && /steps of/.test(t.text('tmInfo')), 'the plan is told: ' + t.text('tmInfo'));
   near(+t.doc.getElementById('tmLen').value, 48, 1e-6, 'six wave periods are offered');
   near(+t.doc.getElementById('tmZeta').value, 2, 1e-9, '2 % damping is offered');

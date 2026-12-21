@@ -1051,7 +1051,7 @@
     each('[data-k3]', function (b) { b.classList.toggle('on', b.getAttribute('data-k3') === ui.kind); });
     each('[data-d3]', function (b) { var d = b.getAttribute('data-d3'); b.classList.toggle('on', !ui.useVec && +d.charAt(0) === ui.axis && (d.charAt(1) === '-' ? -1 : 1) === ui.sign); });
     var wk = ui.kind === 'w', pk = ui.kind === 'p', at = applyTarget(), nA = selList(at).length;
-    $('l3Val').hidden = wk; $('dirs3').hidden = wk || pk; $('t3Water').hidden = !wk;
+    $('l3Val').hidden = wk; $('dirs3').hidden = wk || pk; $('t3Water').hidden = !wk; $('b3WaterP').hidden = !wk;
     $('p3Dir').hidden = !pk; each('[data-pw]', function (b) { b.classList.toggle('on', (b.getAttribute('data-pw') === '1') === ui.pw); });
     $('b3Apply').hidden = wk || !nA; $('b3Apply').textContent = 'Put on the ' + (nA === 1 ? 'selected ' + SELN[at][0] : nA + ' selected ' + SELN[at][1]);
     $('wind3').hidden = !(ui.mode === 'load' && pk && ui.pw);
@@ -1238,7 +1238,7 @@
     var app = $('app'), top = $('top');
     stage = $('stage');
     add(top, '<button id="b3Open" class="chip c3" aria-label="Open 3D Floater [beam]">3D</button><button id="b3Back" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
-      '<button id="b3Fit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="b3Menu" class="ib" aria-label="Cases and model values">' + ICON.menu + '</button>', $('bUndo'));
+      '<button id="b3Fit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="b3Menu" class="ib" aria-label="Examples and how to use">' + ICON.menu + '</button>', $('bUndo'));
     add(stage, '<canvas id="cv3" role="img" aria-label="3D view of the floater. Drag to turn, two fingers to move and zoom, tap a point to pick it."></canvas><canvas id="ov3" aria-hidden="true"></canvas>', $('toast'));
     add(document.body, '<div id="toast3" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-d3="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-d3="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
@@ -1256,7 +1256,7 @@
       '<div class="dirs" id="dirs3">' + dirs + '<button class="chip" id="t3Vec" aria-label="Along a direction vector of your own">Vector</button></div>' +
       '<div class="dirs" id="p3Dir" hidden><button class="chip" data-pw="0" aria-label="Pressure pushing into each face">Normal</button><button class="chip" data-pw="1" aria-label="Wind: pushes only on the faces that look into it">Wind</button></div>' +
       '<button id="b3Apply" class="chip" hidden></button>' +
-      '<button id="t3Water" class="chip">In water</button>' +
+      '<button id="t3Water" class="chip">In water</button><button id="b3WaterP" class="chip" data-par="water">Parameters</button>' +
       '<button id="t3Grav" class="chip">Own weight</button><span class="hint" id="h3Load"></span></div>' +
       '<div id="vec3" class="crow" hidden><span class="hint">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="v3' + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="v3Comp"></span></div>' +
       '<div id="wind3" class="crow" hidden><span class="hint">Wind blows along</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="w3v' + i + '" type="number" inputmode="decimal" step="any" aria-label="Wind direction ' + a + '"></label>'; }).join('') +
@@ -1267,9 +1267,9 @@
       '<span class="hint" id="e3Hint">Tap a support or a load to remove it.</span>' +
       '<button id="b3RmSel" class="chip" hidden>On the selection</button><button id="b3Rm" class="chip danger" hidden></button><button id="b3RmNo" class="chip" hidden>Cancel</button><button id="b3ClearAll" class="chip">Remove all</button></div>' +
       '<div id="o3Result" class="orow" hidden><select id="res3Field" class="rfield" aria-label="Result to show">' + fieldOptions() + '</select><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
-      '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="rg3RangeBtn" class="chip" hidden>Range</button><button id="b3Details" class="chip">Details</button></div>' + FEMRange.rowHtml('rg3') +
+      '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="rg3RangeBtn" class="chip" hidden>Range</button><button id="b3Details" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' + FEMRange.rowHtml('rg3') +
       '<div id="o3Modes" class="orow" hidden><div class="stepper"><button id="b3ModePrev" aria-label="Previous mode">&#8249;</button><span id="res3Mode" class="w3"></span><button id="b3ModeNext" aria-label="Next mode">&#8250;</button></div>' +
-      '<span class="hint" id="res3Where"></span><div class="stepper"><button id="b3AmpDown" aria-label="Smaller swing">&#8722;</button><span id="res3Amp"></span><button id="b3AmpUp" aria-label="Larger swing">+</button></div><button id="b3ModeList" class="chip">Details</button></div>' +
+      '<span class="hint" id="res3Where"></span><div class="stepper"><button id="b3AmpDown" aria-label="Smaller swing">&#8722;</button><span id="res3Amp"></span><button id="b3AmpUp" aria-label="Larger swing">+</button></div><button id="b3ModeList" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' +
       '</section><nav id="tools3">' +
       '<button data-m3="view">' + ICON.view + '<span>View</span></button><button data-m3="select">' + ICON.select + '<span>Select</span></button><button data-m3="support">' + ICON.support + '<span>Support</span></button><button data-m3="load">' + ICON.load + '<span>Load</span></button>' +
       '<button data-m3="erase">' + ICON.erase + '<span>Erase</span></button><button id="b3Solve">' + ICON.solve + '<span>Solve</span></button><button id="b3Modes">' + ICON.modes + '<span>Modes</span></button></nav>');
@@ -1377,7 +1377,11 @@
       each('#menu .btnrow .btn', function (b) { var on = b.id === 'b3Ex'; b.classList.toggle('cur', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
       openSheet('menu');
     });
-    $('b3Params').addEventListener('click', function () { syncSheet(); syncWater(); $('m3Ask').hidden = true; openSheet('model3'); });
+    /* Parameters, from the rows of View, Solve and Modes, and from Load with the water picked, where it opens at Water and waves */
+    each('#b3Params, #o3Result [data-par], #o3Modes [data-par], #o3Load [data-par]', function (b) { b.addEventListener('click', function () {
+      syncSheet(); syncWater(); $('m3Ask').hidden = true; openSheet('model3');
+      if (b.getAttribute('data-par') === 'water') { var m = $('model3'), c = $('h3Water'), hd = m.querySelector('.head'); if (c) m.scrollTop = Math.max(0, c.offsetTop - (hd ? hd.offsetHeight : 0) - 8); }
+    }); });
     each('#menu [data-close]', function (b) { b.addEventListener('click', closeSheets); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-x3]', function (b) { b.addEventListener('click', closeSheets); });
