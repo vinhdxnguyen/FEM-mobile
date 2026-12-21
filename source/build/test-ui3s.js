@@ -24,7 +24,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(!!t.api() && !t.ui().on, 'the examples screen is off at the start');
   ok(!t.doc.getElementById('app').classList.contains('m3s'), 'no m3s class at the start');
   ok(t.shown('#tools') && !t.shown('#toolsS') && !t.shown('#optsS') && !t.shown('#bSBack'), 'the 2D tools show and the new ones do not');
-  ok(sel(t, '#menu [data-exo]').length === 13, 'thirteen example buttons in the menu');
+  ok(sel(t, '#menu [data-exo]').length === 14, 'fourteen example buttons in the menu');
   ok(sel(t, '#menu [data-ex]').length === 4, 'the four 2D examples are still there');
   ok(/Plates, shells and solids/.test(t.doc.getElementById('menu').textContent), 'the menu has the heading');
   const brand0 = t.doc.querySelector('#top .brand').textContent;
@@ -316,7 +316,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#plate', calm: true }); await t.wait(10);
   t.click('#bSMenu');
   ok(!t.hidden('menu') && !t.hidden('backdrop') && t.hidden('modelS'), 'the menu opens with the examples');
-  ok(sel(t, '#menu [data-exo]').length === 13 && sel(t, '#menu .cur').length === 1 && sel(t, '#menu .cur')[0].textContent === 'Square plate', 'thirteen examples, the present one marked');
+  ok(sel(t, '#menu [data-exo]').length === 14 && sel(t, '#menu .cur').length === 1 && sel(t, '#menu .cur')[0].textContent === 'Square plate', 'fourteen examples, the present one marked');
   ok(sel(t, '#menu [data-ex]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring|Pile in waves' && sel(t, '#menu #b3Ex').length === 1, 'the menu also offers the four 2D examples and the floater');
   ok(sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === 's' && /Select/.test(t.doc.querySelector('#menu [data-how="s"]').textContent), 'with how to use this screen');
   ok(!/Values you can change|Mesh/.test(t.text('menu')), 'and no values');
@@ -372,8 +372,8 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   // every menu offers the same full list of examples, and each one opens on its own screen
   const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
   const allEx = labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]');
-  ok(allEx.split('|').length === 18 && /^3D Floater \[beam\]\|Cantilever\|Portal frame\|Ring\|Pile in waves\|3D Floater \[cell\/plate\]\|Wind turbine\|Square plate\|/.test(allEx), 'the 2D menu lists all eighteen examples: ' + allEx);
-  ok(sel(t, '[data-exo]').length === 13 && sel(t, '[data-ex]').length === 4 && sel(t, '#b3Ex').length === 1, 'one list of examples in the whole app');
+  ok(allEx.split('|').length === 19 && /^3D Floater \[beam\]\|Cantilever\|Portal frame\|Ring\|Pile in waves\|3D Floater \[cell\/plate\]\|3D floater w\/ internal\|Wind turbine\|Square plate\|/.test(allEx), 'the 2D menu lists all nineteen examples: ' + allEx);
+  ok(sel(t, '[data-exo]').length === 14 && sel(t, '[data-ex]').length === 4 && sel(t, '#b3Ex').length === 1, 'one list of examples in the whole app');
   t.click('#bMenu'); ok(sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === '2d' && sel(t, '#menu .cur').length === 0 && !/Elastic modulus/.test(t.text('menu')), 'from the 2D sketch it shows how to use the sketch, and no values');
   t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');
   ok(labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]') === allEx && !t.hidden('menu'), 'the plates, shells and solids screen opens the same menu');

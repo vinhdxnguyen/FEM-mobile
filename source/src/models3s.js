@@ -1036,6 +1036,12 @@ var FEMSX = (function (F, H) {
       } };
   }, { opts: [{ key: 'hull', label: 'Columns and pontoons', choices: [['plates', 'Plates'], ['beam', 'Beam'], ['solid', 'Solid cells']] }], parts: [['Struts', 'Beam'], ['Ballast', 'Mass'], ['Water and mooring', 'Springs']] });
 
+  /* 5b. The 3D floater w/ internal: the floater with every plate, stiffener and frame of its inside (inmodel3s.js) */
+  var FIN = typeof FLOATINEX !== 'undefined' ? FLOATINEX : require('./inmodel3s.js');
+  add('inside', '3D floater w/ internal', 'shell', 'The 3D Floater with its inside: every plate, stiffener, frame and bulkhead, on water and mooring springs', function (level, opt) {
+    return FIN.build(level, opt, { F: F, B3: B3, surface: surface, S_FIX: S_FIX, AFLOAT: AFLOAT, draftOf: draftOf, load: load, onlyLoads: onlyLoads, placed: placed });
+  }, { parts: [['Plates', 'Shells'], ['Stiffeners and face plates', 'Beams, set off'], ['Struts', 'Beam'], ['Ballast', 'Mass'], ['Water and mooring', 'Springs']] });
+
   /* 6. Solid cantilever */
   add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {
     var L = 2, b = 0.2, h = 0.4, n = [[10, 1, 2], [20, 2, 4], [30, 3, 6]][level], mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid');
@@ -1341,6 +1347,8 @@ var FEMSX = (function (F, H) {
     if (!cen) cen = F.centres(ex.model, U);
     var shell = ex.kind === 'shell', nn = ex.model.X.length / 3, per = [], sum = shell ? null : new Float64Array(nn * 6), cnt = shell ? null : new Float64Array(nn);
     ex.blocks.forEach(function (b) {
+      /* a free block (shell elements in no grid): each element's corners take the values at its centre, in its own axes */
+      if (b.free) { var fv = new Float64Array(b.ne * 24), fe, fk, fc; for (fe = 0; fe < b.ne; fe++) for (fk = 0; fk < 4; fk++) for (fc = 0; fc < 6; fc++) fv[(4 * fe + fk) * 6 + fc] = cen[(b.e0 + fe) * 6 + fc]; per.push(fv); return; }
       var h = b.h || (b.h = sizes(ex, b)), cur = { v: cen.subarray(b.e0 * 6, (b.e0 + b.ne) * 6), shape: [b.dim[0], b.dim[1], b.dim[2] || 1] }, ax;
       for (ax = 0; ax < b.dim.length; ax++) cur = spread(cur.v, cur.shape, ax, h[ax], ax === 0 && b.wrap, 6);
       if (shell) { per.push(cur.v); return; }
@@ -1368,6 +1376,11 @@ var FEMSX = (function (F, H) {
   }
   /* the frame at each node of a shell block: the frames of the elements round it, averaged */
   function blockFrames(ex, b) {
+    if (b.free) {   // a free block: every corner takes its element's frame (b.nodes runs four to an element)
+      var EF = [], OF = [];
+      for (var fe = 0; fe < b.ne; fe++) { var RF = F.frame4(F.elemX(ex.model, b.e0 + fe, 4)).R, fr = [[RF[0], RF[1], RF[2]], [RF[3], RF[4], RF[5]], [RF[6], RF[7], RF[8]]]; EF.push(RF); OF.push(fr, fr, fr, fr); }
+      return { nodes: OF, elems: EF };
+    }
     var model = ex.model, ni = b.dim[0], nj = b.dim[1], w = ni + 1, E = [], out = [], e, i, j;
     for (e = 0; e < b.ne; e++) E.push(F.frame4(F.elemX(model, b.e0 + e, 4)).R);
     for (j = 0; j <= nj; j++) for (i = 0; i <= ni; i++) {
@@ -1412,7 +1425,7 @@ var FEMSX = (function (F, H) {
       if (shell) {
         prep();
         ex.blocks.forEach(function (b, bi) {
-          var bv = res.rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.dim[0], w = ni + 1, fr = frames[bi].nodes, at = new Float32Array(b.nodes.length), k, e;
+          var bv = res.rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.free ? 0 : b.dim[0], w = ni + 1, fr = frames[bi].nodes, at = new Float32Array(b.nodes.length), k, e;
           for (k = 0; k < b.nodes.length; k++) {
             var ls = shellStress(bv, k, t, face * sides[bi]), x;
             if (id === 'p1' || id === 'p3') { var cc = (ls[0] + ls[1]) / 2, rr = Math.hypot((ls[0] - ls[1]) / 2, ls[2]); x = id === 'p1' ? cc + rr : cc - rr; }   // in the plane of the surface
@@ -1422,6 +1435,7 @@ var FEMSX = (function (F, H) {
             }
             at[k] = x; take(b.nodes[k], x);
           }
+          if (b.free) { for (e = 0; e < 4 * b.ne; e++) v[b.e0 * 4 + e] = at[e]; return; }
           for (e = 0; e < b.ne; e++) { var ii = e % ni, jj = (e / ni) | 0, q = jj * w + ii, o = (b.e0 + e) * 4; v[o] = at[q]; v[o + 1] = at[q + 1]; v[o + 2] = at[q + w + 1]; v[o + 3] = at[q + w]; }
         });
       } else {
@@ -1480,8 +1494,9 @@ var FEMSX = (function (F, H) {
     var nen = ex.kind === 'shell' ? 4 : 8, ne = ex.model.conn.length / nen, vm = new Float32Array(ne * nen), top = 0, topAt = -1;
     if (ex.kind === 'shell') {
       ex.blocks.forEach(function (b, bi) {
-        var v = rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.dim[0], w = ni + 1, nodeVm = new Float32Array(b.nodes.length), k, e;
+        var v = rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.free ? 0 : b.dim[0], w = ni + 1, nodeVm = new Float32Array(b.nodes.length), k, e;
         for (k = 0; k < b.nodes.length; k++) { var a = shellStress(v, k, t, 1), c = shellStress(v, k, t, -1); nodeVm[k] = Math.max(F.vonMises2(a[0], a[1], a[2]), F.vonMises2(c[0], c[1], c[2])); if (nodeVm[k] > top) { top = nodeVm[k]; topAt = b.nodes[k]; } }
+        if (b.free) { for (e = 0; e < 4 * b.ne; e++) vm[b.e0 * 4 + e] = nodeVm[e]; return; }
         for (e = 0; e < b.ne; e++) { var ii = e % ni, jj = (e / ni) | 0, q = jj * w + ii, o = (b.e0 + e) * 4; vm[o] = nodeVm[q]; vm[o + 1] = nodeVm[q + 1]; vm[o + 2] = nodeVm[q + w + 1]; vm[o + 3] = nodeVm[q + w]; }
       });
     } else {

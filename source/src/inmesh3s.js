@@ -71,7 +71,7 @@ var FLOATMESH = (function (I, B3) {
     if (!(w > 1e-9) || a === b) return;
     up = this.turn(up);
     var s = this.sec(name, w), e = name === 'strut_pipe' ? 0 : plateT / 2 + s.yc, l = { kind: 'beam', a: a, b: b, sec: s, E: I.STEEL.E, nu: I.STEEL.nu, rho: I.STEEL.rho, up: up, role: tag };
-    if (e) l.off = [up[0] * e, up[1] * e, up[2] * e];
+    if (e) { l.off = [up[0] * e, up[1] * e, up[2] * e]; if (plateT) l.pk = MATS.indexOf(plateT); }   // pk: the thickness it stands on
     this.lines.push(l);
   };
 

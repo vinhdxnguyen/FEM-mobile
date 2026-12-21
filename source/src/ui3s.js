@@ -126,7 +126,7 @@
         var e = FEMSX.pickEnt(ex, o); if (!e || sk[e.key]) return; sk[e.key] = 1; c.psup.push(o);
       });
       if (Array.isArray(q.mats)) c.mats.forEach(function (m, i) {
-        var s = q.mats[i] || {}; m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
+        var s = q.mats[i] || {}; m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.rho0 !== undefined) m.rho0 = num(s.rho0, 1, 1e5, m.rho0); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
       });
     } catch (e) { return FEMSX.defaults(ex); }
     return c;
@@ -1604,7 +1604,7 @@
     var m0 = CFG.mats[0];
     h += '<label class="field"><span>Elastic modulus E</span><input data-mat="E" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.E / 1e9).toPrecision(6)) + '"><span class="u">GPa</span></label>' +
       '<label class="field"><span>Poisson ratio</span><input data-mat="nu" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.nu.toPrecision(4)) + '"><span class="u"></span></label>' +
-      '<label class="field"><span>Density (for Modes and weight)</span><input data-mat="rho" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.rho.toPrecision(6)) + '"><span class="u">kg/m&sup3;</span></label>';
+      '<label class="field"><span>Density (for Modes and weight)</span><input data-mat="rho" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.rho0 !== undefined ? m0.rho0 : m0.rho).toPrecision(6)) + '"><span class="u">kg/m&sup3;</span></label>';
     $('matS').innerHTML = h;
     $('bSReset').disabled = sameAsStart();
   }
@@ -1632,7 +1632,8 @@
     }
     else if (key === 'E') { cur = +(m0.E / 1e9).toPrecision(6); if (isFinite(v) && v >= 0.001 && v <= 10000) { CFG.mats.forEach(function (q) { q.E = v * 1e9; }); ok = true; } }
     else if (key === 'nu') { cur = +m0.nu.toPrecision(4); msg = 'The Poisson ratio must be between 0 and 0.49.'; if (isFinite(v) && v >= 0 && v <= 0.49) { CFG.mats.forEach(function (q) { q.nu = v; }); ok = true; } }
-    else if (key === 'rho') { cur = +m0.rho.toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { CFG.mats.forEach(function (q) { q.rho = v; }); ok = true; } }
+    /* a material that keeps rho0 (the density typed) carries a little more or less where its mesh needs it to weigh what is drawn: it keeps that share */
+    else if (key === 'rho') { cur = +(m0.rho0 !== undefined ? m0.rho0 : m0.rho).toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { CFG.mats.forEach(function (q) { if (q.rho0 !== undefined) { q.rho *= v / q.rho0; q.rho0 = v; } else q.rho = v; }); ok = true; } }
     if (!ok) { toast(msg, 'warn', 5000); if (box) box.value = cur; return; }   // the box goes back to the value in use
     var was = ui.mode === 'result' && !!ui.result, hot = was && !!ui.result.heat;
     changed(2); syncInfo(); if (was) solve(hot ? { heat: 1 } : undefined);
@@ -1742,7 +1743,7 @@
   }
   function vecRow(id, pre) { return '<div id="' + id + '" class="crow" hidden><span class="hint" id="' + pre + 'Lbl">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="' + pre + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="' + pre + 'Comp"></span></div>'; }
   /* the examples in the order the menus show them: the floater and the turbine on it first, then the rest as built */
-  function listed() { var first = ['hull', 'turbine'], L = FEMSX.LIST; return first.map(function (id) { return L.filter(function (x) { return x.id === id; })[0]; }).filter(Boolean).concat(L.filter(function (x) { return first.indexOf(x.id) < 0; })); }
+  function listed() { var first = ['hull', 'inside', 'turbine'], L = FEMSX.LIST; return first.map(function (id) { return L.filter(function (x) { return x.id === id; })[0]; }).filter(Boolean).concat(L.filter(function (x) { return first.indexOf(x.id) < 0; })); }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
     var app = $('app'), top = $('top');

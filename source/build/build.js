@@ -22,7 +22,7 @@ const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + 
 const coreA = small(rd('femcore.js') + '\n' + rd('sea.js') + '\n' + rd('dyn.js') + '\n' + rd('core.js'));   // waves and time-stepping come before the core that uses them
 const main = small(rd('bg.js') + '\n' + rd('symbols.js') + '\n' + rd('ui.js'));   // the symbols of supports, shared by every screen
 const coreB = small(rd('core3d.js')), js3 = small(rd('ui3d.js'));   // the ready-made 3D floater
-const coreC = small(rd('core3s.js') + '\n' + rd('heat.js')), jsS = small(rd('models3s.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids, and their temperatures
+const coreC = small(rd('core3s.js') + '\n' + rd('heat.js')), jsS = small(rd('inside3s.js') + '\n' + rd('inmesh3s.js') + '\n' + rd('inmodel3s.js') + '\n' + rd('models3s.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids, and their temperatures
 const jsH = small(rd('uiheat.js'));   // the Heat tool of plates, shells and solids
 const part = (id, code) => '\n</script>\n<script' + (id ? ' id="' + id + '"' : '') + '>\n' + code;
 const jsT = small(rd('uitime.js'));   // the response in time, on the sketch and on plates, shells and solids
