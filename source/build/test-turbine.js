@@ -275,7 +275,7 @@ function modes(tw, lv, want) {
   const parts = (t) => t.doc.getElementById('partsS');
   let t = H.open({ hash: '#turbine' }); await t.wait(10); t.frame();
   ok(t.ex().id === 'turbine' && t.ex().title === 'Wind turbine' && t.ex().opt.tower === 'beam' && t.ex().opt.floater === 'beam' && t.errors.length === 0, 'the page opens on the turbine from its link, afloat, with the tower as beams', t.errors.join('|'));
-  t.click('#bSExamples'); await t.wait(10);
+  t.click('#bSParams'); await t.wait(10);
   ok(/69 beams/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')), 'the mesh line counts the beams of the floater and its springs', t.text('meshSInfo'));
   // own weight on the page: the weight is added where the run is worked out, the push of the water comes with it
   const keep = JSON.parse(JSON.stringify(t.cfg().loads));
@@ -298,7 +298,7 @@ function modes(tw, lv, want) {
   ok(/Movement of the tower top/.test(body) && /Movement of the blade tips against the hub/.test(body) && /Beams and other parts/.test(body) && !/NaN|undefined|Infinity/.test(body), 'Details shows them, and the beams');
   t.click('#detailsS [data-xs]');
   // the tower as solid cells: the model is built again, the result follows, the choice is kept
-  t.click('#bSExamples'); await t.wait(10);
+  t.click('#bSParams'); await t.wait(10);
   t.click('#partsS [data-po="tower:solid"]');
   ok(t.ex().opt.tower === 'solid' && t.S().opt.turbine.tower === 'solid' && /1,152 solid cells/.test(t.text('meshSInfo')) && /2 beams,/.test(t.text('meshSInfo')), 'a tap on Solid cells builds the tower in cells', t.text('meshSInfo'));
   ok(parts(t).querySelector('[data-po^="tower"].on').textContent === 'Solid cells' && t.doc.querySelectorAll('#matS [data-mat^="t"]').length === 3 && t.cfg().mats.length === 4, 'the button shows it, and the wall of the tower is no longer typed');
@@ -317,7 +317,7 @@ function modes(tw, lv, want) {
   t.close();
   t = H.open({ hash: '#turbine', storage: store }); await t.wait(10); t.frame();
   ok(t.ex().opt.tower === 'solid' && t.ex().opt.floater === 'none' && t.errors.length === 0, 'the page comes back with the tower and the floater as they were left', t.errors.join('|'));
-  t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="tower:beam"]');
+  t.click('#bSParams'); await t.wait(10); t.click('#partsS [data-po="tower:beam"]');
   ok(t.ex().opt.tower === 'beam' && t.ex().model.lines.filter((l) => l.kind === 'beam').length === 10 && toast(t) === '', 'and goes back to beams at a tap, with nothing lost and nothing said');
   // a wall typed for the tower is kept while the tower is cells; a load on the beams has no place on the cells, and the page says so
   t.setInput('#matS [data-mat="t3"]', '80', 'change');
@@ -354,7 +354,7 @@ function modes(tw, lv, want) {
   ok(t.ui().result && t.ui().result.checks.length === 3 && Math.abs(t.ui().result.checks[0].diff) < 1e-3 && Math.abs(t.ui().result.checks[1].diff) < 1e-3, 'with the same drift and tilt');
   t.frame(); ok(t.errors.length === 0, 'and draws it', t.errors.join('|'));
   // the floater as solid cells on the page
-  t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="floater:solid"]');
+  t.click('#bSParams'); await t.wait(10); t.click('#partsS [data-po="floater:solid"]');
   { const nSol = t.ex().model.solids.conn.length / 8, hub = [24, 192, 450][t.ex().level], hullC = [1797, 2616, 7272][t.ex().level], twr = t.ex().opt.tower === 'solid' ? [384, 960, 1920][t.ex().level] : 0;
     ok(t.ex().opt.floater === 'solid' && nSol === hub + twr + hullC && t.text('meshSInfo').indexOf(nSol.toLocaleString('en-US') + ' solid cells') >= 0 && !/Floater wall thickness/.test(t.text('matS')) && t.errors.length === 0, 'a tap on Solid cells meshes the floater in cells, and its wall is not typed', t.text('meshSInfo') + t.errors.join('|'));
   }
@@ -366,7 +366,7 @@ function modes(tw, lv, want) {
   t.click('#detailsS [data-xs]');
   ok(t.api().modes(10) === true && t.ui().modes.list.length === 10 && Math.abs(t.ui().modes.list[0].f - 0.0096) < 0.0004, 'and its modes begin with the slow drift', toast(t));
   t.frame(); ok(t.errors.length === 0, 'drawn without an error', t.errors.join('|'));
-  t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="floater:beam"]'); t.click('#modelS [data-xs]');
+  t.click('#bSParams'); await t.wait(10); t.click('#partsS [data-po="floater:beam"]'); t.click('#modelS [data-xs]');
   ok(t.ex().opt.floater === 'beam' && t.cfg().mats.length === 4 && t.ex().model.solids.mat.length === 2, 'a tap on Beam brings the frame back');
   // a column held fast: the checks of a floating body step aside, and it still solves
   t.cfg().sup['Centre column'] = 'fix'; t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'with the centre column held it solves', toast(t));

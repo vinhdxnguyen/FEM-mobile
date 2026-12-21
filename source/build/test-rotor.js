@@ -71,7 +71,7 @@ const cells = [24, 192, 450], tol = [0.09, 0.045, 0.035];
   const count = () => { const b = t.api().buffers(); let s = 0; for (let i = 0; i < b.idb.length; i++) if (b.idb[i] === SKID) s++; return s; };
   const far = count(); t.cam().s *= 6; t.frame(); const close = count();
   ok(far > 200 && close > 10 * far, 'the hub shows in the picture, and larger from close by', far + ' ' + close);
-  t.click('#bSExamples'); await t.wait(10);
+  t.click('#bSParams'); await t.wait(10);
   ok(/192 solid cells/.test(t.text('meshSInfo')) && /stiff links/.test(t.text('meshSInfo')), 'the mesh line counts the solid cells and the links', t.text('meshSInfo'));
   t.click('#modelS [data-xs]');
   t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'it solves on the page');

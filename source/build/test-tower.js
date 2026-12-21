@@ -95,7 +95,7 @@ const want = [[16, 8, 4], [24, 14, 8], [32, 20, 12]];
   ok(t.ex().id === 'tower' && t.ex().title === 'Tower with nacelle' && t.errors.length === 0, 'the page opens on the tower from its link', t.errors.join('|'));
   let b = t.api().buffers(), skin = 0, shell = 0; for (let i = 0; i < b.idb.length; i++) { if (b.idb[i] === SKID) skin++; else if (b.idb[i] > 0) shell++; }
   ok(skin > 2000 && shell > 2000, 'the picture shows the meshed wall and the beam as a tube', skin + ' ' + shell);
-  t.click('#bSExamples'); await t.wait(10);
+  t.click('#bSParams'); await t.wait(10);
   const info = t.text('meshSInfo');
   ok(/8 beams, 24 stiff links, 1 mass/.test(info), 'the mesh line counts the beams, the links and the mass', info);
   t.click('#modelS [data-xs]');

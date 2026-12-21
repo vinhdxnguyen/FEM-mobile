@@ -249,15 +249,15 @@ const modes = {}, drops = {};
   const parts = (t) => t.doc.getElementById('partsS');
   let t = H.open({ hash: '#hull' }); await t.wait(10); t.frame();
   ok(t.ex().id === 'hull' && t.ex().title === '3D Floater [cell/plate]' && t.ex().opt.hull === 'plates' && t.errors.length === 0, 'the page opens on the hull from its link, as plates', t.errors.join('|'));
-  t.click('#bSExamples'); await t.wait(10);
+  t.click('#bSParams'); await t.wait(10);
   const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
   ok(!parts(t).hidden && rows.join() === 'Struts:Beam,Ballast:Mass,Water and mooring:Springs,Columns and pontoons:Plates*/Beam/Solid cells', 'the list of parts names the struts, the ballast and the springs, and offers the hull three ways', rows.join());
   ok(/^2,616 shell elements/.test(t.text('meshSInfo')) && /7 springs to the ground/.test(t.text('meshSInfo')) && /Floater wall thickness/.test(t.text('matS')), 'as plates the mesh line counts its shell elements, and its wall can be typed', t.text('meshSInfo'));
   t.click('#modelS [data-xs]');
   for (const k of KINDS) {
-    if (t.ex().opt.hull !== k) { t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="hull:' + k + '"]'); t.click('#modelS [data-xs]'); }
+    if (t.ex().opt.hull !== k) { t.click('#bSParams'); await t.wait(10); t.click('#partsS [data-po="hull:' + k + '"]'); t.click('#modelS [data-xs]'); }
     ok(t.ex().opt.hull === k && t.errors.length === 0, k + ': a tap on its name builds the hull that way', t.errors.join('|'));
-    t.click('#bSExamples'); await t.wait(10);
+    t.click('#bSParams'); await t.wait(10);
     const line = t.text('meshSInfo');
     ok(k === 'plates' ? /shell elements/.test(line) : !/shell elements/.test(line) && (k === 'beam' ? /^51 beams/.test(line) : /2,616 solid cells/.test(line)), k + ': the mesh line counts what the hull is made of, and no plates where it has none', line);
     ok(/Floater wall thickness/.test(t.text('matS')) === (k === 'plates'), k + ': the wall is typed only as plates');
