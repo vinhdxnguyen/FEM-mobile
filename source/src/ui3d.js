@@ -961,7 +961,7 @@
       changed(); return;
     }
     if (ui.mode === 'load') {
-      if (ui.kind === 'w') { toast('Water acts on the whole hull. Use Water settings to change it.'); return; }
+      if (ui.kind === 'w') { toast('Water acts on the whole hull. Change it under Water and waves in Parameters.'); return; }
       if (ui.kind === 'p') {
         if (ui.pw && !vecOk(ui.wvec)) { toast('The wind direction is zero. Give it at least one value that is not 0.', 'warn'); return; }
         if (!(ui.val.p > 0)) { toast('Enter a load value first.', 'warn'); return; }
@@ -1051,7 +1051,7 @@
     each('[data-k3]', function (b) { b.classList.toggle('on', b.getAttribute('data-k3') === ui.kind); });
     each('[data-d3]', function (b) { var d = b.getAttribute('data-d3'); b.classList.toggle('on', !ui.useVec && +d.charAt(0) === ui.axis && (d.charAt(1) === '-' ? -1 : 1) === ui.sign); });
     var wk = ui.kind === 'w', pk = ui.kind === 'p', at = applyTarget(), nA = selList(at).length;
-    $('l3Val').hidden = wk; $('dirs3').hidden = wk || pk; $('t3Water').hidden = !wk; $('b3Water').hidden = !wk;
+    $('l3Val').hidden = wk; $('dirs3').hidden = wk || pk; $('t3Water').hidden = !wk;
     $('p3Dir').hidden = !pk; each('[data-pw]', function (b) { b.classList.toggle('on', (b.getAttribute('data-pw') === '1') === ui.pw); });
     $('b3Apply').hidden = wk || !nA; $('b3Apply').textContent = 'Put on the ' + (nA === 1 ? 'selected ' + SELN[at][0] : nA + ' selected ' + SELN[at][1]);
     $('wind3').hidden = !(ui.mode === 'load' && pk && ui.pw);
@@ -1100,7 +1100,7 @@
     $('w3Wave').textContent = 'Wavelength ' + f3(a.L) + ' m, steepness H/L 1/' + Math.round(a.L / W.H) + '.' + (W.H / a.L > 1 / 7 ? ' A wave this steep would break; linear wave theory does not hold for it.' : '') + (sb > zw ? ' At this draft the struts are above the still waterline, so they get no wave force.' : '');
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
-  function closeSheets() { $('backdrop').hidden = true; $('model3').hidden = true; $('details3').hidden = true; $('water3').hidden = true; if ($('cases3')) $('cases3').hidden = true; if (paused) { paused = false; draw(); } }
+  function closeSheets() { $('backdrop').hidden = true; $('model3').hidden = true; $('details3').hidden = true;  if (paused) { paused = false; draw(); } }
   function sig3(v) { return String(+v.toPrecision(3)); }
   function massLine() {
     var m = FEM3.steelMass(M) / 1000;
@@ -1256,7 +1256,7 @@
       '<div class="dirs" id="dirs3">' + dirs + '<button class="chip" id="t3Vec" aria-label="Along a direction vector of your own">Vector</button></div>' +
       '<div class="dirs" id="p3Dir" hidden><button class="chip" data-pw="0" aria-label="Pressure pushing into each face">Normal</button><button class="chip" data-pw="1" aria-label="Wind: pushes only on the faces that look into it">Wind</button></div>' +
       '<button id="b3Apply" class="chip" hidden></button>' +
-      '<button id="t3Water" class="chip">In water</button><button id="b3Water" class="chip">Water settings</button>' +
+      '<button id="t3Water" class="chip">In water</button>' +
       '<button id="t3Grav" class="chip">Own weight</button><span class="hint" id="h3Load"></span></div>' +
       '<div id="vec3" class="crow" hidden><span class="hint">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="v3' + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="v3Comp"></span></div>' +
       '<div id="wind3" class="crow" hidden><span class="hint">Wind blows along</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="w3v' + i + '" type="number" inputmode="decimal" step="any" aria-label="Wind direction ' + a + '"></label>'; }).join('') +
@@ -1277,8 +1277,34 @@
     /* Parameters: the cases and values of the floater. The examples are in the menu (☰), the same list on every screen. */
     add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>Parameters</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
-      '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
+      '<h3 id="h3Cases">Ready-made cases</h3><p id="m3Ask" hidden>Start with one of these cases, or with none and add your own. Done keeps the case it has now.</p><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
       '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring on each column half way up the pontoons and a mooring spring of 25 kN/m sideways at the fairlead of each outer column, as on 3D Floater [cell/plate]. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
+      '<h3 id="h3Water">Water and waves</h3>' +
+      '<p>Two steps: put the floater in the water and say how deep it sits, then add a wave if you want one. The rest have usual values and are under More settings.</p>' +
+      '<label class="switch"><span>Floater in the water</span><input id="sw3Water" type="checkbox"></label>' +
+      '<div id="w3Main"><h3>How deep it sits</h3>' +
+      '<div class="seg g3" role="group" aria-label="How the floater sits in the water"><button data-wh3="draft">Set the draft</button><button data-wh3="ballast">Set the ballast</button></div>' +
+      '<label class="field" id="f3Draft"><span class="name3">Draft, keel to waterline</span><input id="in3Draft" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
+      '<label class="field" id="f3Ballast"><span class="name3">Ballast in the pontoons</span><input id="in3Ballast" type="number" inputmode="decimal" step="any"><span class="u">t</span></label>' +
+      '<p id="w3Line"></p>' +
+      '<h3>Wave</h3><label class="switch"><span>A regular wave</span><input id="sw3Wave" type="checkbox"></label>' +
+      '<div id="w3WaveF"><label class="field"><span class="name3">Wave height, trough to crest</span><input id="in3H" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
+      '<label class="field"><span class="name3">Period</span><input id="in3T2" type="number" inputmode="decimal" step="any"><span class="u">s</span></label>' +
+      '<label class="field"><span class="name3">Heading, from +X towards +Y</span><input id="in3Dir" type="number" inputmode="decimal" step="any"><span class="u">&deg;</span></label>' +
+      '<p id="w3Wave"></p></div></div>' +
+      '<button class="btn" id="b3WMore" aria-expanded="false">More settings</button>' +
+      '<div id="w3More" hidden><p>These rarely need changing. The usual values are the example topside, sea water at 1,025 kg/m&sup3;, 200 m deep water, the wave crest at the centre (phase 0), CD 1 and CM 2.</p>' +
+      '<label class="field"><span class="name3">Topside mass on the centre column</span><input id="in3Top" type="number" inputmode="decimal" step="any"><span class="u">t</span></label>' +
+      '<label class="field"><span class="name3">Water density</span><input id="in3WRho" type="number" inputmode="decimal" step="any"><span class="u">kg/m&sup3;</span></label>' +
+      '<label class="field"><span class="name3">Water depth</span><input id="in3Depth" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
+      '<label class="field"><span class="name3">Phase at the centre (0 crest, 180 trough)</span><input id="in3Phase" type="number" inputmode="decimal" step="any"><span class="u">&deg;</span></label>' +
+      '<label class="field"><span class="name3">Drag coefficient CD on the struts</span><input id="in3CD" type="number" inputmode="decimal" step="any"><span class="u"></span></label>' +
+      '<label class="field"><span class="name3">Inertia coefficient CM on the struts</span><input id="in3CM" type="number" inputmode="decimal" step="any"><span class="u"></span></label>' +
+      '<button class="btn" id="b3WUsual">Use the usual values</button></div>' +
+      '<p>The water pushes on the wetted hull: the still-water pressure ρ g (waterline − z), and with a wave on, the wave pressure on the hull and Morison forces on the struts. The weight of the steel, the topside on the centre column and the ballast in the pontoons are loads too, so the floater is in balance in still water.</p>' +
+      '<h3>How it is worked out</h3><p>The draft sets the waterline. With Set the draft, the ballast is what makes the weight equal the buoyancy; with Set the ballast, the waterline is found so that they are equal. The wave is a linear (Airy) wave with ω&sup2; = g k tanh(k h). On the columns and pontoons its pressure is ρ g a cosh(k(z + h)) / cosh(k h) cos θ, added over the wetted surface up to the still waterline. On the struts the force per metre is ρ CM A u&#775; + &frac12; ρ CD D |u| u across the strut, from the water speed u and acceleration u&#775; there. It is a snapshot at one moment of the wave, with the loads held still.</p>' +
+      '<p>With no supports, nothing holds the floater, so the loads that do not balance speed up the whole floater, and that acceleration times the mass of each part is added back as a load (inertia relief). Details lists that acceleration. With supports, they take the out-of-balance part instead.</p>' +
+      '<p>It leaves out how the hull changes the wave (diffraction and radiation), drag on the columns and pontoons, the wave above the still waterline, the mooring, and the motions of the floater in waves. Take the wave loads as a first look, not a design load.</p>' +
       '<h3>Members and what is inside them</h3>' +
       '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<label class="field" id="f3Strut"><span class="name3">Struts work as</span><select id="sel3Strut"><option value="beam">Beams</option><option value="bar">Bars</option><option value="off">Left out</option></select></label>' +
@@ -1311,42 +1337,12 @@
       '<li>Tower and turbine weigh 22.1 MN' + P + ' (1,263 t and 991 t). Add it as a force along &minus;Z on the top of the centre column if you want it.</li></ul>' +
       '<h3>What the model assumes</h3><p>Each member is one line of beam elements with bending, shear, axial and twisting stiffness (Timoshenko beams), small movements, elastic material. Members join rigidly. Inside a column the pontoon and strut ends are tied to the column axis by rigid links, which you can switch off. Struts set to Bars have pinned ends and carry force along their length only. Lengths in metres, forces in MN, line loads in kN/m, movements in mm. Z points up, X from column 1 towards the centre.</p>' +
       LIMITS + '</div>' +
-      '<div id="water3" class="sheet" hidden><div class="head"><h2>Water and waves</h2><button class="btn" data-x3>Done</button></div>' +
-      '<p>Two steps: put the floater in the water and say how deep it sits, then add a wave if you want one. The rest have usual values and are under More settings.</p>' +
-      '<label class="switch"><span>Floater in the water</span><input id="sw3Water" type="checkbox"></label>' +
-      '<div id="w3Main"><h3>How deep it sits</h3>' +
-      '<div class="seg g3" role="group" aria-label="How the floater sits in the water"><button data-wh3="draft">Set the draft</button><button data-wh3="ballast">Set the ballast</button></div>' +
-      '<label class="field" id="f3Draft"><span class="name3">Draft, keel to waterline</span><input id="in3Draft" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
-      '<label class="field" id="f3Ballast"><span class="name3">Ballast in the pontoons</span><input id="in3Ballast" type="number" inputmode="decimal" step="any"><span class="u">t</span></label>' +
-      '<p id="w3Line"></p>' +
-      '<h3>Wave</h3><label class="switch"><span>A regular wave</span><input id="sw3Wave" type="checkbox"></label>' +
-      '<div id="w3WaveF"><label class="field"><span class="name3">Wave height, trough to crest</span><input id="in3H" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
-      '<label class="field"><span class="name3">Period</span><input id="in3T2" type="number" inputmode="decimal" step="any"><span class="u">s</span></label>' +
-      '<label class="field"><span class="name3">Heading, from +X towards +Y</span><input id="in3Dir" type="number" inputmode="decimal" step="any"><span class="u">&deg;</span></label>' +
-      '<p id="w3Wave"></p></div></div>' +
-      '<button class="btn" id="b3WMore" aria-expanded="false">More settings</button>' +
-      '<div id="w3More" hidden><p>These rarely need changing. The usual values are the example topside, sea water at 1,025 kg/m&sup3;, 200 m deep water, the wave crest at the centre (phase 0), CD 1 and CM 2.</p>' +
-      '<label class="field"><span class="name3">Topside mass on the centre column</span><input id="in3Top" type="number" inputmode="decimal" step="any"><span class="u">t</span></label>' +
-      '<label class="field"><span class="name3">Water density</span><input id="in3WRho" type="number" inputmode="decimal" step="any"><span class="u">kg/m&sup3;</span></label>' +
-      '<label class="field"><span class="name3">Water depth</span><input id="in3Depth" type="number" inputmode="decimal" step="any"><span class="u">m</span></label>' +
-      '<label class="field"><span class="name3">Phase at the centre (0 crest, 180 trough)</span><input id="in3Phase" type="number" inputmode="decimal" step="any"><span class="u">&deg;</span></label>' +
-      '<label class="field"><span class="name3">Drag coefficient CD on the struts</span><input id="in3CD" type="number" inputmode="decimal" step="any"><span class="u"></span></label>' +
-      '<label class="field"><span class="name3">Inertia coefficient CM on the struts</span><input id="in3CM" type="number" inputmode="decimal" step="any"><span class="u"></span></label>' +
-      '<button class="btn" id="b3WUsual">Use the usual values</button></div>' +
-      '<p>The water pushes on the wetted hull: the still-water pressure ρ g (waterline − z), and with a wave on, the wave pressure on the hull and Morison forces on the struts. The weight of the steel, the topside on the centre column and the ballast in the pontoons are loads too, so the floater is in balance in still water.</p>' +
-      '<h3>How it is worked out</h3><p>The draft sets the waterline. With Set the draft, the ballast is what makes the weight equal the buoyancy; with Set the ballast, the waterline is found so that they are equal. The wave is a linear (Airy) wave with ω&sup2; = g k tanh(k h). On the columns and pontoons its pressure is ρ g a cosh(k(z + h)) / cosh(k h) cos θ, added over the wetted surface up to the still waterline. On the struts the force per metre is ρ CM A u&#775; + &frac12; ρ CD D |u| u across the strut, from the water speed u and acceleration u&#775; there. It is a snapshot at one moment of the wave, with the loads held still.</p>' +
-      '<p>With no supports, nothing holds the floater, so the loads that do not balance speed up the whole floater, and that acceleration times the mass of each part is added back as a load (inertia relief). Details lists that acceleration. With supports, they take the out-of-balance part instead.</p>' +
-      '<p>It leaves out how the hull changes the wave (diffraction and radiation), drag on the columns and pontoons, the wave above the still waterline, the mooring, and the motions of the floater in waves. Take the wave loads as a first look, not a design load.</p></div>' +
       '<div id="details3" class="sheet" hidden><div class="head"><h2 id="det3Title">Results</h2><button class="btn" data-x3>Done</button></div><div id="det3Body"></div></div>');
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) add(exRow, '<button class="btn" id="b3Ex">' + NAME3 + '</button>', exRow.firstChild);   // first among the beams
     var how2 = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
     if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode.</li></ol></div>', how2.nextSibling);
     /* picked from a menu, the floater asks next for the case to start with: one of the ready-made ones, or none */
-    add(document.body, '<div id="cases3" class="sheet" hidden><div class="head"><h2>' + NAME3 + '</h2><button class="btn" data-x3>Done</button></div>' +
-      '<p>Start with a ready-made case of supports and loads, or with none and add your own.</p><div class="btnrow">' +
-      '<button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
-      '<p>Done keeps the case it has now. Each is explained under Ready-made cases in Parameters, where you can change it later.</p></div>');
     cv = $('cv3'); rctx = cv.getContext('2d'); ov = $('ov3'); ctx = ov.getContext('2d');
   }
   /* a second tap within a few seconds confirms a step that throws work away */
@@ -1381,7 +1377,7 @@
       each('#menu .btnrow .btn', function (b) { var on = b.id === 'b3Ex'; b.classList.toggle('cur', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
       openSheet('menu');
     });
-    $('b3Params').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
+    $('b3Params').addEventListener('click', function () { syncSheet(); syncWater(); $('m3Ask').hidden = true; openSheet('model3'); });
     each('#menu [data-close]', function (b) { b.addEventListener('click', closeSheets); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-x3]', function (b) { b.addEventListener('click', closeSheets); });
@@ -1405,7 +1401,6 @@
     $('t3Vec').addEventListener('click', function () { ui.useVec = !ui.useVec; sync(); if (ui.useVec) toast('Type the direction as x, y, z. The load acts along it with the value you entered.'); });
     [0, 1, 2].forEach(function (i) { var vi = $('v3' + i); vi.addEventListener('input', function () { var v = parseFloat(vi.value); ui.vec[i] = isFinite(v) && Math.abs(v) <= 1e6 ? v : 0; vecLine(); }); vi.addEventListener('keydown', function (e) { if (e.key === 'Enter') vi.blur(); }); });
     $('t3Water').addEventListener('click', function () { S.water.on = !S.water.on; toast(S.water.on ? waterTag() + '.' + (S.supports.length ? ' The supports take what does not balance.' : ' Nothing holds it, so inertia relief balances it.') : 'The water is taken away.'); changed(); });
-    $('b3Water').addEventListener('click', function () { syncWater(); openSheet('water3'); });
     $('sw3Water').addEventListener('change', function () { S.water.on = this.checked; changed(); syncWater(); });
     $('sw3Wave').addEventListener('change', function () { S.water.wave = this.checked; changed(); syncWater(); });
     $('b3WMore').addEventListener('click', function () { ui.wMore = !ui.wMore; syncWater(); });
@@ -1543,7 +1538,7 @@
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
   /* the next step after the floater is picked from a menu: which case to start with */
-  function askCase() { if (ui.on && $('cases3')) openSheet('cases3'); }
+  function askCase() { if (!ui.on) return; syncSheet(); syncWater(); $('m3Ask').hidden = false; openSheet('model3'); }   // Parameters, at the ready-made cases, which come first in it
   function open() {
     if (window.FEMSketchS && window.FEMSketchS.ui.on) window.FEMSketchS.close();
     if (ui.on) return;

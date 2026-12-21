@@ -228,8 +228,8 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('G the 2D drawing is untouched', t.win.localStorage.getItem('femmobile.v1') === saved2d);
   t.click('#bMenu'); ok('G 2D menu opens', !t.hidden('menu'));
   t.click('#b3Ex'); await t.wait(60);
-  ok('G menu entry opens the floater, closes the menu and asks which case to start with', t.doc.getElementById('app').classList.contains('m3d') && t.hidden('menu') && !t.hidden('cases3') && !t.hidden('backdrop') && t.doc.querySelectorAll('#cases3 [data-c3]').length === 4 && t.doc.querySelector('#cases3 h2').textContent === '3D Floater [beam]');
-  t.click('#cases3 [data-x3]'); ok('G Done there keeps the case it had', t.hidden('cases3') && t.hidden('backdrop'));
+  ok('G menu entry opens the floater, closes the menu and asks which case to start with', t.doc.getElementById('app').classList.contains('m3d') && t.hidden('menu') && !t.hidden('model3') && !t.hidden('m3Ask') && !t.hidden('backdrop') && t.doc.querySelectorAll('#model3 [data-c3]').length === 4 && t.doc.querySelector('#model3 h2').textContent === 'Parameters');
+  t.click('#model3 [data-x3]'); ok('G Done there keeps the case it had', t.hidden('model3') && t.hidden('backdrop'));
   const store = { 'femmobile3d.v1': t.win.localStorage.getItem('femmobile3d.v1') };
   ok('G state is saved', /"open":true/.test(store['femmobile3d.v1']) && /"mesh":true/.test(store['femmobile3d.v1']));
   ok('G no errors', t.errors.length === 0, t.errors);
@@ -237,11 +237,11 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
 
   t = open(O({ storage: store })); await t.wait(120);
   ok('G reopens in 3D with the saved case', t.doc.getElementById('app').classList.contains('m3d') && t.S().supports.length === 4 && t.S().gravity === true && t.S().mesh === true);
-  t.win.FEMSketch3D.askCase(); ok('G the question of the case to start with has the four ready-made cases', !t.hidden('cases3') && t.doc.querySelectorAll('#cases3 [data-c3]').length === 4);
-  t.click('#cases3 [data-c3="empty"]'); if (!t.hidden('cases3')) t.click('#cases3 [data-c3="empty"]');   // a set-up of its own asks for a second tap
-  ok('G a tap on No supports or loads starts with none and closes the question', t.hidden('cases3') && t.hidden('backdrop') && t.S().supports.length === 0 && t.S().loads.length === 0);
-  t.win.FEMSketch3D.askCase(); t.click('#cases3 [data-c3="thrust"]');
-  ok('G and a tap on Thrust, afloat sets that case up', t.hidden('cases3') && t.S().supports.length === 7 && t.S().loads.length === 2);
+  t.win.FEMSketch3D.askCase(); ok('G the question of the case to start with has the four ready-made cases', !t.hidden('model3') && !t.hidden('m3Ask') && t.doc.querySelectorAll('#model3 [data-c3]').length === 4);
+  t.click('#model3 [data-c3="empty"]'); if (!t.hidden('model3')) t.click('#model3 [data-c3="empty"]');   // a set-up of its own asks for a second tap
+  ok('G a tap on No supports or loads starts with none and closes the question', t.hidden('model3') && t.hidden('backdrop') && t.S().supports.length === 0 && t.S().loads.length === 0);
+  t.win.FEMSketch3D.askCase(); t.click('#model3 [data-c3="thrust"]');
+  ok('G and a tap on Thrust, afloat sets that case up', t.hidden('model3') && t.S().supports.length === 7 && t.S().loads.length === 2);
   ok('G no errors after reopening', t.errors.length === 0, t.errors);
   t.close();
 
@@ -600,7 +600,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#b3Params'); t.click('[data-c3="waves"]');
   ok('W the waves case: no supports, in water with a wave', t.S().supports.length === 0 && t.S().water.on && t.S().water.wave && t.S().water.draft === 20);
   t.click('[data-m3="load"]'); t.click('[data-k3="w"]');
-  ok('W the Water kind shows its chips and hides the value', t.hidden('l3Val') && t.hidden('dirs3') && !t.hidden('t3Water') && !t.hidden('b3Water') && /20 m draft/.test(t.text('h3Load')), t.text('h3Load'));
+  ok('W the Water kind shows its chips and hides the value', t.hidden('l3Val') && t.hidden('dirs3') && !t.hidden('t3Water') && !t.doc.getElementById('b3Water') && /20 m draft/.test(t.text('h3Load')), t.text('h3Load'));
   t.frame();
   t.click('#b3Solve'); t.ui().anim = 1; t.frame();
   const r = t.ui().result, w = t.ui().wat;
@@ -615,8 +615,8 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   let det = t.text('det3Body');
   ok('W details give the inputs and the loads by part', /Draft 20 m/.test(det) && /Wave: height 6 m, period 10 s/.test(det) && /Wavelength 156/.test(det) && /Still-water pressure/.test(det) && /Morison on the struts/.test(det) && /Out of balance/.test(det) && /inertia relief balances/.test(det) && /speeds it up/.test(det), det.slice(0, 1500));
   t.click('#details3 [data-x3]');
-  t.click('#b3Water');
-  ok('W water sheet opens with the values', !t.hidden('water3') && t.doc.getElementById('in3Draft').value === '20' && /ballast that balances them/.test(t.text('w3Line')), t.text('w3Line'));
+  t.click('#b3Params');
+  ok('W Parameters opens with the water values, not at the case question', !t.hidden('model3') && t.hidden('m3Ask') && !!t.doc.querySelector('#model3 #h3Water') && t.doc.getElementById('in3Draft').value === '20' && /ballast that balances them/.test(t.text('w3Line')), t.text('w3Line'));
   ok('W the sheet shows the main fields first and keeps the rest under More settings', !t.hidden('w3Main') && !t.hidden('w3WaveF') && t.hidden('w3More') && t.text('b3WMore') === 'More settings', t.text('b3WMore'));
   t.click('#b3WMore');
   ok('W More settings opens topside, density, depth, phase, CD and CM', !t.hidden('w3More') && t.text('b3WMore') === 'Fewer settings' && t.doc.getElementById('in3WRho').value === '1025' && t.doc.getElementById('in3Depth').value === '200');
@@ -639,22 +639,22 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('W more ballast, deeper draft', +(/floats at ([\d.]+) m draft/.exec(t.text('w3Line')) || [0, 0])[1] > 20.5, t.text('w3Line'));
   t.setInput('in3Ballast', 99999, 'change');
   ok('W too much ballast: it would sink', /would sink/.test(t.text('w3Line')), t.text('w3Line'));
-  t.click('#water3 [data-x3]'); t.click('#b3Solve');
+  t.click('#model3 [data-x3]'); t.click('#b3Solve');
   ok('W solving a sinking floater is refused with the reason', !t.ui().result && /would sink/.test(t.text('toast3')), t.text('toast3'));
-  t.click('#b3Water'); t.click('[data-wh3="draft"]'); t.setInput('in3Draft', 1, 'change');
+  t.click('#b3Params'); t.click('[data-wh3="draft"]'); t.setInput('in3Draft', 1, 'change');
   ok('W too shallow a draft says why', /weigh more than the water/.test(t.text('w3Line')), t.text('w3Line'));
   t.setInput('in3Draft', 50, 'change');
   ok('W a draft above the column top is refused', t.S().water.draft === 1 && /goes from 1 to/.test(t.text('toast3')), t.text('toast3'));
   t.setInput('in3Draft', 36, 'change'); ok('W 36 m is past the 34.9 m limit', t.S().water.draft === 1);
   t.setInput('in3Draft', 34.8, 'change'); t.setInput('in3H', 10, 'change'); t.setInput('in3Dir', 90, 'change'); t.setInput('in3Phase', 90, 'change');
   ok('W at 34.8 m draft the struts get a wave force', !/struts are above/.test(t.text('w3Wave')), t.text('w3Wave'));
-  t.click('#water3 [data-x3]'); t.click('#b3Solve');
+  t.click('#model3 [data-x3]'); t.click('#b3Solve');
   const w2 = t.ui().wat;
   ok('W deep draft, heading 90: Morison on the struts, wave along Y', !!t.ui().result && w2.parts.morison.F.some((v) => v !== 0) && Math.abs(w2.parts.wave.F[1]) > 10 * Math.abs(w2.parts.wave.F[0]), JSON.stringify(w2.parts));
-  t.click('#b3Water'); t.setInput('in3H', 30, 'change');
+  t.click('#b3Params'); t.setInput('in3H', 30, 'change');
   ok('W a breaking wave is flagged', /would break/.test(t.text('w3Wave')), t.text('w3Wave'));
   t.setInput('in3H', 6, 'change'); t.setInput('in3Draft', 20, 'change'); t.setInput('in3Dir', 0, 'change'); t.setInput('in3Phase', 0, 'change');
-  t.click('#water3 [data-x3]');
+  t.click('#model3 [data-x3]');
   t.click('[data-m3="support"]'); t.click('[data-s3="pin"]'); t.tapNode('c1:0'); t.tapNode('c2:0'); t.tapNode('c3:0');
   t.click('#b3Solve');
   ok('W on supports: no relief, reactions take the wave', !!t.ui().result && !t.ui().result.relief && Math.abs(t.ui().result.sums.r[0] + t.ui().result.sums.f[0]) < 1, t.text('toast3'));

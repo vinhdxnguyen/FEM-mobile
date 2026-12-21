@@ -357,8 +357,8 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#roof' }); await t.wait(10);
   t.click('#bSMenu'); t.click('#menu #b3Ex');
   ok(!t.ui().on && t.win.FEMSketch3D.ui.on && t.hidden('menu') && t.shown('#tools3') && !t.shown('#toolsS'), 'the floater opens from the menu');
-  ok(!t.hidden('cases3') && sel(t, '#cases3 [data-c3]').length === 4, 'and asks next which ready-made case to start with');
-  t.click('#cases3 [data-x3]'); ok(t.hidden('cases3') && t.hidden('backdrop'), 'Done there keeps the case it had');
+  ok(!t.hidden('model3') && !t.hidden('m3Ask') && sel(t, '#model3 [data-c3]').length === 4, 'and opens its Parameters at the ready-made cases to start with');
+  t.click('#model3 [data-x3]'); ok(t.hidden('model3') && t.hidden('backdrop'), 'Done there keeps the case it had');
   ok(sel(t, '#model3 [data-exo], #model3 [data-ex2], #model3 [data-ex]').length === 0, 'the floater\'s Parameters lists no examples');
   t.click('#b3Menu'); ok(!t.hidden('menu') && sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === '3d', 'its menu is the same menu, with how to use the floater');
   t.click('#menu [data-exo="roof"]');
@@ -380,9 +380,9 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(two2().prims.length === 3 && two2().supports.length === 2 && two2().dloads.length === 1 && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the portal frame there');
   ok(/Example loaded/.test(t.doc.getElementById('toastText').textContent) && !t.hidden('toast') && /"open":false/.test(t.win.localStorage.getItem(KEY)), 'with the 2D message, and the examples screen saved as closed');
   t.click('#bUndo'); ok(two2().prims.length === 1 && two2().supports.length === 1, 'Undo brings back the sketch that was there');
-  t.click('#bMenu'); t.click('#b3Ex'); await t.wait(60); t.click('#cases3 [data-x3]'); t.click('#b3Menu');
+  t.click('#bMenu'); t.click('#b3Ex'); await t.wait(60); t.click('#model3 [data-x3]'); t.click('#b3Menu');
   ok(F3.ui.on && !t.hidden('menu') && sel(t, '#menu .cur').length === 1 && sel(t, '#menu .cur')[0].id === 'b3Ex', 'the floater menu marks the floater as the present example');
-  t.click('#menu .cur'); ok(F3.ui.on && t.hidden('menu') && t.hidden('backdrop') && t.hidden('cases3'), 'picking the present example only closes the menu');
+  t.click('#menu .cur'); ok(F3.ui.on && t.hidden('menu') && t.hidden('backdrop') && t.hidden('model3'), 'picking the present example only closes the menu');
   t.click('#b3Menu'); t.click('#menu [data-ex="ring"]'); await t.wait(30);
   ok(!F3.ui.on && !t.ui().on && t.shown('#tools') && !t.shown('#tools3') && t.hidden('menu') && t.hidden('backdrop'), 'a 2D example picked in the floater menu goes to the 2D sketch');
   ok(two2().prims.length === 1 && two2().prims[0].kind === 'circle' && /"open":false/.test(t.win.localStorage.getItem('femmobile3d.v1')) && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the ring there, with the floater saved as closed');
