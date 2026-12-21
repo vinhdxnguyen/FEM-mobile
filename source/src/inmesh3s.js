@@ -240,10 +240,8 @@ var FLOATMESH = (function (I, B3) {
   /* a ring frame: from the wall in by DEEP, one element across (the shell's membrane bends exactly in its own plane, so one is
      enough), with a face plate round its inner edge */
   function ringFrame(M, name, c, R, TH, wallRow, z) {
-    var S = M.S, rows = [wallRow], m = 1;
-    for (var k = 1; k <= m; k++) { var r = R - I.DEEP * k / m; rows.push(TH.map(function (a) { return S.node([c[0] + r * Math.cos(a * D2R), c[1] + r * Math.sin(a * D2R), z]); })); }
-    for (k = 0; k < m; k++) for (var ia = 0; ia < TH.length; ia++) { var ib = (ia + 1) % TH.length; M.elem([rows[k][ia], rows[k][ib], rows[k + 1][ib], rows[k + 1][ia]], 0.020, name + '.ring', [0, 0, 1]); }
-    var inner = rows[m];
+    var S = M.S, r = R - I.DEEP, inner = TH.map(function (a) { return S.node([c[0] + r * Math.cos(a * D2R), c[1] + r * Math.sin(a * D2R), z]); });
+    for (var ia = 0; ia < TH.length; ia++) { var ib = (ia + 1) % TH.length; M.elem([wallRow[ia], wallRow[ib], inner[ib], inner[ia]], 0.020, name + '.ring', [0, 0, 1]); }
     TH.forEach(function (a, ia) {
       var b = TH[(ia + 1) % TH.length] + (ia + 1 === TH.length ? 360 : 0), am = (a + b) / 2 * D2R;
       M.beam(inner[ia], inner[(ia + 1) % TH.length], 'face_plate', 1, [-Math.cos(am), -Math.sin(am), 0], 0, name + '.face_plate');
@@ -511,7 +509,7 @@ var FLOATMESH = (function (I, B3) {
        in proportion, so its total and its height stay. */
     var fz = H.fair.z, Z = G.Z1, r = 0; while (Z[r + 1] < fz - 1e-9) r++;
     var lo = W1[r][angIx(G.TH1, 180)], hi = W1[r + 1][angIx(G.TH1, 180)], f = (fz - Z[r]) / (Z[r + 1] - Z[r]);
-    M.points['fairlead' + M.id] = { p: M.turn([-H.fair.r, 0, fz]), nodes: f < 1e-9 ? [lo] : [lo, hi], w: f < 1e-9 ? [1] : [1 - f, f] };
+    M.points['fairlead' + M.id] = { p: M.turn([-H.fair.r, 0, fz]), nodes: f < 1e-9 ? [lo] : f > 1 - 1e-9 ? [hi] : [lo, hi], w: f < 1e-9 || f > 1 - 1e-9 ? [1] : [1 - f, f] };
   }
 
   /* the lines the whole mesh shares: wall angles and rows, deck lines and stations */

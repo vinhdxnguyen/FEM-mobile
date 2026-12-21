@@ -1,8 +1,8 @@
 // Checks the mesh of the whole 3D Floater with its inside (inmesh3s.js) at its three sizes. Every element is well formed, the plates
 // meet one another (the only open sides are the edges that carry face plates), every stiffener lies on a side of the plates, the
 // three turned copies are alike, the steel is the drawing's, each strut's ends are tied to four wall nodes, the fairleads are where
-// the drawing has them, Fine has no more unknowns than floatFEM's 0.8 m mesh, Normal fits a phone, and the whole moves as one piece
-// in its six rigid modes.
+// the drawing has them, Fine has no more unknowns than floatFEM's 0.8 m mesh, Normal fits a phone, and at Coarse and Normal the whole
+// moves as one piece in its six rigid modes (Fine takes a quarter of a minute: run it with FINE=1).
 'use strict';
 const M = require('../src/inmesh3s.js'), I = require('../src/inside3s.js'), F = require('../src/core3s.js');
 let pass = 0, fail = 0;
@@ -45,7 +45,26 @@ const NAMES = ['Coarse', 'Normal', 'Fine'], FLOATFEM = 130884, PHONE = 50000;
   const per = {}; for (let e = 0; e < ne; e++) { const t = m.tags[m.etag[e]]; per[t] = (per[t] || 0) + 1; }
   m.lines.forEach((l) => { per[l.role] = (per[l.role] || 0) + 1; });
   const alike = Object.keys(per).filter((t) => /^(column|pontoon|strut)1\./.test(t)).every((t) => [2, 3].every((k) => per[t.replace('1.', k + '.')] === per[t]));
-  ok(alike, tag + 'columns, pontoons and struts 2 and 3 are copies of 1');
+  ok(alike, tag + 'columns, pontoons and struts 2 and 3 have as many pieces as 1');
+  /* and each piece of copy 1 has its image turned by -120 degrees in copy 2: the same nodes, kind, section, web and offset */
+  const turn = (p) => [-0.5 * p[0] + Math.sqrt(3) / 2 * p[1], -Math.sqrt(3) / 2 * p[0] - 0.5 * p[1], p[2]], at = new Map(), cell = (p) => p.map((v) => Math.round(v * 1e4)).join(',');
+  for (let i = 0; i < X.length / 3; i++) at.set(cell(P(i)), i);
+  const img = (i) => { const j = at.get(cell(turn(P(i)))); return j === undefined ? -1 : j; }, els = new Map();
+  for (let e = 0; e < ne; e++) els.set(Array.from(new Set(m.conn.slice(4 * e, 4 * e + 4))).sort((a, b) => a - b).join(','), m.tags[m.etag[e]]);
+  let noImg = 0, noBeam = 0;
+  for (let e = 0; e < ne; e++) {
+    const t = m.tags[m.etag[e]]; if (!/^(column|pontoon)1\./.test(t)) continue;
+    const n = Array.from(new Set(m.conn.slice(4 * e, 4 * e + 4))).map(img);
+    if (n.some((j) => j < 0) || els.get(n.sort((a, b) => a - b).join(',')) !== t.replace('1.', '2.')) noImg++;
+  }
+  const beams = new Map(); m.lines.forEach((l) => { const k = key(l.a, l.b) + ':' + l.role; if (!beams.has(k)) beams.set(k, []); beams.get(k).push(l); });
+  m.lines.forEach((l) => {
+    if (!/^(column|pontoon|strut)1\./.test(l.role)) return;
+    const a = img(l.a), b = img(l.b), u = turn(l.up), o = l.off && turn(l.off), cand = a < 0 || b < 0 ? [] : beams.get(key(a, b) + ':' + l.role.replace('1.', '2.')) || [];
+    if (!cand.some((q) => len(sub(q.up, u)) < 1e-9 && !!q.off === !!o && (!o || len(sub(q.off, o)) < 1e-9) && q.sec.name === l.sec.name && Math.abs(q.sec.A - l.sec.A) < 1e-15)) noBeam++;
+  });
+  ok(noImg === 0, tag + 'every plate element of column 1 and pontoon 1 has its turned image in column 2 and pontoon 2', noImg);
+  ok(noBeam === 0, tag + 'every beam of copy 1 has its turned image in copy 2, its web and offset turned with it', noBeam);
   /* ---------- 3. the stiffeners lie on the plates' sides, set off along their webs ---------- */
   const offEdge = m.lines.filter((l) => !/strut/.test(l.role) && !ec.has(key(l.a, l.b))).length;
   ok(offEdge === 0, tag + 'every stiffener and face plate lies on a side of the plates', offEdge);
@@ -81,7 +100,7 @@ const NAMES = ['Coarse', 'Normal', 'Fine'], FLOATFEM = 130884, PHONE = 50000;
   ok(used.size === X.length / 3, tag + 'every node belongs to an element or a beam');
   if (lv === 2) ok(6 * used.size <= FLOATFEM, tag + 'no more unknowns than floatFEM\'s 0.8 m mesh (' + FLOATFEM + ')', 6 * used.size);
   if (lv === 1) ok(6 * used.size <= PHONE, tag + 'small enough for a phone (' + PHONE + ' unknowns)', 6 * used.size);
-  if (lv < 2) {
+  if (lv < 2 || process.env.FINE) {
     m.ties.forEach((q) => F.joint(model, q.centre, q.nodes));
     const md = F.modes(model, new Uint8Array(model.X.length * 2), 8);
     ok(md.ok && md.modes.slice(0, 6).every((q) => q.f < 1e-3) && md.modes[6].f > 1, tag + 'free in the air it has six rigid modes, then bends', md.ok ? md.modes.map((q) => q.f.toFixed(3)).join(' ') : md.error);
