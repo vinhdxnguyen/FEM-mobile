@@ -579,8 +579,8 @@ var FEMSX = (function (F, H) {
        off its own direction, and the three pontoons split the centre column in thirds; with twelve to a turn all of these lines are lines
        of nodes. Up a column there is a row of nodes at the deck of the pontoons, and the rows below it are the rows of a pontoon's side. */
     var GEO = B3.GEO, t = AFLOAT.wall, nc = [24, 24, 48][level], step = [7.5, 3.75, 2.5][level], low = [3.5, 1.75, 1.25][level], al = 2 * PI / nc, fat = Math.pow(Math.sin(al) / al * (2 + Math.cos(al)) / 3, -0.25);
-    var rings = {}, blocks = {}, cz = GEO.colz, nq = nc / 4, i, j, c, k, zd = GEO.zp + GEO.ph / 2, lev = cz.slice();
-    if (lev.indexOf(zd) < 0) { lev.push(zd); lev.sort(function (a, b) { return a - b; }); }
+    var rings = {}, blocks = {}, cz = GEO.colz, nq = nc / 4, i, j, c, k, zd = GEO.zp + GEO.ph / 2, zb = GEO.zs - GEO.ds / 2, lev = cz.slice();
+    [zd, zb].forEach(function (z) { if (lev.indexOf(z) < 0) lev.push(z); }); lev.sort(function (a, b) { return a - b; });   // and a row at the lower edge of the struts, where they meet the columns
     var zs = [lev[0]], row = [0];   // the rows of every column, and the row of each level of the frame
     for (j = 1; j < lev.length; j++) {
       var nr = Math.max(1, Math.round((lev[j] - lev[j - 1]) / (lev[j] <= zd ? low : step)));
@@ -607,6 +607,15 @@ var FEMSX = (function (F, H) {
         })(q);
       });
     })(c);
+    /* where a strut meets a column: the nodes of the wall elements that its end covers, from its lower edge up to the deck, on both rows */
+    var rTop = row[cz.length - 1], rLow = zs.indexOf(zb);
+    for (k = 0; k < 3; k++) [0, 1].forEach(function (s) {
+      var e = B3.arm(k), c = s ? k + 1 : 0, th = Math.atan2(e[1], e[0]) + (s ? PI : 0), rr = ((c ? GEO.ro : GEO.rc) - t / 2) * fat, reach = GEO.ds / 2 + rr * al - 1e-9, set = [];
+      [rLow, rTop].forEach(function (rw) {
+        for (i = 0; i < nc; i++) { var d = (((al * i - th) % (2 * PI)) + 3 * PI) % (2 * PI) - PI; if (Math.abs(d) * rr < reach) set.push(walls[c].nodes[rw * (nc + 1) + i]); }
+      });
+      rings['w' + k + ':' + s] = set;
+    });
     /* a pontoon: its keel and its deck lie on rows of the columns, the keel level with theirs, and its sides have the columns' rows between */
     var nb = [4, 6, 8][level], nh = zLow.length - 1, np = 2 * (nb + nh), nP = [3, 5, 8][level], sub = 2, bm = GEO.pb - t;
     function around(ix) {   // the point number ix round the box's wall, anticlockwise seen against the pontoon's own direction: how far to the side, and how high
@@ -765,21 +774,25 @@ var FEMSX = (function (F, H) {
   function nearestIx(list, v) { var b = 0; for (var i = 1; i < list.length; i++) if (Math.abs(list[i] - v) < Math.abs(list[b] - v)) b = i; return b; }
   /* The floater as parts beside the mesh. With a `skin` (floaterSkin) the columns and the pontoons are the plates of that skin, and each
      node of the frame holds the ring of the wall around it; without one they are beams. The struts are beams either way. */
-  function floaterParts(model, level, kLink, fl, skin) {
+  function floaterParts(model, level, kLink, fl, skin, keep) {
     var ids = fl.nodes.map(function (q) { return F.addNode(model, [q.x, q.y, q.z]); }), at = {}, runs = {}, share = {}, lenP = 0;
     fl.nodes.forEach(function (q, i) { at[q.key] = ids[i]; });
     if (!model.lines) model.lines = [];
-    /* a strut meets its column just under the lid, so the link from the column's middle to the strut's end is not drawn: its stick would show through the lid */
-    function end(n, off, hide) {
+    /* An end set off from its node of the frame. A strut ends on the wall of its column, just under the deck: in a hull of plates or cells
+       that end is tied to the nodes of the wall it covers (`weld`), as a tube welded on is; in a hull of beams a stiff arm reaches it from
+       the column's middle (`weld` null). Neither is drawn: the arm's stick would show through the deck. A pontoon's arm is drawn. */
+    var welds = [], follow = [];
+    function end(n, off, weld) {
       if (!off || !(off[0] || off[1] || off[2])) return ids[n];
-      var q = fl.nodes[n], m = F.addNode(model, [q.x + off[0], q.y + off[1], q.z + off[2]]), ln = { kind: 'link', a: ids[n], b: m, k: kLink };
-      if (hide) ln.inside = true;
+      var q = fl.nodes[n], m = F.addNode(model, [q.x + off[0], q.y + off[1], q.z + off[2]]);
+      if (weld) { var jt = F.joint(model, m, weld, { k: kLink }); jt.lines.forEach(function (i) { model.lines[i].inside = true; }); welds.push(jt); return m; }
+      var ln = { kind: 'link', a: ids[n], b: m, k: kLink }; if (weld === null) ln.inside = true;
       model.lines.push(ln); return m;
     }
     var first = {}, last = {};
     fl.elems.forEach(function (e) { if (!first[e.member]) first[e.member] = e; last[e.member] = e; });
     fl.elems.forEach(function (e) {
-      var sc = fl.secs[e.sec], E = sc.E || fl.E, G = sc.G || fl.G, mem = fl.members[e.member], a = end(e.a, e.ra, mem.type === 'strut'), b = end(e.b, e.rb, mem.type === 'strut'), run = runs[mem.name] || (runs[mem.name] = []);
+      var sc = fl.secs[e.sec], E = sc.E || fl.E, G = sc.G || fl.G, mem = fl.members[e.member], st = mem.type === 'strut', a = end(e.a, e.ra, st ? (skin ? skin.rings['w' + mem.idx + ':0'] : null) : undefined), b = end(e.b, e.rb, st ? (skin ? skin.rings['w' + mem.idx + ':1'] : null) : undefined), run = runs[mem.name] || (runs[mem.name] = []);
       if (!skin || mem.type === 'strut') {
         var ln = { kind: 'beam', a: a, b: b, sec: sc, E: E, nu: E / (2 * G) - 1, rho: sc.rho || fl.rho, up: e.vref };
         /* the picture: a pontoon runs on to the middle of the column at each end, and the three meet in a point at the centre; a strut runs a little way into its columns */
@@ -793,7 +806,16 @@ var FEMSX = (function (F, H) {
     Object.keys(share).forEach(function (n) { share[n] /= lenP; });
     var joints = [];
     if (skin) {
-      fl.nodes.forEach(function (q) { if (skin.rings[q.key] && q.key.charAt(0) === 'c') joints.push(F.joint(model, at[q.key], skin.rings[q.key], { k: kLink })); });
+      /* At the deck of a column only the struts hang on its ring, and they now meet the wall itself, so the deck is not held round by a
+         bulkhead there: the deck's own plates hold it. The node of the frame there is left out of the hull and held still, and what a
+         load or a support puts on it goes to its ring (`follow`). Where more hangs on it (`keep`: the tower on the centre column), it
+         stays a stiff bulkhead, as at the other levels. */
+      var topKey = ':' + (B3.GEO.colz.length - 1);
+      fl.nodes.forEach(function (q) {
+        if (!skin.rings[q.key] || q.key.charAt(0) !== 'c') return;
+        if (q.key.slice(-topKey.length) === topKey && (keep || []).indexOf(q.key) < 0) follow.push({ n: at[q.key], to: skin.rings[q.key].slice() });
+        else joints.push(F.joint(model, at[q.key], skin.rings[q.key], { k: kLink }));
+      });
       /* where the wall of a pontoon is one piece with its columns, its first node and its last hold no ring: the plates carry the joints themselves */
       [0, 1, 2].forEach(function (k) { runs['Pontoon ' + (k + 1)].forEach(function (n, j, run) { if (!skin.joined || (j && j < run.length - 1)) joints.push(F.joint(model, n, skin.rings['p' + k + ':' + j], { k: kLink })); }); });
       var ties = (skin.ties || []).map(function (q) { return F.joint(model, F.addNode(model, q.at), q.nodes, { k: kLink }); });   // the welds of a hull of cells
@@ -801,7 +823,7 @@ var FEMSX = (function (F, H) {
     }
     var springs = [0, 1, 2, 3].map(function (c) { return { n: at['c' + c + ':4'], k: [0, 0, B3.waterSpring(c, AFLOAT.rhoW), 0, 0, 0] }; });
     [1, 2, 3].forEach(function (c) { springs.push({ n: at['c' + c + ':2'], k: [AFLOAT.moor, AFLOAT.moor, 0, 0, 0, 0] }); });
-    return { fl: fl, at: at, runs: runs, share: share, springs: springs, top: at['c0:6'], joints: joints, ties: ties || [], skin: skin || null };
+    return { fl: fl, at: at, runs: runs, share: share, springs: springs, top: at['c0:6'], joints: joints, ties: ties || [], welds: welds, follow: follow, skin: skin || null };
   }
   add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a solid hub, a nacelle, a steel tower of 129.6 m and a floater, each part in its own kind of element', function (level, opt) {
     var T = TURBINE, solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + T.rise + z0], pf: IEA15, hub: T.hub }, M = new Mesh('shell'), R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o, k, i, j, t;
@@ -851,7 +873,7 @@ var FEMSX = (function (F, H) {
     var hubC = nearest(model, O[0], O[1] + D / 2, O[2]), rear = nodesWhere(model, onRear).filter(function (q) { return q !== hubC; });
     /* the tower: beams whose tube follows the width and the wall at their middle, or the cells made above */
     /* the floater first, so that the tower can stand on the top of its centre column */
-    var hull = afloat ? floaterParts(model, level, KL.k, fl, skin) : null;
+    var hull = afloat ? floaterParts(model, level, KL.k, fl, skin, ['c0:6']) : null;
     var top, line = [], tubes = [];
     if (solid) top = F.addNode(model, [0, 0, T.H + z0]);
     else {
@@ -923,9 +945,9 @@ var FEMSX = (function (F, H) {
     var common = { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, top: top, hub: hubC, joints: [jtHub, jtTop, jtFoot], hull: hull, ballast: ballast };
     var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. The hub is solid cells, a three-sided block, 7.94 m across where the blades start, that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. The shaft is a beam from the hub to a post over the top of the tower, which holds the hub 5.4 m above it and 11.35 m upwind, and the nacelle sits on the top as a mass of 631 t. The tower is a steel tube of 129.6 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
     var simple = ' It is a simple turbine, not a real one: the blades are hollow shells of one glass laminate without the stiff carbon spar of a real blade, so they bend more and swing slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
-    if (hull) return Object.assign(common, { afloat: lift,
+    if (hull) return Object.assign(common, { afloat: lift, follow: hull.follow,
       def: { sup: {}, loads: push.concat(wind), g: 0 },
-      text: about + ' The tower stands on the centre column of the floater of the 3D floater example: ' + (plates || cells ? 'its four columns and three pontoons as ' + (cells ? 'solid cells, one through their wall' : 'plates') + ' of 50 mm steel, joined into one body and held in shape by a bulkhead at the levels of the frame, and its three struts as beams, with ' : 'three outer columns, three pontoons and three struts as beams, drawn as the tubes and boxes they stand for, with ') + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons, which lets the whole float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. The rotor stands upwind and the wind blows along y. With the own weight on, the push of the water on the hull is a load too.' + simple + ' The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough. Its steel is fixed for now.',
+      text: about + ' The tower stands on the centre column of the floater of the 3D floater example: ' + (plates || cells ? 'its four columns and three pontoons as ' + (cells ? 'solid cells, one through their wall' : 'plates') + ' of 50 mm steel, joined into one body and held in shape by a bulkhead at the levels of the frame but the decks of the outer columns, and its three struts as beams welded to the walls they meet, with ' : 'three outer columns, three pontoons and three struts as beams, drawn as the tubes and boxes they stand for, with ') + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons, which lets the whole float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. The rotor stands upwind and the wind blows along y. With the own weight on, the push of the water on the hull is a load too.' + simple + ' The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough. Its steel is fixed for now.',
       checks: function (cfg, res) {
         var out = [], P = thrust(cfg), GEO = B3.GEO; if (!P || (cfg.psup && cfg.psup.length) || Object.keys(cfg.sup).length) return out;
         /* a body on springs: all of the thrust goes to the mooring, and its moment about the fairlead level to the two outer columns beside the wind */
@@ -982,10 +1004,10 @@ var FEMSX = (function (F, H) {
       [0, 1, 2, 3].forEach(function (c) { var r = c ? GEO.ro : GEO.rc, v = PI * r * r * draft; cols += v; Fv[hull.at['c' + c + ':0'] * 6 + 2] += gw * v; });
       Object.keys(hull.share).forEach(function (q) { Fv[+q * 6 + 2] += gw * (B3.hullVolume() - cols) * hull.share[q]; });
     }
-    var kind = plates ? 'plates of 50 mm steel, joined into one body and held in shape by a bulkhead at the levels of the frame' : cells ? 'solid cells, one through their 50 mm wall, laid on the joined plates of the plates hull and joined as they are' : 'beams, drawn as the tubes and boxes they stand for';
-    return { model: model, blocks: M.blocks, solidBlocks: cells ? sblocks : undefined, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, hull: hull, ballast: ballast, afloat: lift,
+    var kind = plates ? 'plates of 50 mm steel, joined into one body and held in shape by a bulkhead at the levels of the frame below the decks' : cells ? 'solid cells, one through their 50 mm wall, laid on the joined plates of the plates hull and joined as they are' : 'beams, drawn as the tubes and boxes they stand for';
+    return { model: model, blocks: M.blocks, solidBlocks: cells ? sblocks : undefined, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, hull: hull, follow: hull.follow, ballast: ballast, afloat: lift,
       def: { sup: {}, loads: [{ r: 'Centre column', k: 'f', v: 30e3, d: [0, 1, 0] }], g: 0 },
-      text: 'The floater of the 3D floater example by itself, the hull the wind turbine stands on: four columns and three pontoons as ' + kind + ', and three struts as beams. ' + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons let it float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. A push on the centre column makes the hull drift on its mooring and tilt on its water springs, and the two checks are the balance of a body on springs. With the own weight on, the push of the water on the hull is a load too. The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough.',
+      text: 'The floater of the 3D floater example by itself, the hull the wind turbine stands on: four columns and three pontoons as ' + kind + ', and three struts as beams' + (plates || cells ? ', welded to the walls they meet' : '') + '. ' + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons let it float at 20 m draft. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. A push on the centre column makes the hull drift on its mooring and tilt on its water springs, and the two checks are the balance of a body on springs. With the own weight on, the push of the water on the hull is a load too. The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough.',
       checks: function (cfg, res) {
         var out = [], f = load(cfg, 'Centre column', 'f');
         if (!f || !onlyLoads(cfg, ['Centre column:f']) || placed(cfg) || (cfg.psup && cfg.psup.length) || Object.keys(cfg.sup).length || f.d[0] !== 0 || f.d[1] !== 1 || f.d[2] !== 0) return out;
@@ -1219,6 +1241,14 @@ var FEMSX = (function (F, H) {
     if (Array.isArray(cfg.pts)) cfg.pts.forEach(function (p) { pickForce(ex, p, Fv); });
     if (cfg.g && !noWeight) F.weight(model, GRAV, Fv);
     if (cfg.g && ex.afloat) ex.afloat(Fv);   // a body in the water: its weight comes with the push of the water on the hull
+    /* a node of a frame that stands apart from the hull hands what is put on it, and its hold, to its ring, and is itself held still */
+    (ex.follow || []).forEach(function (f) {
+      for (d = 0; d < 3; d++) {
+        var v = Fv[f.n * nd + d]; if (v) { f.to.forEach(function (n) { Fv[n * nd + d] += v / f.to.length; }); Fv[f.n * nd + d] = 0; }
+        if (fix[f.n * nd + d]) f.to.forEach(function (n) { fix[n * nd + d] = 1; });
+      }
+      for (d = 0; d < nd; d++) fix[f.n * nd + d] = 1;
+    });
     return sums({ fix: fix, F: Fv, total: total, gross: 0, nd: nd });
   }
   var GRAV = [0, 0, -9.81];

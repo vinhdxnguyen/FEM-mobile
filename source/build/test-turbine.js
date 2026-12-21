@@ -8,6 +8,9 @@ function ok(c, name, extra) { if (c) pass++; else { fail++; console.log('FAIL', 
 function near(a, b, rel, name) { ok(Math.abs(a - b) <= rel * Math.abs(b) + 1e-12, name, 'got ' + a + ' want ' + b); }
 async function until(f) { for (let i = 0; i < 3000; i++) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; }
 const HT = 129.582, HUB_UP = 5.418, STEEL_RHO = 7850, SHELLS = [744, 3456, 6432], HUB = [24, 192, 450], TOWER = [384, 960, 1920], BEAMS = [8, 16, 24];
+// how far the top of outer column 1 moves: its node of the frame, or, where its deck is held by its own plates and that node stands
+// apart (`follow`), the mean of its deck ring
+const topMove = (ex, U) => { const n = ex.hull.at['c1:6'], f = (ex.follow || []).find((q) => q.n === n), ns = f ? f.to : [n], v = [0, 1, 2].map((d) => ns.reduce((a, i) => a + U[6 * i + d], 0) / ns.length); return Math.hypot(v[0], v[1], v[2]); };
 
 // ---------- 1. the list knows the parts ----------
 {
@@ -165,11 +168,11 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
     for (let k = 0; k < 4; k++) { const a = q[k], b = q[(k + 1) % 4], key = a < b ? a + '_' + b : b + '_' + a; cnt.set(key, (cnt.get(key) || 0) + 1); }
   }
   let free = 0, many = 0; cnt.forEach((v) => { if (v === 1) free++; if (v > 2) many++; });
-  ok(hullE === [1701, 2520, 7080][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
+  ok(hullE === [1797, 2616, 7272][lv] && c.length / 4 === ref.model.conn.length / 4 + hullE && bad === 0, tag + 'the hull is ' + hullE + ' shell elements beside the rotor', hullE);
   ok(np > 0 && free === 0 && many === 2 * [24, 24, 48][lv] + 3 * (2 * [1, 1, 2][lv] + 2 * [3, 4, 6][lv]) + 3 * ([24, 24, 48][lv] + 2 * [3, 4, 6][lv]), tag + 'its mesh is one closed body, and three plates meet only on the walls of the columns and along the three bulkheads', free + ' ' + many);
   ok(cfg.mats.length === 5 && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].t === 0.05 && cfg.mats[4].E === ex.hull.fl.E && ex.hull.fl.secs[0].t === 0.05, tag + 'its wall is the 50 mm steel of the frame, a material of its own');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
-  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP - 1), tag + 'only the struts of the floater are beams, and every node of the frame but the first and the last of each pontoon holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
+  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 - 3 + 3 * (nP - 1), tag + 'only the struts of the floater are beams, and every node of the frame but the first and the last of each pontoon and the decks of the outer columns holds a ring of the wall', beams + ' ' + ex.hull.joints.length);
   ok(ex.hull.joints.every((j) => j.lines.every((q) => m.lines[q].inside === true && m.lines[q].kind === 'link')) && ex.regions.filter((r) => /column|Pontoon/.test(r.name)).every((r) => r.type === 'face' && r.elems.length > 0), tag + 'the bulkheads stay out of the picture, and columns and pontoons are faces to load');
   // the ties of the joined hull, as in the floater hull example: every mass, spring and push of the water reaches the model, and the sharp corners are marked
   {
@@ -191,9 +194,9 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   ok([0, 1, 2].every((d) => Math.abs(r.load[d] + r.react[d]) < 1e-4 * r.gross), tag + 'the springs carry the load');
   if (lv === 2 || tw === 'solid') return;
   // the hull of plates against the hull of beams: the centre column held, an outer column pushed down and sideways
-  const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
+  const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? topMove(e, z.U) : NaN; };
   const dn = drop(ex, [0, 0, -1]) / drop(ref, [0, 0, -1]), sd = drop(ex, [0, 1, 0]) / drop(ref, [0, 1, 0]);
-  ok(dn > 1.1 && dn < 1.2, tag + 'an outer column pushed down sinks more than on the hull of beams, by 10 to 20 %', dn.toFixed(4));
+  ok(dn > 1.1 && dn < 1.25, tag + 'an outer column pushed down sinks more than on the hull of beams, by 10 to 25 %', dn.toFixed(4));
   ok(sd > 1.1 && sd < 1.2, tag + 'and pushed sideways it gives way more than on the hull of beams, by 10 to 20 %', sd.toFixed(4));
   const md = X.runModes(ex, cfg, 10), mr = X.runModes(ref, X.defaults(ref), 10);
   ok(md.ok && mr.ok && md.modes.every((z) => !z.rigid) && md.modes.every((z, i) => Math.abs(z.f - mr.modes[i].f) < 0.02 * mr.modes[i].f), tag + 'its ten slowest modes are those of the hull of beams, within 2 %', md.ok ? md.modes.map((z) => z.f.toFixed(4)).join(' ') : md.error);
@@ -217,11 +220,11 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
     F.FACE.forEach((f) => { const key = f.map((j) => sc[8 * i + j]).sort((x, y) => x - y).join('_'); cnt.set(key, (cnt.get(key) || 0) + 1); });
   }
   let many = 0; cnt.forEach((v) => { if (v > 2) many++; });
-  ok(cells === [1701, 2520, 7080][lv] && wrong === 0 && many === 6 * [3, 4, 6][lv], tag + 'the hull is ' + cells + ' solid cells, one for each plate of the plates hull, all the right way round, and three share a face only along the six lines where a side of a pontoon runs on into its outer column', cells + ' ' + wrong + ' ' + many);
+  ok(cells === [1797, 2616, 7272][lv] && wrong === 0 && many === 6 * [3, 4, 6][lv], tag + 'the hull is ' + cells + ' solid cells, one for each plate of the plates hull, all the right way round, and three share a face only along the six lines where a side of a pontoon runs on into its outer column', cells + ' ' + wrong + ' ' + many);
   near(vol, 555, 0.01, tag + 'about 555 cubic metres of steel in its wall, whatever the mesh');
   ok(m.solids.mat.length === 3 && m.solids.mat[2].name === 'Floater' && m.solids.mat[2].E === ex.hull.fl.E && cfg.mats[4].name === 'Floater wall' && cfg.mats[4].fixed === true, tag + 'its steel is the frame\'s, and its wall is not typed');
   const beams = m.lines.filter((l) => l.kind === 'beam').length;
-  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 + 3 * (nP - 1) && ex.hull.ties.length > 300 && ex.hull.joints.concat(ex.hull.ties).every((j) => j.lines.every((q) => m.lines[q].inside === true)), tag + 'only the struts of the floater are beams, every node of the frame but the ends of the pontoons holds both layers of a ring, and welds tie the cells where plates meet at an angle', beams + ' ' + ex.hull.joints.length);
+  ok(beams === 3 * nS + 2 + (tw === 'solid' ? 0 : BEAMS[lv]) && ex.hull.joints.length === 4 * 7 - 3 + 3 * (nP - 1) && ex.hull.ties.length > 300 && ex.hull.joints.concat(ex.hull.ties).every((j) => j.lines.every((q) => m.lines[q].inside === true)), tag + 'only the struts of the floater are beams, every node of the frame but the ends of the pontoons holds both layers of a ring, and welds tie the cells where plates meet at an angle', beams + ' ' + ex.hull.joints.length);
   ok(ex.regions.filter((r) => /column|Pontoon/.test(r.name)).length === 7 && ex.regions.filter((r) => /column/.test(r.name)).every((r) => r.line && r.sup.length === 1), tag + 'columns and pontoons are loaded and held at their bulkheads');
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];
   near(mass, 1025 * B3.hullVolume(), 1e-9, tag + 'with its ballast it weighs what the hull pushes away');
@@ -235,7 +238,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   if (tw === 'solid') return;
   // against the hull of beams: the centre column held, an outer column pushed down and sideways. The cells are joined as the
   // plates are, so they give more than the beams with their rigid arms, as the plates do.
-  const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? Math.hypot(z.U[e.hull.at['c1:6'] * 6], z.U[e.hull.at['c1:6'] * 6 + 1], z.U[e.hull.at['c1:6'] * 6 + 2]) : NaN; };
+  const drop = (e, d) => { const q = X.defaults(e); q.sup['Centre column'] = 'fix'; q.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: d }]; const z = X.run(e, q); return z.ok ? topMove(e, z.U) : NaN; };
   const dz = drop(ex, [0, 0, -1]) / drop(ref, [0, 0, -1]), dy = drop(ex, [0, 1, 0]) / drop(ref, [0, 1, 0]);
   ok(dz > 1.1 && dz < 1.3, tag + 'an outer column pushed down sinks 10 to 30 % more than on the hull of beams, as on plates', dz.toFixed(4));
   ok(dy > 1.05 && dy < 1.2, tag + 'and pushed sideways it gives way 5 to 20 % more', dy.toFixed(4));
@@ -352,7 +355,7 @@ function modes(tw, lv, want) {
   t.frame(); ok(t.errors.length === 0, 'and draws it', t.errors.join('|'));
   // the floater as solid cells on the page
   t.click('#bSExamples'); await t.wait(10); t.click('#partsS [data-po="floater:solid"]');
-  { const nSol = t.ex().model.solids.conn.length / 8, hub = [24, 192, 450][t.ex().level], hullC = [1701, 2520, 7080][t.ex().level], twr = t.ex().opt.tower === 'solid' ? [384, 960, 1920][t.ex().level] : 0;
+  { const nSol = t.ex().model.solids.conn.length / 8, hub = [24, 192, 450][t.ex().level], hullC = [1797, 2616, 7272][t.ex().level], twr = t.ex().opt.tower === 'solid' ? [384, 960, 1920][t.ex().level] : 0;
     ok(t.ex().opt.floater === 'solid' && nSol === hub + twr + hullC && t.text('meshSInfo').indexOf(nSol.toLocaleString('en-US') + ' solid cells') >= 0 && !/Floater wall thickness/.test(t.text('matS')) && t.errors.length === 0, 'a tap on Solid cells meshes the floater in cells, and its wall is not typed', t.text('meshSInfo') + t.errors.join('|'));
   }
   t.click('#modelS [data-xs]'); ok(await until(() => !!t.ui().result && !t.api().busy()), 'on solid cells it solves on the page', toast(t));
