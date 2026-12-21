@@ -856,6 +856,19 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
       t.close();
     }
   }
+  // ---------- S. the symbols of supports, shared with the other screens ----------
+  {
+    const u = open(O()); await u.wait(40);
+    const Y = u.win.FEMSym, cx = u.doc.createElement('canvas').getContext('2d');
+    ok('S the page has the shared symbols', !!Y && Y.TYPES.join() === 'fixed,pin,roller,guide,spring,water');
+    ok('S each symbol draws, and an unknown one does not', !!Y && Y.TYPES.every((k) => Y.draw(cx, k, 50, 50, { dir: [0, 1] }) === true) && Y.draw(cx, 'blob', 50, 50) === false);
+    u.click('#b3Open'); await u.wait(120);
+    const seen = [], d0 = Y.draw;
+    Y.draw = function (c, k, x, y, o) { seen.push({ k, dir: o && o.dir }); return d0.apply(this, arguments); };
+    u.frame(); Y.draw = d0;
+    ok('S the thrust case draws four water springs and three mooring springs', seen.filter((q) => q.k === 'water').length === 4 && seen.filter((q) => q.k === 'spring').length === 3 && seen.length === 7, JSON.stringify(seen.map((q) => q.k)));
+    ok('S every symbol has a unit direction on screen', seen.every((q) => q.dir && Math.abs(Math.hypot(q.dir[0], q.dir[1]) - 1) < 1e-9));
+  }
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('test run failed', e); process.exit(1); });

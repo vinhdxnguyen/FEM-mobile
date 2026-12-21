@@ -730,31 +730,20 @@
       ctx.strokeRect(Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1])); ctx.setLineDash([]);
     }
   }
-  /* The springs that hold a floater, as on the 3D floater of beams: a water spring as two waves under its point at the waterline, a mooring
-     spring as a coil from the wall of its column outward to a mark of the sea bed. They sit inside the walls, so their signs are drawn on top. */
+  /* The springs that hold a floater, with the symbols of the other screens (FEMSym): a water spring as a spring on two waves under its
+     point at the waterline, a mooring spring as a spring from the wall of its column outward to a hatched mark of the sea bed.
+     They sit inside the walls, so their symbols are drawn on top. */
   function drawSprings(B) {
-    var P = EX.model.points || [], X = EX.model.X, c = pal.sup;
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.setLineDash([]);
-    function both(path) { ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.6; path(); ctx.stroke(); ctx.strokeStyle = c; ctx.lineWidth = 2.2; path(); ctx.stroke(); }
+    if (!window.FEMSym) return;
+    var P = EX.model.points || [], X = EX.model.X;
     P.forEach(function (p) {
       if (!p || !p.sign) return;
       var n = p.n, off = p.at ? [p.at[0] - X[3 * n], p.at[1] - X[3 * n + 1], p.at[2] - X[3 * n + 2]] : [0, 0, 0], o = onScreen(B, off), x = sx(n) + cam.s * o[0], y = sy(n) + cam.s * o[1];
-      if (p.sign === 'water') both(function () {
-        ctx.beginPath();
-        for (var k = 0; k < 2; k++) { var yy = y + 6 + 6 * k; ctx.moveTo(x - 11, yy); ctx.quadraticCurveTo(x - 7, yy - 5, x - 3.5, yy); ctx.quadraticCurveTo(x, yy + 5, x + 3.5, yy); ctx.quadraticCurveTo(x + 7, yy - 5, x + 11, yy); }
-      });
-      else if (p.sign === 'moor') {
-        var d = onScreen(B, p.out || [1, 0, 0]), L = Math.hypot(d[0], d[1]); if (L < 0.25) { d = [1, 0]; L = 1; }   // seen end on, it points to the right
-        var ux = d[0] / L, uy = d[1] / L, vx = -uy, vy = ux, at = function (t, w) { return [x + ux * t + vx * w, y + uy * t + vy * w]; };
-        both(function () {
-          var q = at(5, 0), k; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(q[0], q[1]);
-          for (k = 0; k < 4; k++) { q = at(8 + 6 * k, k % 2 ? -5 : 5); ctx.lineTo(q[0], q[1]); }
-          q = at(29, 0); ctx.lineTo(q[0], q[1]); q = at(34, 0); ctx.lineTo(q[0], q[1]);
-          q = at(34, -8); ctx.moveTo(q[0], q[1]); q = at(34, 8); ctx.lineTo(q[0], q[1]);   // the sea bed: a bar across, hatched behind
-          for (k = -1; k <= 1; k++) { q = at(34, 6 * k); ctx.moveTo(q[0], q[1]); q = at(39, 6 * k - 4); ctx.lineTo(q[0], q[1]); }
-        });
-      }
+      var d = onScreen(B, p.sign === 'moor' ? p.out || [1, 0, 0] : [0, 0, -1]), L = Math.hypot(d[0], d[1]), at = p.at || [X[3 * n], X[3 * n + 1], X[3 * n + 2]];
+      ctx.globalAlpha = CL && S.clip.sgn * (at[S.clip.axis] - clipPos()) > 0.01 ? 0.3 : 1;   // faint where the section has taken its column away
+      FEMSym.draw(ctx, p.sign === 'moor' ? 'spring' : 'water', x, y, { dir: L > 0.25 ? [d[0] / L, d[1] / L] : p.sign === 'moor' ? [1, 0] : [0, 1], col: pal.sup, halo: pal.halo, bg: pal.halo });
     });
+    ctx.globalAlpha = 1;
   }
   function overlays(B, def) {
     var i, heat = ui.mode === 'heat', pick = heat || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part');

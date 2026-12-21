@@ -390,32 +390,21 @@
   function sdirV(B, e) { return [e[0] * B.r[0] + e[1] * B.r[1] + e[2] * B.r[2], -(e[0] * B.u[0] + e[1] * B.u[1] + e[2] * B.u[2]), e[0] * B.d[0] + e[1] * B.d[1] + e[2] * B.d[2]]; }
   function waterTag() { var W = S.water; return 'Water ' + (W.how === 'draft' ? 'at ' + trim(W.draft, 2) + ' m draft' : 'with ' + grp(W.ballast) + ' t ballast') + (W.wave ? ', wave ' + trim(W.H, 2) + ' m, ' + trim(W.T, 2) + ' s' : '') + (S.supports.length ? '' : ', free'); }
   function sdir(B, axis, sign) { var e = [0, 0, 0]; e[axis] = sign; return [e[0] * B.r[0] + e[1] * B.r[1] + e[2] * B.r[2], -(e[0] * B.u[0] + e[1] * B.u[1] + e[2] * B.u[2]), e[0] * B.d[0] + e[1] * B.d[1] + e[2] * B.d[2]]; }
-  function glyph(type, x, y) {
-    var c = glyphCol || pal.sup;
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    function both(path, fill) { ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.6; path(); ctx.stroke(); ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = 2.2; path(); if (fill) ctx.fill(); ctx.stroke(); }
-    if (type === 'pin') both(function () { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 8, y + 13); ctx.lineTo(x + 8, y + 13); ctx.closePath(); }, true);
-    else if (type === 'clamp') both(function () { ctx.beginPath(); ctx.rect(x - 7, y - 7, 14, 14); }, true);
-    else if (type === 'roller') { both(function () { ctx.beginPath(); ctx.arc(x, y + 7, 6, 0, 2 * PI); }, false); both(function () { ctx.beginPath(); ctx.moveTo(x - 10, y + 16); ctx.lineTo(x + 10, y + 16); }, false); }
-    else if (type === 'hold') both(function () { ctx.beginPath(); ctx.moveTo(x - 15, y); ctx.lineTo(x + 15, y); ctx.moveTo(x - 10, y - 5); ctx.lineTo(x - 15, y); ctx.lineTo(x - 10, y + 5); ctx.moveTo(x + 10, y - 5); ctx.lineTo(x + 15, y); ctx.lineTo(x + 10, y + 5); }, false);
-    else if (type === 'water') both(function () { ctx.beginPath(); for (var k = 0; k < 2; k++) { var yy = y + 6 + 6 * k; ctx.moveTo(x - 11, yy); ctx.quadraticCurveTo(x - 7, yy - 5, x - 3.5, yy); ctx.quadraticCurveTo(x, yy + 5, x + 3.5, yy); ctx.quadraticCurveTo(x + 7, yy - 5, x + 11, yy); } }, false);
+  /* a support drawn with its textbook symbol (FEMSym, the same on every screen), standing on the ground below its point: a pin, a
+     clamp as a fixed support, a roller, a sideways hold as a guide that runs up and down, a water spring as a spring on two waves */
+  var SYM = { pin: 'pin', clamp: 'fixed', roller: 'roller', hold: 'guide', water: 'water' };
+  function glyph(type, x, y, B) {
+    if (!SYM[type] || !window.FEMSym) return;
+    var dn = B ? sdir(B, 2, -1) : [0, 1], L = Math.hypot(dn[0], dn[1]), dir = L > 0.3 ? [dn[0] / L, dn[1] / L] : [0, 1];   // seen from above, down is down the screen
+    FEMSym.draw(ctx, SYM[type], x, y, { dir: dir, col: glyphCol || pal.sup, halo: pal.halo, bg: pal.halo });
   }
-  /* a mooring spring: a coil from the wall of its column, at the height of its point, outward from the middle of the floater to a mark of
-     the sea bed, as on the floater of plates and cells */
+  /* a mooring spring: a spring from the wall of its column, at the height of its point, outward from the middle of the floater to a
+     hatched mark of the sea bed, as on the floater of plates and cells */
   function moorSign(B, q, x0, y0) {
+    if (!window.FEMSym) return;
     var nd = M.nodes[keyIx[q.key]], r = Math.hypot(nd.x, nd.y), u = r > 1e-6 ? [nd.x / r, nd.y / r, 0] : [1, 0, 0], col = q.key.charAt(0) === 'c' ? (q.key.charAt(1) === '0' ? GEO.rc : GEO.ro) : 0;
     var o = sdirV(B, u), d = Math.hypot(o[0], o[1]), x = x0 + cam.s * col * o[0], y = y0 + cam.s * col * o[1];
-    if (d < 0.25) { o = [1, 0]; d = 1; }   // seen end on, it points to the right
-    var ux = o[0] / d, uy = o[1] / d, vx = -uy, vy = ux, c = glyphCol || pal.sup, at = function (t, w) { return [x + ux * t + vx * w, y + uy * t + vy * w]; };
-    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-    function path() {
-      var p = at(5, 0), k; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(p[0], p[1]);
-      for (k = 0; k < 4; k++) { p = at(8 + 6 * k, k % 2 ? -5 : 5); ctx.lineTo(p[0], p[1]); }
-      p = at(29, 0); ctx.lineTo(p[0], p[1]); p = at(34, 0); ctx.lineTo(p[0], p[1]);
-      p = at(34, -8); ctx.moveTo(p[0], p[1]); p = at(34, 8); ctx.lineTo(p[0], p[1]);
-      for (k = -1; k <= 1; k++) { p = at(34, 6 * k); ctx.moveTo(p[0], p[1]); p = at(39, 6 * k - 4); ctx.lineTo(p[0], p[1]); }
-    }
-    ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.6; path(); ctx.stroke(); ctx.strokeStyle = c; ctx.lineWidth = 2.2; path(); ctx.stroke();
+    FEMSym.draw(ctx, 'spring', x, y, { dir: d < 0.25 ? [1, 0] : [o[0] / d, o[1] / d], col: glyphCol || pal.sup, halo: pal.halo, bg: pal.halo });   // seen end on, it points to the right
   }
   /* true for a node on the side of the section plane that is taken away; its symbols are drawn faint */
   function cutNode(n) { var c = S.clip, q = M.nodes[n]; return CL && !!q && c.sgn * ((c.axis === 0 ? q.x : c.axis === 1 ? q.y : q.z) - c.pos) > 0.01; }
@@ -440,7 +429,7 @@
     }
     if (!modes) {
       /* supports */
-      S.supports.forEach(function (q) { var v = SK.nodeV[keyIx[q.key]]; ctx.globalAlpha = cutNode(keyIx[q.key]) ? FAINT : 1; if (q.type === 'moor') moorSign(B, q, sx(v), sy(v)); else glyph(q.type, sx(v), sy(v)); });
+      S.supports.forEach(function (q) { var v = SK.nodeV[keyIx[q.key]]; ctx.globalAlpha = cutNode(keyIx[q.key]) ? FAINT : 1; if (q.type === 'moor') moorSign(B, q, sx(v), sy(v)); else glyph(q.type, sx(v), sy(v), B); });
       ctx.globalAlpha = 1;
       /* line loads */
       S.dloads.forEach(function (q) {

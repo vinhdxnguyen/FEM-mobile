@@ -801,7 +801,7 @@ var FEMRange = (function () {
       ctx.strokeStyle = pal.sup; ctx.fillStyle = pal.sup; ctx.setLineDash([]); ctx.lineCap = 'round';
       if (s.type === 'clamp') {
         var d = supDir(s);
-        if (!d) { ctx.fillRect(x - 7, y - 7, 14, 14); return; }
+        if (!d) { if (window.FEMSym) FEMSym.draw(ctx, 'fixed', x, y, { dir: [0, 1], col: pal.sup, bg: pal.bg }); return; }   // with no member to lean on, it stands on the ground below
         var nx = -d[1], ny = d[0];
         ctx.lineWidth = 4; seg(x - nx * 15, y - ny * 15, x + nx * 15, y + ny * 15);
         ctx.lineWidth = 1.5;
