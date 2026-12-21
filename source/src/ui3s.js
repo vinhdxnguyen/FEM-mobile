@@ -183,7 +183,7 @@
   function heatText(name) { var b = heatOn(name); return !b ? '' : b.k === 'T' ? 'held at ' + trim(b.v, 2) + ' \u00b0C' : b.k === 'q' ? (b.v < 0 ? 'heat out ' : 'heat in ') + FEMRange.num(Math.abs(b.v)) + ' W' : 'fluid at ' + trim(b.ta, 2) + ' \u00b0C'; }
   function sameAsStart() {
     var d = FEMSX.defaults(EX);
-    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0, c.draft]); }
+    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho0 !== undefined ? m.rho0 : m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0, c.draft]); }
     return key(d) === key(CFG);
   }
 

@@ -75,9 +75,17 @@ var FLOATINEX = (function (FM, I) {
       return fl;
     });
 
-    /* ballast on the pontoons' bottoms, where it rests: what the hull pushes away at its draft, less the steel */
-    var wv = new Float64Array(nn * 6); F.weight(model, [0, 0, -1], wv);
-    var dry = 0; for (i = 2; i < wv.length; i += 6) dry -= wv[i];
+    /* ballast on the pontoons' bottoms, where it rests: what the hull pushes away at its draft, less the steel. The steel follows what
+       Parameters sets (thickness and density), so the area of each plate thickness and the beams' lengths are kept. */
+    var areaOf = mats.map(function () { return 0; }), X = m.X;
+    for (i = 0; i < ne; i++) {
+      var n4 = [conn[4 * i], conn[4 * i + 1], conn[4 * i + 2], conn[4 * i + 3]], P = function (q) { return [X[3 * q], X[3 * q + 1], X[3 * q + 2]]; };
+      var tri = function (a, b, d) { var u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]]; return Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; };
+      areaOf[emat[i]] += tri(P(n4[0]), P(n4[1]), P(n4[2])) + (n4[2] !== n4[3] ? tri(P(n4[0]), P(n4[2]), P(n4[3])) : 0);
+    }
+    beams.forEach(function (l) { l.len = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]); });
+    function steelOf(ms) { var s = 0; ms.forEach(function (q, j) { s += areaOf[j] * q.t * q.rho; }); beams.forEach(function (l) { s += l.rho * l.sec.A * l.len; }); return s; }
+    var dry = steelOf(mats);
     function ballastAt(d) { return Math.max(0, AF.rhoW * B3.hullVolume(d) - dry); }
     var bottom = nodeShare(model, elemsOf(/^pontoon\d\.shell_bottom$/), nn), ballast = ballastAt(20);
     var bpts = bottom.nodes.map(function (q) { var p = { n: q[0], m: ballast * q[1], inside: true }; model.points.push(p); return p; });
@@ -92,32 +100,50 @@ var FLOATINEX = (function (FM, I) {
       bottom.nodes.forEach(function (q) { Fv[q[0] * 6 + 2] += gw * (B3.hullVolume(d) - cols) * q[1]; });
     }
 
+    /* The sharp corners of the plates: the three corners by the centre column where the sides of two pontoons meet (their decks and
+       bottoms turn round them), and the six lines where a pontoon's side touches its column's wall (the deck between narrows to a
+       point). The stress at and next to them grows as the mesh gets finer; Details says so where the largest stress sits there. */
+    var hub = H.B3.GEO.pb / 2 / Math.sin(PI / 3), corner = [], near = new Uint8Array(nn);
+    for (i = 0; i < nn; i++) {
+      var x = m.X[3 * i], y = m.X[3 * i + 1], z = m.X[3 * i + 2];
+      if (z < GEO.zk - 1e-6 || z > GEO.zp + GEO.ph / 2 + 1e-6) continue;
+      var atHub = Math.abs(Math.hypot(x, y) - hub) < 1e-6 && [0, 120, 240].some(function (a) { return Math.hypot(x - hub * Math.cos(a * PI / 180), y - hub * Math.sin(a * PI / 180)) < 1e-6; });
+      var atTouch = centres.slice(1).some(function (cc) { var r = Math.hypot(cc[0], cc[1]), u = [-cc[1] / r, cc[0] / r]; return [1, -1].some(function (sg) { return Math.hypot(x - cc[0] - sg * GEO.ro * u[0], y - cc[1] - sg * GEO.ro * u[1]) < 1e-6; }); });
+      if (atHub || atTouch) corner.push(i);
+    }
+    var isCorner = new Uint8Array(nn); corner.forEach(function (q) { isCorner[q] = 1; });
+    for (i = 0; i < ne; i++) { var hit = false; for (k = 0; k < 4; k++) if (isCorner[conn[4 * i + k]]) hit = true; if (hit) for (k = 0; k < 4; k++) near[conn[4 * i + k]] = 1; }
+    var sharpNodes = []; for (i = 0; i < nn; i++) if (near[i]) sharpNodes.push(i);
+    blocks.forEach(function (b) { if (/^(pontoon\d\.(shell_|web|bulkhead|column_web)|column\d\.shell|center_column\.shell)/.test(b.tag)) b.sharp = sharpNodes; });
     /* the places to tap: the outside of each column and pontoon */
     var regions = [];
     [['Centre column', /^center_column\.(shell|keel|top)$/], ['Outer column 1', /^column1\.(shell|keel|top)$/], ['Outer column 2', /^column2\.(shell|keel|top)$/], ['Outer column 3', /^column3\.(shell|keel|top)$/],
       ['Pontoon 1', /^pontoon1\.shell_/], ['Pontoon 2', /^pontoon2\.shell_/], ['Pontoon 3', /^pontoon3\.shell_/]].forEach(function (q) {
       regions.push(H.surface(model, q[0], blocks.filter(function (b) { return q[1].test(b.tag); }), 1, { loads: ['f'], sup: /column/.test(q[0]) ? [H.S_FIX] : [] }));
     });
-    /* What Parameters sets: the plates' thickness moves the stiffeners on them, the steel typed is the steel of the beams too (each keeps
-       its share of the density), and the draft sets the ballast. */
+    /* What Parameters sets: the plates' thickness moves the stiffeners on them, the steel typed is the steel of the plates and beams
+       (each with the share of it that makes this mesh carry the drawing's steel: the shares differ from mesh to mesh, and the settings
+       stay when the mesh changes, so they are set here before every run), and the draft sets the ballast. */
+    var share = mats.map(function (q) { return q.rho / q.rho0; });
     function sync(cfg) {
+      cfg.mats.forEach(function (q, j) { if (q.rho0 !== undefined && share[j]) q.rho = q.rho0 * share[j]; });
       var m0 = cfg.mats[0], rho = m0.rho0 !== undefined ? m0.rho0 : m0.rho;
       beams.forEach(function (l) {
         l.E = m0.E; l.nu = m0.nu; l.rho = rho * l.f;
         if (l.pk !== undefined) { var e = cfg.mats[l.pk].t / 2 + l.sec.yc; l.off = [l.up[0] * e, l.up[1] * e, l.up[2] * e]; }
       });
+      dry = steelOf(cfg.mats);
       var b = ballastAt(H.draftOf(cfg)); bpts.forEach(function (p, j) { p.m = b * bottom.nodes[j][1]; });
     }
-    var counts = { T: 0, face: 0 }; beams.forEach(function (l) { if (l.sec.name === 'stiff_T') counts.T++; else if (l.sec.name === 'face_plate') counts.face++; });
     var fine = level === 2, steel = I.steel(I.build().features).total / 1e3;
-    return { water: { draft0: 20, range: AF.draft, ballastAt: ballastAt }, model: model, blocks: blocks, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, ballast: ballast, afloat: lift,
+    return { water: { draft0: 20, range: AF.draft, ballastAt: function (d) { return ballastAt(d); } }, model: model, blocks: blocks, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, ballast: ballast, afloat: lift,
       def: { sup: {}, loads: [{ r: 'Centre column', k: 'f', v: 30e3, d: [0, 1, 0] }], g: 0 },
       text: 'The 3D Floater with its inside: the walls, flats and keel plates of its four columns, the decks, sides, web frames and bulkheads of its three pontoons and the ring frames of its columns as plates of 20 to 32 mm, ' +
         'the 600 T stiffeners and 153 face plates of the drawing as beams set off from the plates they stand on, and the three struts as beams tied to the walls they meet. It is built from a generated design of the inside of this hull, not the published one, and carries the ' + Math.round(steel).toLocaleString('en-US') + ' t of steel of that design. ' +
         (fine ? 'At Fine every stiffener has its own line, as in the 0.8 m mesh the design was checked with. ' : 'At ' + (level ? 'Normal' : 'Coarse') + ' two or three stiffeners side by side share one line, which carries the steel and stiffness of all of them; Fine gives each its own. ') +
         Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast on the pontoons\' bottoms let it float at 20 m draft; Water in Parameters sets another draft, and the ballast follows it. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. ' +
         'Each water spring sits on its column half way up the pontoons, where they join it, and is shared by the wall round the column there; on the picture it stands on two waves on the column\'s axis, and a spring from each outer column out to a hatched mark of the sea bed marks its mooring. ' +
-        'A push on the centre column makes the hull drift on its mooring and tilt on its water springs, and the two checks are the balance of a body on springs. With the own weight on, the push of the water is a load too: under each column into its wall at the keel, as on the other floaters, and the rest on the pontoons\' bottoms. Section shows the inside. ' +
+        'A push on the centre column makes the hull drift on its mooring and tilt on its water springs, and the two checks are the balance of a body on springs. With the own weight on, the push of the water is a load too: under each column into its wall at the keel, as on the other floaters, and the rest on the pontoons\' bottoms, so the plates are not bent by the water\'s head pressing on them, and the keel plates of the drawing, which have no girders under them, are spared it. Section shows the inside. ' +
         'The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough.',
       checks: function (cfg, res) {
         var out = [], f = H.load(cfg, 'Centre column', 'f');
@@ -134,7 +160,7 @@ var FLOATINEX = (function (FM, I) {
         out.push({ label: 'Tilt of the floater: rise of the outer column behind the push over the one ahead', fe: rise(3) - rise(2), ref: f.v * h * arm / kt, unit: 'mm' });
         return out;
       },
-      counts: counts };
+      };
   }
   return { build: build };
 })(typeof FLOATMESH !== 'undefined' ? FLOATMESH : require('./inmesh3s.js'), typeof FLOATIN !== 'undefined' ? FLOATIN : require('./inside3s.js'));
