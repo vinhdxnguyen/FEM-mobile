@@ -56,7 +56,7 @@ var FEMSX = (function (F, H) {
     function ok(n) { return test(X[3 * n], X[3 * n + 1], X[3 * n + 2]); }
     for (e = 0; e < ne; e++) for (k = 0; k < 4; k++) {
       var a = c[4 * e + k], b = c[4 * e + (k + 1) % 4];
-      if (!ok(a) || !ok(b)) continue;
+      if (a === b || !ok(a) || !ok(b)) continue;   // a plate of three corners repeats its last node: that side has no length
       var key = a < b ? a + '_' + b : b + '_' + a; if (seen.has(key)) continue; seen.add(key);
       segs.push(a, b); set.add(a); set.add(b); len += Math.hypot(X[3 * a] - X[3 * b], X[3 * a + 1] - X[3 * b + 1], X[3 * a + 2] - X[3 * b + 2]);
     }
@@ -1147,7 +1147,7 @@ var FEMSX = (function (F, H) {
       for (k = 0; k < 4; k++) {
         fmid[3 * j] += X[3 * n[k]] / 4; fmid[3 * j + 1] += X[3 * n[k] + 1] / 4; fmid[3 * j + 2] += X[3 * n[k] + 2] / 4;
         var a = n[k], b = n[(k + 1) % 4], key = a < b ? a * 1e7 + b : b * 1e7 + a;
-        if (!seen.has(key)) { seen.add(key); edges.push(Math.min(a, b), Math.max(a, b)); }
+        if (a !== b && !seen.has(key)) { seen.add(key); edges.push(Math.min(a, b), Math.max(a, b)); }
       }
     });
     var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];

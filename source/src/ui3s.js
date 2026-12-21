@@ -247,7 +247,7 @@
     RF = EX.regions.map(function () { return []; });
     for (i = 0; i < nF; i++) if (FR[i] >= 0) RF[FR[i]].push(i);
     var seen = {}, list = [];
-    for (i = 0; i < nF; i++) for (k = 0; k < 4; k++) { var a = FN[4 * i + k], b = FN[4 * i + (k + 1) % 4], key = a < b ? a * nn + b : b * nn + a; if (!seen[key]) { seen[key] = 1; list.push(a, b); } }
+    for (i = 0; i < nF; i++) for (k = 0; k < 4; k++) { var a = FN[4 * i + k], b = FN[4 * i + (k + 1) % 4], key = a < b ? a * nn + b : b * nn + a; if (a !== b && !seen[key]) { seen[key] = 1; list.push(a, b); } }
     EL = new Int32Array(list);
     setClip();
     refreshLoads();

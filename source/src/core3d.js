@@ -25,6 +25,20 @@ var FEM3 = (function () {
       J: 2 * t * bm * bm * hm * hm / (bm + hm), Asy: 2 * bm * t, Asz: 2 * hm * t, cy: b / 2, cz: h / 2 };
   }
 
+  /* Open sections that stand on a plate, such as stiffeners. Local z runs along the web, from the plate towards the free edge, so a
+     beam of one of these takes the web direction as its "up"; the beam's axis is the centroid, yc above the plate. */
+  function tee(hw, tw, bf, tf) {   // a web hw x tw with a flange bf x tf on its free edge
+    var aw = hw * tw, af = bf * tf, A = aw + af, yc = (aw * hw / 2 + af * (hw + tf / 2)) / A;
+    var Iy = tw * hw * hw * hw / 12 + aw * (hw / 2 - yc) * (hw / 2 - yc) + bf * tf * tf * tf / 12 + af * (hw + tf / 2 - yc) * (hw + tf / 2 - yc);
+    return { kind: 'T', hw: hw, tw: tw, bf: bf, tf: tf, yc: yc, A: A, Iy: Iy, Iz: hw * tw * tw * tw / 12 + tf * bf * bf * bf / 12,
+      J: (hw * tw * tw * tw + bf * tf * tf * tf) / 3, Asy: af * 5 / 6, Asz: aw, cy: bf / 2, cz: Math.max(yc, hw + tf - yc) };
+  }
+  function flat(b, t) {   // a flat bar b wide (local y), t thick along z: a face plate on the free edge of a web
+    var r = t / b;
+    return { kind: 'flat', b: b, t: t, yc: t / 2, A: b * t, Iy: b * t * t * t / 12, Iz: t * b * b * b / 12, J: b * t * t * t * (1 / 3 - 0.21 * r * (1 - r * r * r * r / 12)),
+      Asy: b * t * 5 / 6, Asz: b * t * 5 / 6, cy: b / 2, cz: t / 2 };
+  }
+
   /* ---------- element matrices ---------- */
   /* Local 12x12 stiffness, DOF order u v w rx ry rz at end 1 then end 2. Exact for a Timoshenko beam. */
   function kLocal(L, E, G, s) {
@@ -635,6 +649,11 @@ var FEM3 = (function () {
       var t = sec.t, bm = sec.b - t, hm = sec.h - t, tT = q.T / (2 * bm * hm * t);
       if (abs(z) / sec.h >= abs(y) / sec.b) tau = (z >= 0 ? -1 : 1) * q.Vy / sec.Asy + tT;   // deck or keel plate: the sideways shear
       else tau = (y >= 0 ? 1 : -1) * q.Vz / sec.Asz + tT;                                     // side plate: the up and down shear
+    } else if (sec.kind === 'T') {   // y, z from the centroid; the flange is the part above the web
+      if (z > sec.hw - sec.yc + 1e-9) tau = q.Vy / sec.Asy + q.T * sec.tf / sec.J;
+      else tau = q.Vz / sec.Asz + q.T * sec.tw / sec.J;
+    } else if (sec.kind === 'flat') {
+      tau = 1.5 * q.Vy / sec.A + q.T * sec.t / sec.J;
     } else {
       var r = Math.max(1e-6, sec.D / 2 - sec.t / 2), c = PI * r * r * sec.t, h = Math.hypot(y, z), cy = h > 1e-9 ? y / h * r : r, cz = h > 1e-9 ? z / h * r : 0;
       tau = (-q.Vy * cz + q.Vz * cy) / c + q.T / (2 * c);
@@ -971,7 +990,7 @@ var FEM3 = (function () {
     return Phi;
   }
 
-  return { hullWeights: hullWeights, tube: tube, box: box, kLocal: kLocal, mLocal: mLocal, rotOf: rotOf, elemB: elemB, btab: btab, wallStress: wallStress, stressOf: stressOf, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
+  return { hullWeights: hullWeights, tube: tube, box: box, tee: tee, flat: flat, kLocal: kLocal, mLocal: mLocal, rotOf: rotOf, elemB: elemB, btab: btab, wallStress: wallStress, stressOf: stressOf, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
     floater: floater, airy: airy, samples: samples, hullPieces: hullPieces, surfaceForce: surfaceForce, buoyancy: buoyancy, waterlineFor: waterlineFor, waterLoads: waterLoads, faceLoads: faceLoads, faceGeo: faceGeo, facePress: facePress, rigidModes: rigidModes, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
     cholesky: cholesky, cholSolve: cholSolve, jacobi: jacobi };
 })();

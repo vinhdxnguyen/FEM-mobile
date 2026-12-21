@@ -107,12 +107,22 @@ var FEMS = (function () {
     return X;
   }
   var last = null;
+  /* a number for everything in a list of plain objects (the parts of a model), without writing it out as text */
+  function hashOf(v, h) {
+    if (typeof v === 'number') return (h * 31 + (isFinite(v) ? v * 1e6 : 7) + 3) % 1e15;
+    if (typeof v === 'string') { for (var i = 0; i < v.length; i++) h = (h * 37 + v.charCodeAt(i)) % 1e15; return (h * 41 + 5) % 1e15; }
+    if (typeof v === 'boolean') return (h * 43 + (v ? 2 : 1)) % 1e15;
+    if (v === null || v === undefined) return (h * 47 + 9) % 1e15;
+    if (Array.isArray(v) || ArrayBuffer.isView(v)) { for (var j = 0; j < v.length; j++) h = hashOf(v[j], h); return (h * 53 + v.length) % 1e15; }
+    for (var k in v) { h = hashOf(k, h); h = hashOf(v[k], h); }
+    return (h * 59 + 11) % 1e15;
+  }
   function signature(model) {
     var s = model.kind + '|' + model.kd + '|', i, h = 0, X = model.X, c = model.conn;
     for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
     for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
     if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
-    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|' + JSON.stringify(model.lines) : '') + (nPoints(model) ? '|' + JSON.stringify(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '');
+    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashOf(model.lines, 1) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashOf(model.points, 1) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '');
   }
   function makeModel(model) {
     var D = dims(model), mats = [], h;
@@ -215,6 +225,8 @@ var FEMS = (function () {
      model.lines: [{ kind, a, b, ... }], a and b being node numbers of the same model. They add to the mesh and may also stand alone.
        'beam'   sec (a section as FEM3.tube or FEM3.box gives it: A, Iy, Iz, J, Asy, Asz), E, nu or G, rho,
                 up (the direction the section's own "up" leans to; z when left out). Shell models only: a beam end turns with its node.
+                off [x, y, z] (optional): where the beam's axis runs, from its two nodes, held there by rigid arms. A stiffener on a plate has
+                its nodes on the plate and its axis at its centroid, half the plate's thickness plus yc out along its web.
        'rod'    A, E, rho: pull and push along its line, nothing else.
        'spring' k (N/m) along its line; when both ends sit in one place, k in every direction.
        'link'   holds its two ends as one rigid piece. k (N/m) says how stiff; left out, it is LINK times the stiffest part it meets.
@@ -255,6 +267,7 @@ var FEMS = (function () {
     if (l.kind === 'rod') return l.E > 0 && l.A > 0 && isFinite(l.E * l.A) ? null : 'a rod needs a material and an area';
     if (l.kind !== 'beam' && l.kind !== 'link') return 'it is not a beam, a rod, a spring or a link';
     if (D.nd !== 6) return 'a beam or a stiff link needs nodes that can turn: on a solid, use a rod or a spring';
+    if (l.off !== undefined && !(l.off && l.off.length === 3 && isFinite(l.off[0] + l.off[1] + l.off[2]))) return 'the offset of a beam is three numbers';
     if (l.kind === 'link') return l.k === undefined || (l.k > 0 && isFinite(l.k)) ? null : 'a link needs a stiffness above zero';
     var s = l.sec;
     return s && l.E > 0 && s.A > 0 && s.Iy > 0 && s.Iz > 0 && s.J > 0 && isFinite(l.E * s.A * s.Iy * s.Iz * s.J) ? null : 'a beam needs a material and a section';
@@ -281,7 +294,7 @@ var FEMS = (function () {
       }
       return out;
     }
-    var B3 = beams(), Z = [0, 0, 0], R = B3.rotOf(ax, l.up || [0, 0, 1]), kl;
+    var B3 = beams(), Z = l.kind === 'beam' && l.off ? l.off : [0, 0, 0], R = B3.rotOf(ax, l.up || [0, 0, 1]), kl;
     out.R = R; out.B = B3.elemB(R, Z, Z);
     if (l.kind === 'beam') {
       var kb = B3.kLocal(L, Number(l.E), l.G !== undefined ? Number(l.G) : Number(l.E) / (2 * (1 + (l.nu === undefined ? 0.3 : Number(l.nu)))), l.sec); kl = kb.k;
@@ -415,15 +428,15 @@ var FEMS = (function () {
   function partSkin(model, thin) {
     var X = model.X, nd = dims(model).nd, V = [], node = [], end = [], wy = [], wz = [], quad = [], ql = [], kind = [], NS = 12, i, k;
     function pt(n, off, e, y, z) { V.push(X[3 * n] + off[0], X[3 * n + 1] + off[1], X[3 * n + 2] + off[2]); node.push(n); end.push(e); wy.push(y || 0); wz.push(z || 0); return node.length - 1; }
-    function tubeOf(l, i, ring, kd) {   // ring: [[y, z], ...] round the section, anticlockwise seen from end b
+    function tubeOf(l, i, ring, kd, open) {   // ring: [[y, z], ...] round the section, anticlockwise seen from end b; open: a strip, not closed
       var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]); if (!(L > 0)) return;
-      var R = beams().rotOf([d[0] / L, d[1] / L, d[2] / L], l.up || [0, 0, 1]), A = [], Bv = [], q, dr = l.draw;
+      var R = beams().rotOf([d[0] / L, d[1] / L, d[2] / L], l.up || [0, 0, 1]), A = [], Bv = [], q, dr = l.draw, o = l.kind === 'beam' && l.off ? l.off : [0, 0, 0];
       for (q = 0; q < ring.length; q++) {
-        var y = ring[q][0], z = ring[q][1], off = [R[3] * y + R[6] * z, R[4] * y + R[7] * z, R[5] * y + R[8] * z];
+        var y = ring[q][0], z = ring[q][1], off = [o[0] + R[3] * y + R[6] * z, o[1] + R[4] * y + R[7] * z, o[2] + R[5] * y + R[8] * z];
         var ea = dr ? (Number(dr.a) || 0) - (Number(dr.va) || 0) * Math.abs(y) : 0, eb = dr ? (Number(dr.b) || 0) - (Number(dr.vb) || 0) * Math.abs(y) : 0;
         A.push(pt(l.a, [off[0] - ea * d[0] / L, off[1] - ea * d[1] / L, off[2] - ea * d[2] / L], 0, y, z)); Bv.push(pt(l.b, [off[0] + eb * d[0] / L, off[1] + eb * d[1] / L, off[2] + eb * d[2] / L], 1, y, z));
       }
-      for (q = 0; q < ring.length; q++) { var r = (q + 1) % ring.length; quad.push(A[q], A[r], Bv[r], Bv[q]); ql.push(i); kind.push(kd); }
+      for (q = 0; q < (open ? ring.length - 1 : ring.length); q++) { var r = (q + 1) % ring.length; quad.push(A[q], A[r], Bv[r], Bv[q]); ql.push(i); kind.push(kd); }
     }
     function round(r, n) { var out = []; for (var q = 0; q < n; q++) out.push([r * Math.cos(2 * Math.PI * q / n), r * Math.sin(2 * Math.PI * q / n)]); return out; }
     function block(n, c, h, id, kd) {   // a box about the point c (given from node n), half sizes h
@@ -436,7 +449,9 @@ var FEMS = (function () {
       if (l.inside) continue;   // a link inside a closed part, such as the ring of a bulkhead in a hull of plates, is not drawn
       if (l.kind === 'beam') {
         var s = l.sec;
-        if (s.kind === 'box') tubeOf(l, i, l.draw && (l.draw.va || l.draw.vb) ? [[s.b / 2, s.h / 2], [0, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [0, -s.h / 2], [s.b / 2, -s.h / 2]] : [[s.b / 2, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [s.b / 2, -s.h / 2]], 0);
+        if (s.kind === 'T') { var zb = -s.yc, zt = s.hw - s.yc, zf = zt + s.tf / 2; tubeOf(l, i, [[0, zb], [0, zt]], 0, true); tubeOf(l, i, [[-s.bf / 2, zf], [s.bf / 2, zf]], 0, true); }   // its web and its flange
+        else if (s.kind === 'flat') tubeOf(l, i, [[-s.b / 2, 0], [s.b / 2, 0]], 0, true);
+        else if (s.kind === 'box') tubeOf(l, i, l.draw && (l.draw.va || l.draw.vb) ? [[s.b / 2, s.h / 2], [0, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [0, -s.h / 2], [s.b / 2, -s.h / 2]] : [[s.b / 2, s.h / 2], [-s.b / 2, s.h / 2], [-s.b / 2, -s.h / 2], [s.b / 2, -s.h / 2]], 0);
         else tubeOf(l, i, round(s.kind === 'tube' ? s.D / 2 : Math.sqrt(s.A / Math.PI), NS), 0);
       }
       else if (l.kind === 'rod') tubeOf(l, i, round(Math.max(thin, Math.sqrt(Number(l.A) / Math.PI)), 8), 0);
@@ -541,9 +556,10 @@ var FEMS = (function () {
   }
   /* The core's copy of this model (made again only when something changed). */
   function handle(model) {
-    if (last && last.model === model && last.sig === signature(model)) return last.h;
+    var sig = signature(model);
+    if (last && last.model === model && last.sig === sig) return last.h;
     if (last) W.x.m3s_free(last.h);
-    last = { model: model, sig: signature(model), h: makeModel(model) };
+    last = { model: model, sig: sig, h: makeModel(model) };
     return last.h;
   }
   function checked(h) { if (W.x.m3s_bad(h)) bad(); }
@@ -692,6 +708,7 @@ var FEMS = (function () {
       mass += rho * A * q.L;
       for (d = 0; d < 3; d++) { F[nd * l.a + d] += w[d] * q.L / 2; F[nd * l.b + d] += w[d] * q.L / 2; }
       if (l.kind === 'beam') { var m = cross(q.ax, w); for (d = 0; d < 3; d++) { F[6 * l.a + 3 + d] += m[d] * q.L * q.L / 12; F[6 * l.b + 3 + d] -= m[d] * q.L * q.L / 12; } }
+      if (l.kind === 'beam' && l.off) { var mo = cross(l.off, w); for (d = 0; d < 3; d++) { F[6 * l.a + 3 + d] += mo[d] * q.L / 2; F[6 * l.b + 3 + d] += mo[d] * q.L / 2; } }   // its weight hangs on the arms
     }
     for (e = 0; e < nPoints(model); e++) {
       var pt = model.points[e];
