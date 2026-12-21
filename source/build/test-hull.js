@@ -208,6 +208,15 @@ const modes = {}, drops = {};
   ok(ex.solidBlocks.filter((b) => b.sharp).length === 12 && r.ok && r.maxVmSharp === true, 'solid, level 2: the twelve sharp cells are marked, and a largest stress on one of them is named as such', r.maxVmSharp);
 }
 
+// ---------- 3g. the links from a column's middle to the ends of its struts are not drawn: their sticks would show through the lid ----------
+[['hull', { hull: 'plates' }], ['hull', { hull: 'beam' }], ['hull', { hull: 'solid' }], ['turbine', { floater: 'plates' }], ['turbine', { floater: 'solid' }], ['turbine', { floater: 'beam' }]].forEach(([id, opt]) => {
+  const m = X.build(id, 0, opt).model, S = F.partSkin(m, 1), V = S.V, tag = id + ', ' + Object.values(opt)[0] + ': ';
+  const z = (n) => m.X[3 * n + 2], hid = m.lines.filter((l) => l.kind === 'link' && l.inside && [z(l.a), z(l.b)].sort().join() === [B3.GEO.zs, B3.GEO.zt].sort().join());
+  let above = 0;
+  for (let q = 0; q < S.kind.length; q++) if (S.kind[q] === 1) for (let k = 0; k < 4; k++) { const v = S.quad[4 * q + k]; if (V[3 * v + 2] > 15 + 1e-9 && V[3 * v + 2] < 16.5 && Math.hypot(V[3 * v], V[3 * v + 1]) < 60) above++; }
+  ok(hid.length === 6 && above === 0, tag + 'the six links at the ends of the struts are hidden, and no link shows above the tops of the columns', hid.length + ' ' + above);
+});
+
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };

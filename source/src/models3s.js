@@ -769,14 +769,17 @@ var FEMSX = (function (F, H) {
     var ids = fl.nodes.map(function (q) { return F.addNode(model, [q.x, q.y, q.z]); }), at = {}, runs = {}, share = {}, lenP = 0;
     fl.nodes.forEach(function (q, i) { at[q.key] = ids[i]; });
     if (!model.lines) model.lines = [];
-    function end(n, off) {
+    /* a strut meets its column just under the lid, so the link from the column's middle to the strut's end is not drawn: its stick would show through the lid */
+    function end(n, off, hide) {
       if (!off || !(off[0] || off[1] || off[2])) return ids[n];
-      var q = fl.nodes[n], m = F.addNode(model, [q.x + off[0], q.y + off[1], q.z + off[2]]); model.lines.push({ kind: 'link', a: ids[n], b: m, k: kLink }); return m;
+      var q = fl.nodes[n], m = F.addNode(model, [q.x + off[0], q.y + off[1], q.z + off[2]]), ln = { kind: 'link', a: ids[n], b: m, k: kLink };
+      if (hide) ln.inside = true;
+      model.lines.push(ln); return m;
     }
     var first = {}, last = {};
     fl.elems.forEach(function (e) { if (!first[e.member]) first[e.member] = e; last[e.member] = e; });
     fl.elems.forEach(function (e) {
-      var sc = fl.secs[e.sec], E = sc.E || fl.E, G = sc.G || fl.G, a = end(e.a, e.ra), b = end(e.b, e.rb), mem = fl.members[e.member], run = runs[mem.name] || (runs[mem.name] = []);
+      var sc = fl.secs[e.sec], E = sc.E || fl.E, G = sc.G || fl.G, mem = fl.members[e.member], a = end(e.a, e.ra, mem.type === 'strut'), b = end(e.b, e.rb, mem.type === 'strut'), run = runs[mem.name] || (runs[mem.name] = []);
       if (!skin || mem.type === 'strut') {
         var ln = { kind: 'beam', a: a, b: b, sec: sc, E: E, nu: E / (2 * G) - 1, rho: sc.rho || fl.rho, up: e.vref };
         /* the picture: a pontoon runs on to the middle of the column at each end, and the three meet in a point at the centre; a strut runs a little way into its columns */
