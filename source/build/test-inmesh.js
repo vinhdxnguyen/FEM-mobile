@@ -13,7 +13,7 @@ const NAMES = ['Coarse', 'Normal', 'Fine'];
 [0, 1, 2].forEach((lv) => {
   const m = M.build(lv), X = m.X, ne = m.conn.length / 4, tag = NAMES[lv] + ': ', P = (i) => [X[3 * i], X[3 * i + 1], X[3 * i + 2]];
   /* ---------- 1. the elements ---------- */
-  let flat = 0, tri = 0, worst = 180;
+  let flat = 0, tri = 0, worst = 180, widest = 0;
   const steel = {}, ec = new Map(), key = (a, b) => (a < b ? a + '_' + b : b + '_' + a);
   for (let e = 0; e < ne; e++) {
     const n = Array.from(m.conn.slice(4 * e, 4 * e + 4)), three = n[2] === n[3], k = three ? 3 : 4, p = n.slice(0, k).map(P);
@@ -21,13 +21,14 @@ const NAMES = ['Coarse', 'Normal', 'Fine'];
     const A = three ? len(cr(sub(p[1], p[0]), sub(p[2], p[0]))) / 2 : len(cr(sub(p[2], p[0]), sub(p[3], p[1]))) / 2;
     if (!(A > 1e-4)) flat++;
     if (three) tri++;
-    for (let i = 0; i < k; i++) { const a = sub(p[(i + k - 1) % k], p[i]), b = sub(p[(i + 1) % k], p[i]); worst = Math.min(worst, Math.acos((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (len(a) * len(b))) * 180 / Math.PI); }
+    for (let i = 0; i < k; i++) { const a = sub(p[(i + k - 1) % k], p[i]), b = sub(p[(i + 1) % k], p[i]); const an = Math.acos((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (len(a) * len(b))) * 180 / Math.PI; worst = Math.min(worst, an); widest = Math.max(widest, an); }
     const t = m.tags[m.etag[e]]; steel[t] = (steel[t] || 0) + A * m.mat[m.emat[e]].t * I.STEEL.rho;
     for (let i = 0; i < 4; i++) { const a = n[i], b = n[(i + 1) % 4]; if (a !== b) ec.set(key(a, b), (ec.get(key(a, b)) || 0) + 1); }
   }
   ok(flat === 0, tag + 'every element has distinct corners and an area', flat);
   ok(tri <= 0.05 * ne, tag + 'three-corner plates stay few (at most 5 %)', tri + ' of ' + ne);
   ok(worst >= 4, tag + 'no corner sharper than 4 degrees (the sharpest sit where a side touches a round wall)', worst.toFixed(2));
+  ok(widest <= 170, tag + 'no corner wider than 170 degrees', widest.toFixed(2));
   /* ---------- 2. the plates meet: the only open sides carry face plates, or wait for the other pontoons ---------- */
   const face = new Set(); m.lines.forEach((l) => { if (/face_plate/.test(l.role)) face.add(key(l.a, l.b)); });
   const onSeam = (p) => { const s = -p[0], u = -p[1]; return Math.abs(Math.abs(u) - s * T60) < 1e-6 && (Math.abs(p[2] + 13) < 1e-6 || Math.abs(p[2] + 20) < 1e-6); };
@@ -44,6 +45,8 @@ const NAMES = ['Coarse', 'Normal', 'Fine'];
   ok(m.lines.every((l) => !F.lineFault(model, l)), tag + 'every beam is sound (its offset along its web)');
   ok(m.lines.filter((l) => /stiff/.test(l.role)).every((l) => Math.abs(len(l.off) - (/column|center/.test(l.role) && !/pontoon/.test(l.role) || /bhd/.test(l.role) ? 0.016 : 0.014) - I.PROPS.stiff_T.yc) < 1e-12),
     tag + 'stiffeners sit half their plate plus their centroid off it (0.2146 m on 32 mm, 0.2126 m on 28 mm)');
+  const skew = m.lines.filter((l) => { if (!l.off) return false; const d = sub(P(l.b), P(l.a)); return Math.abs(d[0] * l.off[0] + d[1] * l.off[1] + d[2] * l.off[2]) > 1e-9 * len(d) * len(l.off); }).length;
+  ok(skew === 0, tag + 'every offset stands square to its beam', skew);
   /* ---------- 4. the steel ---------- */
   m.lines.forEach((l) => { steel[l.role] = (steel[l.role] || 0) + len(sub(P(l.b), P(l.a))) * l.sec.A * I.STEEL.rho; });
   let tot = 0, want = 0, worstG = 0, worstK = '';

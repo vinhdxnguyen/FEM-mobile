@@ -248,7 +248,12 @@ var FLOATMESH = (function (I, B3) {
       var wn = function (a) { var k = angIx(TH, a); if (k < 0) throw new Error('mesh: no wall line at ' + a); return row[k]; };
       function chord(o) {   // east (towards the tower) to west, at y = -o
         var hh = sqrt(R * R - o * o), e = wn(-Math.asin(o / R) / D2R), w = wn(180 + Math.asin(o / R) / D2R), out = [e];
-        for (var k = Math.floor(hh / d); k >= -Math.floor(hh / d); k--) { var x = k * d; if (x < hh - NEAR * L.h && x > -hh + NEAR * L.h) out.push(S.node([cx + x, -o, z])); }
+        var xs = [];
+        for (var k = Math.floor(hh / d); k >= -Math.floor(hh / d); k--) { var x = k * d; if (x < hh - NEAR * L.h && x > -hh + NEAR * L.h) xs.push(x); }
+        if (!xs.length) xs.push(0);
+        if (hh - xs[0] > 1.4 * d) xs.unshift((hh + xs[0]) / 2);                          // no end piece much longer than the grid
+        if (xs[xs.length - 1] + hh > 1.4 * d) xs.push((xs[xs.length - 1] - hh) / 2);
+        xs.forEach(function (x) { out.push(S.node([cx + x, -o, z])); });
         out.push(w); return out;
       }
       function arcNodes(a0, a1) {   // wall nodes strictly between angles a0 and a1, going from a0 the short way to a1 (a1 may be a0 +- up to 360)
@@ -289,7 +294,7 @@ var FLOATMESH = (function (I, B3) {
     var L = M.L, name = 'center_column', c = [0, 0], R = H.rc, TH = G.TH0, Z = G.Z0, S = M.S, N = TH.length;
     var W = wall(M, name, c, R, TH, Z, I.centreAngles());
     I.LEVELS.centre.rings.forEach(function (z) { ringFrame(M, name, c, R, TH, W[posIx(Z, z)], z, L.step === 1 ? 2 : 1); });
-    var ri = R / 2, nr = Math.max(1, Math.round((R - ri) / L.h)), spokes = G.spokes;
+    var ri = R / 2, nr = Math.max(2, Math.round((R - ri) / L.h)), spokes = G.spokes;
     [['keel', H.keel, 1], ['flat', -13.0, 1], ['top', H.top, -1]].forEach(function (disc) {
       var z = disc[1], up = [0, 0, disc[2]], tag = name + '.' + disc[0], rows = [W[posIx(Z, z)]];
       for (var k = 1; k <= nr; k++) { var r = R - (R - ri) * k / nr; rows.push(TH.map(function (a) { return S.node([r * Math.cos(a * D2R), r * Math.sin(a * D2R), z]); })); }
@@ -364,7 +369,7 @@ var FLOATMESH = (function (I, B3) {
         /* a frame that the strip's inner side meets on its own: the plate partial frame from the outer wall's arc to the side */
         ce.forEach(function (n, q) {
           var sx = -S.at(n)[0], uq = -S.at(n)[1];
-          if (abs(sx - pp.plate.s) < 1e-6 && abs(abs(uq) - pp.plate.u) < 1e-6) {
+          if (abs(abs(lb.u) - w) < 1e-9 && abs(sx - pp.plate.s) < 1e-6 && abs(abs(uq) - pp.plate.u) < 1e-6) {
             var j = lb.s.findIndex(function (s) { return abs(s - pp.plate.s) < 1e-9; });
             if (j >= 0) { var before = Q.length; Q = shortcut(Q, off + j, off + lb.n.length + q, xy, put); var cut = before - Q.length; qs.splice(off + j + 1, cut); }
           }
@@ -379,13 +384,14 @@ var FLOATMESH = (function (I, B3) {
           if (abs(s - pp.plate.s) > 1e-9 || abs(abs(la.u) - w) > 1e-9) return;
           for (var j = 1; j < Q.length - 1; j++) { var p = S.at(Q[j]); if (abs(-p[0] - pp.plate.s) < 1e-6 && abs(abs(p[1]) - pp.plate.u) < 1e-6) links.push([i, j]); }
         });
-        links.sort(function (p, q) { return p[0] - q[0]; });
+        links.sort(function (p, q) { return p[0] - q[0] || p[1] - q[1]; });
         put(strip(Pn, Q, links, xy));
       }
       /* the longitudinals: the 15 of the sheets shared onto the deck's lines, each along the stretch it covers */
-      var allU = I.longU(), sh = share(U.map(function (u) { return u; }), allU), web = [0, 0, top ? -1 : 1];
-      var srcI = allU.map(function (u) { return [I.longFrom(u), I.longTo(u)]; }), tgtI = lines.map(function (l) { return [l.s[0], l.s[l.s.length - 1]]; });
-      lines.forEach(function (l, k) {
+      /* shared onto the inner lines only: a line where the deck meets a side already has the side's stiffness */
+      var allU = I.longU(), inner = lines.slice(1, -1), sh = share(inner.map(function (l) { return l.u; }), allU), web = [0, 0, top ? -1 : 1];
+      var srcI = allU.map(function (u) { return [I.longFrom(u), I.longTo(u)]; }), tgtI = inner.map(function (l) { return [l.s[0], l.s[l.s.length - 1]]; });
+      inner.forEach(function (l, k) {
         for (var q = 0; q + 1 < l.n.length; q++) {
           var wt = carried(l.s[q], l.s[q + 1], k, sh, srcI, tgtI);
           M.beam(l.n[q], l.n[q + 1], 'stiff_T', wt, web, 0.028, name + '.long_stiff_' + (top ? 'top' : 'bottom'));
@@ -396,9 +402,9 @@ var FLOATMESH = (function (I, B3) {
     var D = { top: deck(hh), bot: deck(-hh) };
     function atS(lines, k, s) { var l = lines[k], j = l.s.findIndex(function (x) { return abs(x - s) < 1e-9; }); if (j < 0) throw new Error('mesh: no deck node at ' + s); return l.n[j]; }
     /* the sides: the side line's stations by the rows, from the hub corner to where the side touches the outer column */
-    var allV = I.sideV(), shV = share(VP, allV), sides = {};
+    var allV = I.sideV(), shV = share(VP.slice(1, -1), allV), sides = {};   // onto the inner rows only, as on the decks
     [[U.length - 1, 1, '+'], [0, -1, '-']].forEach(function (q) {
-      var k = q[0], sg = q[1], u = sg * w, ss = D.top.lines ? null : null, sl = D.top[k].s, tag = name + '.shell_side' + q[2], grid = [];
+      var k = q[0], sg = q[1], u = sg * w, sl = D.top[k].s, tag = name + '.shell_side' + q[2], grid = [];
       if (sl.join() !== D.bot[k].s.join()) throw new Error('mesh: the two decks differ at the side');
       VP.forEach(function (v, iv) {
         grid.push(sl.map(function (s, i) {
@@ -410,7 +416,7 @@ var FLOATMESH = (function (I, B3) {
       for (var iv = 0; iv + 1 < VP.length; iv++) for (var i = 0; i + 1 < sl.length; i++) M.elem([grid[iv][i], grid[iv][i + 1], grid[iv + 1][i + 1], grid[iv + 1][i]], 0.028, tag, [0, -sg, 0]);
       var webDir = [0, sg, 0];
       VP.forEach(function (v, iv) {
-        var wt = 0; shV.forEach(function (list) { list.forEach(function (t) { if (t[0] === iv) wt += t[1]; }); });
+        var wt = 0; shV.forEach(function (list) { list.forEach(function (t) { if (t[0] + 1 === iv) wt += t[1]; }); });
         for (var i = 0; i + 1 < sl.length; i++) M.beam(grid[iv][i], grid[iv][i + 1], 'stiff_T', wt, webDir, 0.028, name + '.long_stiff_side' + q[2]);
       });
       sides[q[2]] = { grid: grid, s: sl };
@@ -430,8 +436,8 @@ var FLOATMESH = (function (I, B3) {
       if (kf + 1 === 6) {   // the bulkhead: the whole section, with its stiffeners on the deck lines
         var grid = VP.map(function (v, iv) { return U.map(function (u, k) { if (iv === 0) return botN[k]; if (iv === VP.length - 1) return topN[k]; if (k === 0) return sideAt(-1, s)[iv]; if (k === U.length - 1) return sideAt(1, s)[iv]; return S.node(P(s, u, v)); }); });
         for (var iv = 0; iv + 1 < VP.length; iv++) for (var k = 0; k + 1 < U.length; k++) M.elem([grid[iv][k], grid[iv][k + 1], grid[iv + 1][k + 1], grid[iv + 1][k]], 0.032, name + '.bulkhead', normS);
-        var shB = share(U, I.longU());
-        U.forEach(function (u, k2) { var wt = 0; shB.forEach(function (list) { list.forEach(function (t) { if (t[0] === k2) wt += t[1]; }); }); for (var iv2 = 0; iv2 + 1 < VP.length; iv2++) M.beam(grid[iv2][k2], grid[iv2 + 1][k2], 'stiff_T', wt, [-1, 0, 0], 0.032, name + '.bhd_stiff'); });
+        var shB = share(U.slice(1, -1), I.longU());
+        U.forEach(function (u, k2) { var wt = 0; shB.forEach(function (list) { list.forEach(function (t) { if (t[0] + 1 === k2) wt += t[1]; }); }); for (var iv2 = 0; iv2 + 1 < VP.length; iv2++) M.beam(grid[iv2][k2], grid[iv2 + 1][k2], 'stiff_T', wt, [-1, 0, 0], 0.032, name + '.bhd_stiff'); });
         return;
       }
       var tag = name + '.web', mapU = function (u) { return -a + (u + w) * 2 * a / (2 * w); }, mapV = function (v) { return -b + (v + hh) * 2 * b / (2 * hh); };
@@ -490,9 +496,10 @@ var FLOATMESH = (function (I, B3) {
     H.ang.forEach(function (ph) { inner.forEach(function (u) { if (abs(u) < R0 * Math.sin(PI / 3)) fixed0.push(ph + Math.asin(u / R0) / D2R); }); });
     var soft0 = []; if (loc) [60, 180, 300].forEach(function (a) { soft0.push(a + loc / R0 / D2R, a - loc / R0 / D2R); });
     G.TH0 = L.step === 1 ? I.centreAngles() : ring(R0, fixed0, soft0, h, 0.04, 0.4);
-    if (G.TH0.length % 2) {   // the core of the discs needs an even count: split the widest gap
-      var wi = 0, wg = 0; G.TH0.forEach(function (a, i) { var g = (i + 1 < G.TH0.length ? G.TH0[i + 1] : G.TH0[0] + 360) - a; if (g > wg) { wg = g; wi = i; } });
-      G.TH0.splice(wi + 1, 0, norm360(G.TH0[wi] + wg / 2));
+    if (G.TH0.length % 2) {   // the core of the discs needs an even count: split the widest gap in each third, so the three stay alike
+      var wi = 0, wg = 0; G.TH0.forEach(function (a, i) { var g = (i + 1 < G.TH0.length ? G.TH0[i + 1] : G.TH0[0] + 360) - a; if (a < 120 - 1e-9 && g > wg + 1e-9) { wg = g; wi = i; } });
+      var mid = G.TH0[wi] + wg / 2;
+      G.TH0 = G.TH0.concat([mid, mid + 120, mid + 240].map(norm360)).sort(function (p, q) { return p - q; });
     }
     G.spokes = spokes;
     var zs = I.sideV().map(function (v) { return H.pz + v; });
