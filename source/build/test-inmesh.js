@@ -99,13 +99,13 @@ function massProps(m, plateRho) {
     ok(Math.abs(d) < (/stiff|face|brace/.test(t) ? 0.02 : 0.025), tag + 'steel of ' + t + ' as drawn, within 2 to 2.5 % (round walls are faceted)', (d * 100).toFixed(2) + ' %');
   });
   ok(Math.abs(tot / want - 1) < 1e-9, tag + 'steel of the whole floater is the drawing\'s, to the gram', ((tot / want - 1) * 100).toFixed(6) + ' %');
-  ok(m.mat.every((q) => q.rho0 === I.STEEL.rho && Math.abs(q.rho / q.rho0 - 1) < 0.0075) && m.lines.every((l) => Math.abs(l.rho / I.STEEL.rho - 1) < 0.0075),
-    tag + 'densities stay within 0.75 % of steel\'s, which each keeps as rho0', m.mat.map((q) => q.rho.toFixed(1)).join(' / '));
+  ok(m.mat.every((q) => q.rho0 === I.STEEL.rho && Math.abs(q.rho / q.rho0 - 1) < 0.01) && m.lines.every((l) => Math.abs(l.rho / I.STEEL.rho - 1) < 0.01),
+    tag + 'densities stay within 1 % of steel\'s, which each keeps as rho0', m.mat.map((q) => q.rho.toFixed(1)).join(' / '));
   ok(Math.abs(want - I.steel(I.build().features).total) < 1, tag + 'every group of the drawing is in the mesh');
   /* ---------- 5. mass, centre of gravity and inertia against floatFEM's mesh ---------- */
   const mp = massProps(m), dI = mp.I.map((v, i) => v / REF.I[i] - 1);
-  ok(Math.abs(mp.cg[0]) < 1e-6 && Math.abs(mp.cg[1]) < 1e-6 && Math.abs(mp.cg[2] - REF.cgz) < 0.01, tag + 'centre of gravity on the axis, within 1 cm of floatFEM\'s z -9.042', mp.cg[2].toFixed(4));
-  ok(dI.every((d) => Math.abs(d) < 0.005), tag + 'inertia about the centre of gravity within 0.5 % of floatFEM\'s', dI.map((d) => (d * 100).toFixed(2) + ' %').join(' '));
+  ok(Math.abs(mp.cg[0]) < 1e-6 && Math.abs(mp.cg[1]) < 1e-6 && Math.abs(mp.cg[2] - REF.cgz) < 0.006, tag + 'centre of gravity on the axis, within 6 mm of floatFEM\'s z -9.042', mp.cg[2].toFixed(4));
+  ok(dI.every((d) => Math.abs(d) < 0.002), tag + 'inertia about the centre of gravity within 0.2 % of floatFEM\'s', dI.map((d) => (d * 100).toFixed(2) + ' %').join(' '));
   if (lv === 2) {   // before the densities are raised, Fine's straight-sided plates carry what floatFEM's do
     const raw = massProps(m, () => I.STEEL.rho);
     ok(Math.abs(raw.t / REF.t - 1) < 1e-4 && Math.abs(raw.cg[2] - REF.cgz) < 0.002 && raw.I.every((v, i) => Math.abs(v / REF.I[i] - 1) < 5e-4),

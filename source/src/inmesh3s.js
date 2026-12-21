@@ -573,7 +573,8 @@ var FLOATMESH = (function (I, B3) {
     for (var e = 0; e < ne; e++) {
       var n = [m.conn[4 * e], m.conn[4 * e + 1], m.conn[4 * e + 2], m.conn[4 * e + 3]], k = m.emat[e], tag = m.tags[m.etag[e]];
       has[k] += m.mat[k].t * m.mat[k].rho * (area3(P(n[0]), P(n[1]), P(n[2])) + (n[2] !== n[3] ? area3(P(n[0]), P(n[2]), P(n[3])) : 0));
-      if (!seen[tag]) { seen[tag] = 1; wants[k] += want(tag); }
+      if (seen[tag] === undefined) { seen[tag] = k; wants[k] += want(tag); }
+      else if (seen[tag] !== k) throw new Error('mesh: ' + tag + ' has two thicknesses, so its steel cannot be set by one');
     }
     m.mat.forEach(function (q, k) { if (has[k] > 0) q.rho *= wants[k] / has[k]; });
     var roles = {};
