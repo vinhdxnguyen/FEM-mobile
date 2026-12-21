@@ -22,6 +22,7 @@
   var AX = ['X', 'Y', 'Z'], UNIT = { F: 'MN', M: 'MN·m', q: 'kN/m', p: 'kPa' }, KIND = { F: 'Force', M: 'Moment', q: 'Line load', p: 'Pressure' }, RHO_AIR = 1.225;
   var TOPSIDE = 2254, DRAFT0 = 20;   // tower and turbine 1,263 t + 991 t (published); design draft 20 m
   var TOWER = 'c0:6', THRUST = 2.5, ARM = 135;
+  var NAME3 = '3D Floater [beam]';   // its name in every menu: the same floater as the plates and cells one, as beams
   var CASES = {
     thrust: { name: 'Thrust, afloat', supports: [['c0:0', 'water'], ['c1:0', 'water'], ['c2:0', 'water'], ['c3:0', 'water'], ['c1:2', 'hold']],
       loads: [{ key: TOWER, kind: 'F', axis: 0, val: THRUST }, { key: TOWER, kind: 'M', axis: 1, val: Math.round(THRUST * ARM) }], gravity: false },
@@ -1088,7 +1089,7 @@
     $('w3Wave').textContent = 'Wavelength ' + f3(a.L) + ' m, steepness H/L 1/' + Math.round(a.L / W.H) + '.' + (W.H / a.L > 1 / 7 ? ' A wave this steep would break; linear wave theory does not hold for it.' : '') + (sb > zw ? ' At this draft the struts are above the still waterline, so they get no wave force.' : '');
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
-  function closeSheets() { $('backdrop').hidden = true; $('model3').hidden = true; $('details3').hidden = true; $('water3').hidden = true; if (paused) { paused = false; draw(); } }
+  function closeSheets() { $('backdrop').hidden = true; $('model3').hidden = true; $('details3').hidden = true; $('water3').hidden = true; if ($('cases3')) $('cases3').hidden = true; if (paused) { paused = false; draw(); } }
   function sig3(v) { return String(+v.toPrecision(3)); }
   function massLine() {
     var m = FEM3.steelMass(M) / 1000;
@@ -1263,9 +1264,9 @@
       '<button data-m3="view">' + ICON.view + '<span>View</span></button><button data-m3="select">' + ICON.select + '<span>Select</span></button><button data-m3="support">' + ICON.support + '<span>Support</span></button><button data-m3="load">' + ICON.load + '<span>Load</span></button>' +
       '<button data-m3="erase">' + ICON.erase + '<span>Erase</span></button><button id="b3Solve">' + ICON.solve + '<span>Solve</span></button><button id="b3Modes">' + ICON.modes + '<span>Modes</span></button></nav>');
     var P = ' <span class="tag3">published</span>', A = ' <span class="tag3 a">assumed</span>';
-    add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>3D floater</h2><button class="btn" data-x3>Done</button></div>' +
+    add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>' + NAME3 + '</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
-      '<h3>Examples</h3><div class="btnrow" id="ex3List">' + ex2Html() + '<button class="btn cur" aria-current="true" data-x3>3D floater</button></div>' +
+      '<h3>Beams</h3><div class="btnrow" id="ex3List"><button class="btn cur" aria-current="true" data-x3>' + NAME3 + '</button>' + ex2Html() + '</div>' +
       '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
       '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a sideways hold at the fairlead level of column 1. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
       '<h3>Members and what is inside them</h3>' +
@@ -1328,7 +1329,12 @@
       '<p>It leaves out how the hull changes the wave (diffraction and radiation), drag on the columns and pontoons, the wave above the still waterline, the mooring, and the motions of the floater in waves. Take the wave loads as a first look, not a design load.</p></div>' +
       '<div id="details3" class="sheet" hidden><div class="head"><h2 id="det3Title">Results</h2><button class="btn" data-x3>Done</button></div><div id="det3Body"></div></div>');
     var exRow = document.querySelector('#menu .btnrow');
-    if (exRow) add(exRow, '<button class="btn" id="b3Ex">3D floater</button>');
+    if (exRow) add(exRow, '<button class="btn" id="b3Ex">' + NAME3 + '</button>', exRow.firstChild);   // first among the beams
+    /* picked from a menu, the floater asks next for the case to start with: one of the ready-made ones, or none */
+    add(document.body, '<div id="cases3" class="sheet" hidden><div class="head"><h2>' + NAME3 + '</h2><button class="btn" data-x3>Done</button></div>' +
+      '<p>Start with a ready-made case of supports and loads, or with none and add your own.</p><div class="btnrow">' +
+      '<button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
+      '<p>Each is explained under Ready-made cases in the menu, where you can change it later.</p></div>');
     cv = $('cv3'); rctx = cv.getContext('2d'); ov = $('ov3'); ctx = ov.getContext('2d');
   }
   /* a second tap within a few seconds confirms a step that throws work away */
@@ -1356,7 +1362,7 @@
     ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
     $('b3Open').addEventListener('click', open);
     $('b3Back').addEventListener('click', close);
-    if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { $('backdrop').click(); open(); });
+    if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { $('backdrop').click(); open(); askCase(); });
     $('b3Fit').addEventListener('click', function () { cam.az = AZ0; cam.el = EL0; fitView(); draw(); saveSoon(); });
     $('b3Menu').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
     $('b3Cases').addEventListener('click', function () {   // this chip goes straight to the cases, past the list of examples
@@ -1523,11 +1529,13 @@
     if (refit) fitView();
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
+  /* the next step after the floater is picked from a menu: which case to start with */
+  function askCase() { if (ui.on && $('cases3')) openSheet('cases3'); }
   function open() {
     if (window.FEMSketchS && window.FEMSketchS.ui.on) window.FEMSketchS.close();
     if (ui.on) return;
     ui.on = true; $('app').classList.add('m3d');
-    var b = document.querySelector('#top .brand'); if (b) { brand0 = b.textContent; b.textContent = '3D floater'; }
+    var b = document.querySelector('#top .brand'); if (b) { brand0 = b.textContent; b.textContent = NAME3; }
     S.open = true; save(); sync(); resize(); draw();
     resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
   }
@@ -1548,6 +1556,6 @@
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { if (window.console) console.error(err); }
-  window.FEMSketch3D = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, solve: solve, setMode: setMode, tap: tap, fit: fitView, draw: frame, runModes: runModes,
+  window.FEMSketch3D = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, askCase: askCase, solve: solve, setMode: setMode, tap: tap, fit: fitView, draw: frame, runModes: runModes,
     model: function () { return M; }, skin: function () { return SK; }, setClip: function (c) { for (var k in c) if (has(S.clip, k)) S.clip[k] = c[k]; setClip(); sync(); }, clipValues: function () { return C; }, box: function () { return BB; }, MATS: MATS, EXAMPLE: EXAMPLE, screen: function (v) { return [sx(v), sy(v)]; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, FEM3: FEM3, tints: function () { return T; } };
 })();

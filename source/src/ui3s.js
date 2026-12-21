@@ -1505,7 +1505,7 @@
   }
   function syncSheet() {
     var h = '';
-    FEMSX.LIST.forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
+    listed().forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
     $('exSList').innerHTML = h;
     $('exSSub').textContent = EX.sub + '. ' + EX.text;
     each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
@@ -1649,6 +1649,8 @@
       '<span class="selC hint"></span><button class="chip selClr">Clear selection</button>';
   }
   function vecRow(id, pre) { return '<div id="' + id + '" class="crow" hidden><span class="hint" id="' + pre + 'Lbl">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="' + pre + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="' + pre + 'Comp"></span></div>'; }
+  /* the examples in the order the menus show them: the floater and the turbine on it first, then the rest as built */
+  function listed() { var first = ['hull', 'turbine'], L = FEMSX.LIST; return first.map(function (id) { return L.filter(function (x) { return x.id === id; })[0]; }).filter(Boolean).concat(L.filter(function (x) { return first.indexOf(x.id) < 0; })); }
   function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + esc(b.getAttribute('data-ex')) + '">' + esc(b.textContent) + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
@@ -1691,7 +1693,7 @@
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
     add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
       '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
-      '<h3>Examples</h3><div class="btnrow" id="exS2">' + ex2Html() + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D floater</button>' : '') + '</div>' +
+      '<h3>Beams</h3><div class="btnrow" id="exS2">' + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D Floater [beam]</button>' : '') + ex2Html() + '</div>' +
       '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
       '<div id="partsS" hidden></div>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
@@ -1704,19 +1706,19 @@
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) {
       var h = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
-      FEMSX.LIST.forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      listed().forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
       add(exRow.parentNode, h + '</div>', exRow.nextSibling);
     }
     var m3 = $('model3'), row3 = m3 && (m3.querySelector('#ex3List') || m3.querySelector('.btnrow'));   // the floater's sheet lists the eight as well
     if (row3) {
       var h3 = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
-      FEMSX.LIST.forEach(function (x) { h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
+      listed().forEach(function (x) { h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
       add(m3, h3 + '</div>', row3.nextSibling);
     }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
   function pickExample(id) {
-    if (id === 'floater') { close(); if (window.FEMSketch3D) window.FEMSketch3D.open(); return; }
+    if (id === 'floater') { close(); if (window.FEMSketch3D) { window.FEMSketch3D.open(); if (window.FEMSketch3D.askCase) window.FEMSketch3D.askCase(); } return; }
     if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;

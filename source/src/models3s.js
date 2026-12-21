@@ -971,7 +971,7 @@ var FEMSX = (function (F, H) {
   }, { opts: [{ key: 'tower', label: 'Tower', choices: [['beam', 'Beam'], ['solid', 'Solid cells']] }, { key: 'floater', label: 'Floater', choices: [['beam', 'Beam'], ['plates', 'Plates'], ['solid', 'Solid cells'], ['none', 'None']] }], parts: [['Blades', 'Plates'], ['Hub', 'Solid cells'], ['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
 
   /* The floater alone: the hull the wind turbine stands on, by itself on its water and mooring springs, as beams, plates or solid cells */
-  add('hull', 'Floater hull', 'shell', 'A semi-submersible hull of four columns and three pontoons on water and mooring springs, as beams, plates or solid cells', function (level, opt) {
+  add('hull', '3D Floater [cell/plate]', 'shell', 'A semi-submersible hull of four columns and three pontoons on water and mooring springs, as beams, plates or solid cells', function (level, opt) {
     var plates = opt.hull === 'plates', cells = opt.hull === 'solid', GEO = B3.GEO, M = new Mesh('shell'), i;
     var fl = B3.floater({ nPon: [3, 5, 8][level], nStrut: [2, 4, 6][level] }), nu = fl.E / (2 * fl.G) - 1, sconn = [], sblocks = [], skin = null;
     var mats = [{ name: 'Floater wall', t: AFLOAT.wall, E: fl.E, nu: nu, rho: fl.rho }];

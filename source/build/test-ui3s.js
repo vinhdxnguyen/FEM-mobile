@@ -351,6 +351,8 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#roof' }); await t.wait(10);
   t.click('#bSMenu'); t.click('#exS2 [data-exs="floater"]');
   ok(!t.ui().on && t.win.FEMSketch3D.ui.on && t.hidden('modelS') && t.shown('#tools3') && !t.shown('#toolsS'), 'the floater opens from the example sheet');
+  ok(!t.hidden('cases3') && sel(t, '#cases3 [data-c3]').length === 4, 'and asks next which ready-made case to start with');
+  t.click('#cases3 [data-x3]'); ok(t.hidden('cases3') && t.hidden('backdrop'), 'Done there keeps the case it had');
   ok(sel(t, '#model3 [data-exo]').length === 13 && sel(t, '#model3 [data-ex2]').length === 4, 'the floater sheet lists the thirteen examples and the 2D ones');
   t.click('#b3Menu'); t.click('#model3 [data-exo="roof"]');
   ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'and an example picked there opens');
@@ -361,7 +363,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   // every menu offers the same full list of examples, and each one opens on its own screen
   const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
   const allEx = labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]');
-  ok(allEx.split('|').length === 18 && /^Cantilever\|Portal frame\|Ring\|Pile in waves\|3D floater\|Square plate\|/.test(allEx), 'the 2D menu lists all eighteen examples: ' + allEx);
+  ok(allEx.split('|').length === 18 && /^3D Floater \[beam\]\|Cantilever\|Portal frame\|Ring\|Pile in waves\|3D Floater \[cell\/plate\]\|Wind turbine\|Square plate\|/.test(allEx), 'the 2D menu lists all eighteen examples: ' + allEx);
   ok(labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]') === allEx, 'the floater menu lists the same thirteen: ' + labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]'));
   t.click('#bMenu'); t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');
   ok(labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]') === allEx, 'the plates, shells and solids menu lists the same thirteen: ' + labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]'));
@@ -370,7 +372,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(two2().prims.length === 3 && two2().supports.length === 2 && two2().dloads.length === 1 && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the portal frame there');
   ok(/Example loaded/.test(t.doc.getElementById('toastText').textContent) && !t.hidden('toast') && /"open":false/.test(t.win.localStorage.getItem(KEY)), 'with the 2D message, and the examples screen saved as closed');
   t.click('#bUndo'); ok(two2().prims.length === 1 && two2().supports.length === 1, 'Undo brings back the sketch that was there');
-  t.click('#bMenu'); t.click('#b3Ex'); await t.wait(60); t.click('#b3Menu');
+  t.click('#bMenu'); t.click('#b3Ex'); await t.wait(60); t.click('#cases3 [data-x3]'); t.click('#b3Menu');
   ok(F3.ui.on && !t.hidden('model3') && sel(t, '#ex3List .cur').length === 1, 'the floater menu marks the floater as the present example');
   t.click('#ex3List .cur'); ok(F3.ui.on && t.hidden('model3') && t.hidden('backdrop'), 'picking the present example only closes the menu');
   t.click('#b3Menu'); t.click('#model3 [data-ex2="ring"]'); await t.wait(30);

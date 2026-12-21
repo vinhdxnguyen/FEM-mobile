@@ -19,11 +19,11 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A the 2D app starts as before', !!t.win.FEMSketch && !t.doc.getElementById('app').classList.contains('m3d'));
   ok('A 3D button in the header', t.shown('#b3Open') && !t.shown('#tools3') && !t.shown('#opts3') && !t.shown('#b3Back'));
   ok('A 3D floater in the menu examples', !!t.doc.querySelector('#menu .btnrow #b3Ex'));
-  ok('A the floater sheet offers the four 2D examples', t.doc.querySelectorAll('#model3 #ex3List [data-ex2]').length === 4 && t.doc.querySelector('#model3 #ex3List .cur').textContent === '3D floater');
+  ok('A the floater sheet offers the four 2D examples', t.doc.querySelectorAll('#model3 #ex3List [data-ex2]').length === 4 && t.doc.querySelector('#model3 #ex3List .cur').textContent === '3D Floater [beam]');
   t.click('#b3Open'); await t.wait(120);
   ok('A 3D screen is open', t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools3') && t.shown('#opts3') && t.shown('#cv3'));
   ok('A 2D controls are hidden', !t.shown('#tools') && !t.shown('#opts') && !t.shown('#bUndo') && !t.shown('#b3Open'));
-  ok('A title says 3D floater', t.doc.querySelector('#top .brand').textContent === '3D floater');
+  ok('A title says 3D floater', t.doc.querySelector('#top .brand').textContent === '3D Floater [beam]');
   ok('A thrust case is loaded', t.S().supports.length === 5 && t.S().loads.length === 2 && !t.S().gravity);
   const M = t.api().model();
   ok('A model has ten members', M.members.length === 10 && M.nodes.length === 49 && M.elems.length === 51);
@@ -223,11 +223,12 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   const saved2d = t.win.localStorage.getItem('femmobile.v1');
   t.click('#b3Back'); await t.wait(40);
   ok('G back in the 2D sketch', !t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools') && !t.shown('#tools3') && t.shown('#b3Open'));
-  ok('G title is back', t.doc.querySelector('#top .brand').textContent !== '3D floater');
+  ok('G title is back', t.doc.querySelector('#top .brand').textContent !== '3D Floater [beam]');
   ok('G the 2D drawing is untouched', t.win.localStorage.getItem('femmobile.v1') === saved2d);
   t.click('#bMenu'); ok('G 2D menu opens', !t.hidden('menu'));
   t.click('#b3Ex'); await t.wait(60);
-  ok('G menu entry opens the floater and closes the menu', t.doc.getElementById('app').classList.contains('m3d') && t.hidden('menu') && t.hidden('backdrop'));
+  ok('G menu entry opens the floater, closes the menu and asks which case to start with', t.doc.getElementById('app').classList.contains('m3d') && t.hidden('menu') && !t.hidden('cases3') && !t.hidden('backdrop') && t.doc.querySelectorAll('#cases3 [data-c3]').length === 4 && t.doc.querySelector('#cases3 h2').textContent === '3D Floater [beam]');
+  t.click('#cases3 [data-x3]'); ok('G Done there keeps the case it had', t.hidden('cases3') && t.hidden('backdrop'));
   const store = { 'femmobile3d.v1': t.win.localStorage.getItem('femmobile3d.v1') };
   ok('G state is saved', /"open":true/.test(store['femmobile3d.v1']) && /"mesh":true/.test(store['femmobile3d.v1']));
   ok('G no errors', t.errors.length === 0, t.errors);
@@ -235,6 +236,11 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
 
   t = open(O({ storage: store })); await t.wait(120);
   ok('G reopens in 3D with the saved case', t.doc.getElementById('app').classList.contains('m3d') && t.S().supports.length === 4 && t.S().gravity === true && t.S().mesh === true);
+  t.win.FEMSketch3D.askCase(); ok('G the question of the case to start with has the four ready-made cases', !t.hidden('cases3') && t.doc.querySelectorAll('#cases3 [data-c3]').length === 4);
+  t.click('#cases3 [data-c3="empty"]'); if (!t.hidden('cases3')) t.click('#cases3 [data-c3="empty"]');   // a set-up of its own asks for a second tap
+  ok('G a tap on No supports or loads starts with none and closes the question', t.hidden('cases3') && t.hidden('backdrop') && t.S().supports.length === 0 && t.S().loads.length === 0);
+  t.win.FEMSketch3D.askCase(); t.click('#cases3 [data-c3="thrust"]');
+  ok('G and a tap on Thrust, afloat sets that case up', t.hidden('cases3') && t.S().supports.length === 5 && t.S().loads.length === 2);
   ok('G no errors after reopening', t.errors.length === 0, t.errors);
   t.close();
 

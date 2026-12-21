@@ -15,7 +15,7 @@ const topOf = (ex, U, d) => { const n = ex.hull.at['c1:6'], f = (ex.follow || []
 // ---------- 1. the example and its choice ----------
 {
   const it = X.LIST.filter((x) => x.id === 'hull')[0];
-  ok(it && it.title === 'Floater hull' && it.kind === 'shell' && it.opts.length === 1 && it.opts[0].key === 'hull' && it.opts[0].choices.map((c) => c[0]).join() === 'plates,beam,solid', 'the hull is in the list, with a choice for its columns and pontoons');
+  ok(it && it.title === '3D Floater [cell/plate]' && it.kind === 'shell' && it.opts.length === 1 && it.opts[0].key === 'hull' && it.opts[0].choices.map((c) => c[0]).join() === 'plates,beam,solid', 'the hull is in the list, with a choice for its columns and pontoons');
   ok(X.build('hull', 0).opt.hull === 'plates' && X.build('hull', 0, { hull: 'beam' }).opt.hull === 'beam' && X.build('hull', 0, { hull: 'none' }).opt.hull === 'plates', 'it opens on plates, and a choice it does not know falls back to them');
   ok(!X.LIST.some((x) => x.id === 'floater'), 'its link is #hull, so the link #floater stays with the 3D floater screen');
 }
@@ -238,7 +238,7 @@ const modes = {}, drops = {};
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
   const parts = (t) => t.doc.getElementById('partsS');
   let t = H.open({ hash: '#hull' }); await t.wait(10); t.frame();
-  ok(t.ex().id === 'hull' && t.ex().title === 'Floater hull' && t.ex().opt.hull === 'plates' && t.errors.length === 0, 'the page opens on the hull from its link, as plates', t.errors.join('|'));
+  ok(t.ex().id === 'hull' && t.ex().title === '3D Floater [cell/plate]' && t.ex().opt.hull === 'plates' && t.errors.length === 0, 'the page opens on the hull from its link, as plates', t.errors.join('|'));
   t.click('#bSExamples'); await t.wait(10);
   const rows = Array.from(parts(t).querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') ? r.querySelector('b').textContent : Array.from(r.querySelectorAll('button')).map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join('/')));
   ok(!parts(t).hidden && rows.join() === 'Struts:Beam,Ballast:Mass,Water and mooring:Springs,Columns and pontoons:Plates*/Beam/Solid cells', 'the list of parts names the struts, the ballast and the springs, and offers the hull three ways', rows.join());
