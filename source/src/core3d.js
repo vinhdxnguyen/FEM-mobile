@@ -650,7 +650,7 @@ var FEM3 = (function () {
       if (abs(z) / sec.h >= abs(y) / sec.b) tau = (z >= 0 ? -1 : 1) * q.Vy / sec.Asy + tT;   // deck or keel plate: the sideways shear
       else tau = (y >= 0 ? 1 : -1) * q.Vz / sec.Asz + tT;                                     // side plate: the up and down shear
     } else if (sec.kind === 'T') {   // y, z from the centroid; the flange is the part above the web
-      if (z > sec.hw - sec.yc + 1e-9) tau = q.Vy / sec.Asy + q.T * sec.tf / sec.J;
+      if (z > sec.hw - sec.yc + sec.tf / 4) tau = q.Vy / sec.Asy + q.T * sec.tf / sec.J;
       else tau = q.Vz / sec.Asz + q.T * sec.tw / sec.J;
     } else if (sec.kind === 'flat') {
       tau = 1.5 * q.Vy / sec.A + q.T * sec.t / sec.J;

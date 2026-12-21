@@ -107,22 +107,28 @@ var FEMS = (function () {
     return X;
   }
   var last = null;
-  /* a number for everything in a list of plain objects (the parts of a model), without writing it out as text */
+  /* Two 32-bit hashes of everything in a list of plain objects (the parts of a model), from the bits of every number, so that the
+     smallest change is seen without writing the list out as text. */
+  var HF = new Float64Array(1), HU = new Uint32Array(HF.buffer);
+  function hashWord(h, w) { h[0] = Math.imul(h[0] ^ w, 0x01000193) >>> 0; h[1] = Math.imul(h[1] ^ w, 0x5bd1e995) >>> 0; h[1] = (h[1] ^ (h[1] >>> 15)) >>> 0; }
   function hashOf(v, h) {
-    if (typeof v === 'number') return (h * 31 + (isFinite(v) ? v * 1e6 : 7) + 3) % 1e15;
-    if (typeof v === 'string') { for (var i = 0; i < v.length; i++) h = (h * 37 + v.charCodeAt(i)) % 1e15; return (h * 41 + 5) % 1e15; }
-    if (typeof v === 'boolean') return (h * 43 + (v ? 2 : 1)) % 1e15;
-    if (v === null || v === undefined) return (h * 47 + 9) % 1e15;
-    if (Array.isArray(v) || ArrayBuffer.isView(v)) { for (var j = 0; j < v.length; j++) h = hashOf(v[j], h); return (h * 53 + v.length) % 1e15; }
-    for (var k in v) { h = hashOf(k, h); h = hashOf(v[k], h); }
-    return (h * 59 + 11) % 1e15;
+    if (typeof v === 'number') { HF[0] = v; hashWord(h, 1); hashWord(h, HU[0]); hashWord(h, HU[1]); return h; }
+    if (typeof v === 'string') { hashWord(h, 2); for (var i = 0; i < v.length; i++) hashWord(h, v.charCodeAt(i)); hashWord(h, v.length); return h; }
+    if (typeof v === 'boolean') { hashWord(h, v ? 3 : 4); return h; }
+    if (v === null || v === undefined) { hashWord(h, 5); return h; }
+    if (Array.isArray(v) || ArrayBuffer.isView(v)) { hashWord(h, 6); for (var j = 0; j < v.length; j++) hashOf(v[j], h); hashWord(h, v.length); return h; }
+    hashWord(h, 7);
+    for (var k in v) { hashOf(k, h); hashOf(v[k], h); }
+    hashWord(h, 8);
+    return h;
   }
+  function hashText(v) { var h = hashOf(v, [0x811c9dc5, 0x9747b28c]); return h[0].toString(36) + '.' + h[1].toString(36); }
   function signature(model) {
     var s = model.kind + '|' + model.kd + '|', i, h = 0, X = model.X, c = model.conn;
     for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
     for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
     if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
-    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashOf(model.lines, 1) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashOf(model.points, 1) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '');
+    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashText(model.lines) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashText(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '');
   }
   function makeModel(model) {
     var D = dims(model), mats = [], h;
@@ -262,12 +268,18 @@ var FEMS = (function () {
     var D = dims(model), X = model.X;
     if (!l || !(l.a >= 0 && l.a < D.nn && l.b >= 0 && l.b < D.nn) || l.a % 1 || l.b % 1 || l.a === l.b) return 'its two ends must be two nodes of the model';
     var L = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]);
+    if (l.off !== undefined && l.kind !== 'beam') return 'only a beam can be set off its nodes';
     if (l.kind === 'spring') return l.k > 0 && isFinite(l.k) ? null : 'a spring needs a stiffness above zero';
     if (!(L > 0)) return 'its two ends sit in one place';
     if (l.kind === 'rod') return l.E > 0 && l.A > 0 && isFinite(l.E * l.A) ? null : 'a rod needs a material and an area';
     if (l.kind !== 'beam' && l.kind !== 'link') return 'it is not a beam, a rod, a spring or a link';
     if (D.nd !== 6) return 'a beam or a stiff link needs nodes that can turn: on a solid, use a rod or a spring';
-    if (l.off !== undefined && !(l.off && l.off.length === 3 && isFinite(l.off[0] + l.off[1] + l.off[2]))) return 'the offset of a beam is three numbers';
+    if (l.off !== undefined) {
+      if (!(l.off && l.off.length === 3 && isFinite(l.off[0] + l.off[1] + l.off[2]))) return 'the offset of a beam is three numbers';
+      /* a stiffener stands on its plate: its axis is out along its web, which is its own up (local z) */
+      var sk = l.sec && l.sec.kind, Rz = beams().rotOf([(X[3 * l.b] - X[3 * l.a]) / L, (X[3 * l.b + 1] - X[3 * l.a + 1]) / L, (X[3 * l.b + 2] - X[3 * l.a + 2]) / L], l.up || [0, 0, 1]);
+      if ((sk === 'T' || sk === 'flat') && !(l.off[0] * Rz[6] + l.off[1] * Rz[7] + l.off[2] * Rz[8] > 0)) return 'a stiffener is set off along its web, the way its up points';
+    }
     if (l.kind === 'link') return l.k === undefined || (l.k > 0 && isFinite(l.k)) ? null : 'a link needs a stiffness above zero';
     var s = l.sec;
     return s && l.E > 0 && s.A > 0 && s.Iy > 0 && s.Iz > 0 && s.J > 0 && isFinite(l.E * s.A * s.Iy * s.Iz * s.J) ? null : 'a beam needs a material and a section';
@@ -276,7 +288,7 @@ var FEMS = (function () {
      Beams and links also keep kl (the 12 by 12 in their own axes) and B (own end values = B times the nodes' values).
      A beam or a rod with a density also gives M, its mass in the layout of K; springs and links weigh nothing.
      ref: what linkRef gives for this model, when the caller has it already. */
-  function linePart(model, l, ref) {
+  function linePart(model, l, ref, noMass) {
     var why = lineFault(model, l); if (why) throw new Error('line part: ' + why);
     var D = dims(model), nd = D.nd, nx = 2 * nd, X = model.X, K = new Float64Array(nx * nx), i, j;
     var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]);
@@ -288,7 +300,7 @@ var FEMS = (function () {
         K[i * nx + j] = v; K[(nd + i) * nx + nd + j] = v; K[i * nx + nd + j] = -v; K[(nd + i) * nx + j] = -v;
       }
       out.k = k;
-      if (l.kind === 'rod' && l.rho > 0) {   // its mass moves with the straight line between its ends, in all three directions
+      if (l.kind === 'rod' && l.rho > 0 && !noMass) {   // its mass moves with the straight line between its ends, in all three directions
         var mt = Number(l.rho) * Number(l.A) * L, M = out.M = new Float64Array(nx * nx);
         for (i = 0; i < 3; i++) { M[i * nx + i] = mt / 3; M[(nd + i) * nx + nd + i] = mt / 3; M[i * nx + nd + i] = mt / 6; M[(nd + i) * nx + i] = mt / 6; }
       }
@@ -298,7 +310,7 @@ var FEMS = (function () {
     out.R = R; out.B = B3.elemB(R, Z, Z);
     if (l.kind === 'beam') {
       var kb = B3.kLocal(L, Number(l.E), l.G !== undefined ? Number(l.G) : Number(l.E) / (2 * (1 + (l.nu === undefined ? 0.3 : Number(l.nu)))), l.sec); kl = kb.k;
-      if (l.rho > 0) out.M = B3.btab(out.B, B3.mLocal(L, Number(l.rho), l.sec, kb.py, kb.pz));
+      if (l.rho > 0 && !noMass) out.M = B3.btab(out.B, B3.mLocal(L, Number(l.rho), l.sec, kb.py, kb.pz));
     } else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }).k; out.k = kk; }
     out.kl = kl;
     K.set(B3.btab(out.B, kl));
@@ -310,7 +322,7 @@ var FEMS = (function () {
   function lineForces(model, U) {
     var nd = dims(model).nd, out = [], ref = nLines(model) ? linkRef(model) : 1;
     for (var e = 0; e < nLines(model); e++) {
-      var q = linePart(model, model.lines[e], ref), i, j, s;
+      var q = linePart(model, model.lines[e], ref, true), i, j, s;
       if (!q.kl) {
         var ext = 0;
         if (q.ax) for (i = 0; i < 3; i++) ext += q.ax[i] * (U[nd * q.b + i] - U[nd * q.a + i]);
@@ -704,7 +716,8 @@ var FEMS = (function () {
     for (var e = 0; e < nLines(model); e++) {
       var l = model.lines[e], A = l.kind === 'beam' ? l.sec.A : l.kind === 'rod' ? Number(l.A) : 0, rho = Number(l.rho) || 0;
       if (!(A * rho > 0) || lineFault(model, l)) continue;
-      var q = linePart(model, l), w = [rho * A * g[0], rho * A * g[1], rho * A * g[2]], d;
+      var X = model.X, dl = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], Ll = Math.hypot(dl[0], dl[1], dl[2]);
+      var q = { L: Ll, ax: [dl[0] / Ll, dl[1] / Ll, dl[2] / Ll] }, w = [rho * A * g[0], rho * A * g[1], rho * A * g[2]], d;
       mass += rho * A * q.L;
       for (d = 0; d < 3; d++) { F[nd * l.a + d] += w[d] * q.L / 2; F[nd * l.b + d] += w[d] * q.L / 2; }
       if (l.kind === 'beam') { var m = cross(q.ax, w); for (d = 0; d < 3; d++) { F[6 * l.a + 3 + d] += m[d] * q.L * q.L / 12; F[6 * l.b + 3 + d] -= m[d] * q.L * q.L / 12; } }

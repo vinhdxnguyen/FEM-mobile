@@ -121,7 +121,21 @@ function tipMove(s, r, dir) { let w = 0; for (let j = 0; j <= s.ny; j++) w += r.
   }
 }
 
-// ---------- 6. a model of many parts: the signature is quick, and sees a changed offset ----------
+// ---------- 6. offsets that cannot be right, and the stress at the top of a web ----------
+{
+  const X = row([0, 0, 0], [2, 0, 0], 1), sec = B.tee(0.3, 0.012, 0.1, 0.016), m = { kind: 'shell', X: X, conn: new Int32Array(0), mat: [{ E: E, nu: NU, t: 0.01, rho: RHO }], lines: [] };
+  const good = { kind: 'beam', a: 0, b: 1, sec: sec, E: E, nu: NU, up: [0, 0, 1], off: [0, 0, 0.21] };
+  ok(F.lineFault(m, good) === null, 'a T set off along its up is fine');
+  ok(F.lineFault(m, Object.assign({}, good, { off: [0, 0, -0.21] })) !== null, 'a T set off against its up is refused: it would be drawn off its plate');
+  ok(F.lineFault(m, Object.assign({}, good, { up: [0, 0, -1], off: [0, 0, -0.21] })) === null, 'a T hanging down, set off downwards, is fine');
+  ok(F.lineFault(m, { kind: 'link', a: 0, b: 1, off: [0, 0, 1] }) !== null && F.lineFault(m, { kind: 'spring', a: 0, b: 1, k: 1, off: [0, 0, 1] }) !== null, 'only a beam takes an offset');
+  const top = B.wallStress(sec, { N: 0, Vy: 0, Vz: 1000, T: 0, My: 0, Mz: 0 }, 0, Math.fround(sec.hw - sec.yc));
+  near(top[1], 1000 / sec.Asz, 1e-9, 'the top of the web (as the drawing stores it) carries the web\'s shear');
+  const fl = B.wallStress(sec, { N: 0, Vy: 1000, Vz: 0, T: 0, My: 0, Mz: 0 }, Math.fround(sec.bf / 2), Math.fround(sec.hw - sec.yc + sec.tf / 2));
+  near(fl[1], 1000 / sec.Asy, 1e-9, 'the flange carries the sideways shear');
+}
+
+// ---------- 7. a model of many parts: the signature is quick, and sees a changed offset ----------
 {
   const n = 20000, X = row([0, 0, 0], [n, 0, 0], n), sec = B.tee(0.3, 0.012, 0.1, 0.016), lines = [];
   for (let i = 0; i < n; i++) lines.push({ kind: 'beam', a: i, b: i + 1, sec: sec, E: E, nu: NU, rho: RHO, up: [0, 0, 1], off: [0, 0, 0.21] });
@@ -132,6 +146,12 @@ function tipMove(s, r, dir) { let w = 0; for (let j = 0; j <= s.ny; j++) w += r.
   ok(s1 !== s2 && s1 === s3, 'signature: it changes with an offset and comes back with it');
   ok(dt < 400, 'signature of 20,000 beams in well under a second', dt + ' ms');
   ok(s1.length < 400, 'signature: short, not the parts written out', s1.length);
+  /* the smallest change of a section is seen: sections are shared by many beams and their values are as small as 1e-7 */
+  const fp = B.flat(0.3, 0.02), m2 = { kind: 'shell', X: row([0, 0, 0], [1, 0, 0], 1), conn: new Int32Array(0), mat: [{ E: E, nu: NU, t: 0.01, rho: RHO }], lines: [{ kind: 'beam', a: 0, b: 1, sec: fp, E: E, nu: NU, up: [0, 0, 1], off: [0, 0, 0.01] }] };
+  const before = F.signature(m2); let seen = 0, tries = 0;
+  ['Iy', 'Iz', 'J', 'A', 'Asy'].forEach((k) => { [1.001, 1 + 1e-9, 2].forEach((x) => { const v = fp[k]; fp[k] = v * x; tries++; if (F.signature(m2) !== before) seen++; fp[k] = v; }); });
+  ok(seen === tries && F.signature(m2) === before, 'signature: sees a change of a section value as small as a part in a billion', seen + ' of ' + tries);
+  m2.points = [{ n: 0, m: 1000 }]; const p1 = F.signature(m2); m2.points[0].m = 1000.000001; ok(F.signature(m2) !== p1, 'signature: sees a point mass changed by a milligram');
 }
 
 console.log(pass + ' passed, ' + fail + ' failed');
