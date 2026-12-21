@@ -22,7 +22,7 @@ async function solve2(t) { t.click('#bSolve'); return until(() => t.ui().mode ==
   await t.wait(30);
   ok(t.errors.length === 0, 'page loads without errors: ' + t.errors.join(' | '));
   ok(!!t.win.FEMTime && !!t.win.FEMSea && !!t.win.FEMDyn, 'the new parts are in the page');
-  ok(/Water and waves/.test(t.text('menu')), 'the menu has the water section');
+  ok(/Water and waves/.test(t.text('params2')) && !/Water and waves/.test(t.text('menu')), 'Parameters has the water section');
   ok(t.doc.getElementById('swSea').checked === false && t.hidden('seaBox'), 'water is off at the start and its values are folded away');
   ok(!!t.doc.getElementById('bTime') && !!t.doc.getElementById('bSTime') && t.hidden('timeBar'), 'the In time buttons exist and the bar is hidden');
   ok(t.doc.querySelectorAll('#menu [data-ex]').length === 4, 'four sketch examples, the pile among them');
@@ -33,7 +33,7 @@ async function solve2(t) { t.click('#bSolve'); return until(() => t.ui().mode ==
   ok(!t.ui().result.sea, 'no water, no wave load in the result');
   t.click('#bDetails'); ok(!/Wave and current/.test(t.text('details')), 'and none in the details'); t.click('#backdrop');
   // switch the water on by hand
-  t.click('#bMenu');
+  t.click('#bParams');
   const sw = t.doc.getElementById('swSea'); sw.checked = true; sw.dispatchEvent(new t.win.Event('change', { bubbles: true }));
   ok(t.api().cfg.sea.on && !t.hidden('seaBox'), 'the switch turns water on and shows its values');
   ok(/The wave is [\d.]+ m long/.test(t.text('seaInfo')), 'the wave length is told: ' + t.text('seaInfo'));

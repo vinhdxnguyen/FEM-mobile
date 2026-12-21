@@ -182,10 +182,10 @@ function near(a, b, tol) { return Math.abs(a - b) <= tol; }
   // ---------- D. ask switch off: straightens at once ----------
   t = open();
   await t.wait(120);
-  t.click('#bMenu'); ok(!t.hidden('menu') && !t.hidden('backdrop'), 'menu opens');
+  t.click('#bMenu'); ok(!t.hidden('menu') && !t.hidden('backdrop') && !/Preset|Elastic modulus|Grid size/.test(t.text('menu')), 'menu opens, with the examples and no values'); t.click('#menu [data-close]'); t.click('#bParams'); ok(!t.hidden('params2') && !t.hidden('backdrop'), 'Parameters opens');
   ok(t.doc.getElementById('preset').options.length === 6 && t.doc.getElementById('preset').value === '0', 'presets listed', t.doc.getElementById('preset').value);
   const sw = t.doc.getElementById('swAsk'); sw.checked = false; sw.dispatchEvent(new t.win.Event('change', { bubbles: true }));
-  t.click('#menu [data-close]');
+  t.click('#params2 [data-close]');
   t.strokeWorld(wobble([[0, 0], [0.05, 2.96]], 0.05, 24));
   ok(t.hidden('fit') && t.S().prims.length === 1 && JSON.stringify(t.S().prims[0].pts) === '[[0,0],[0,3]]', 'with asking off the line is straightened at once', JSON.stringify(t.S().prims));
   ok(!t.hidden('toast') && !t.doc.getElementById('toastBtn').hidden && t.text('toastBtn') === 'Undo', 'toast offers undo');
@@ -238,20 +238,20 @@ function near(a, b, tol) { return Math.abs(a - b) <= tol; }
   const ring = 20e3 * Math.pow(1.5, 3) / (210e9 * 1943e-8);   // PR^3/EI
   ok(t.ui().result.maxDisp > 0 && isFinite(t.ui().result.maxDisp), 'ring result finite', t.ui().result.maxDisp);
   t.click('#bMenu'); t.click('[data-ex="cantilever"]');
-  t.click('#bMenu');
+  t.click('#bParams');
   const pre = t.doc.getElementById('preset'); pre.value = '3'; pre.dispatchEvent(new t.win.Event('change', { bubbles: true }));
   ok(t.api().cfg.E === 11 && t.api().cfg.A === 200 && t.api().cfg.I === 6667 && t.doc.getElementById('inE').value === '11', 'timber preset applied', JSON.stringify(t.api().cfg));
   t.setInput('inI', 13334, 'change');
   ok(t.api().cfg.I === 13334 && t.doc.getElementById('preset').value === '-1', 'custom section value');
   t.setInput('inE', -5, 'change');
   ok(t.api().cfg.E === 11 && t.doc.getElementById('inE').value === '11', 'bad E refused');
-  t.click('#menu [data-close]'); t.click('#bSolve');
+  t.click('#params2 [data-close]'); t.click('#bSolve');
   const timber = 10e3 * 64 / (3 * 11e9 * 13334e-8) * 1e3;
   ok(near(t.ui().result.maxDisp * 1e3, timber, 0.01), 'result follows the chosen material', t.ui().result.maxDisp * 1e3 + ' vs ' + timber);
-  t.click('#bMenu'); t.click('#bClear');
+  t.click('#bParams'); t.click('#bClear');
   ok(t.S().prims.length === 1 && /again/.test(t.text('bClear')), 'clear asks for a second tap');
   t.click('#bClear');
-  ok(t.S().prims.length === 0 && t.hidden('menu') && t.ui().mode === 'draw', 'clear empties the sketch');
+  ok(t.S().prims.length === 0 && t.hidden('params2') && t.ui().mode === 'draw', 'clear empties the sketch');
   t.click('#bUndo'); ok(t.S().prims.length === 1, 'clear can be undone');
   // Clear all on the Erase tool's row: same clearing, two taps, Undo brings everything back
   t.click('#bMenu'); t.click('[data-ex="portal"]');                  // lines, supports, a point load and a surface load
@@ -292,12 +292,12 @@ function near(a, b, tol) { return Math.abs(a - b) <= tol; }
   t.click('#bClearAll');
   ok(/nothing to clear/i.test(t.text('toastText')) && t.text('bClearAll') === 'Clear all' && t.ui().mode === 'erase' && t.doc.getElementById('bUndo').disabled === undoBefore, 'clear all on an empty sketch only says so', t.text('toastText'));
   t.click('#bUndo'); ok(JSON.stringify(t.S()) === full, 'still one Undo back to the full sketch');
-  t.click('#bMenu'); t.click('#bClear'); t.click('#bClear');
-  ok(t.S().prims.length === 0 && t.hidden('menu'), 'the menu button still clears');
+  t.click('#bParams'); t.click('#bClear'); t.click('#bClear');
+  ok(t.S().prims.length === 0 && t.hidden('params2'), 'the button in Parameters still clears');
   t.click('#bUndo'); t.click('#bUndo');                              // back to the single beam the next checks expect
   ok(t.S().prims.length === 1, 'back to the sketch before the portal');
   // grid size and snap chip
-  t.click('#bMenu'); const sg = t.doc.getElementById('selGrid'); sg.value = '0.25'; sg.dispatchEvent(new t.win.Event('change', { bubbles: true })); t.click('#menu [data-close]');
+  t.click('#bParams'); const sg = t.doc.getElementById('selGrid'); sg.value = '0.25'; sg.dispatchEvent(new t.win.Event('change', { bubbles: true })); t.click('#params2 [data-close]');
   ok(/0\.25 m/.test(t.text('tSnap')), 'grid chip shows the size', t.text('tSnap'));
   t.click('#tSnap'); ok(t.api().cfg.gridSnap === false && !t.doc.getElementById('tSnap').classList.contains('on'), 'snap chip toggles');
   ok(t.errors.length === 0, 'no errors in examples run', t.errors);
@@ -355,10 +355,10 @@ function near(a, b, tol) { return Math.abs(a - b) <= tol; }
   t.click('#bSolve');
   const d1 = t.ui().result.maxDisp, ssb = 10e3 * 64 / (48 * 210e9 * 1943e-8) * 1e3;
   ok(near(d1 * 1e3, ssb, 0.01), 'H simply supported beam matches PL3/48EI', d1 * 1e3 + ' vs ' + ssb);
-  t.click('#bMenu'); t.setInput('inI', 3886, 'change');
+  t.click('#bParams'); t.setInput('inI', 3886, 'change');
   ok(t.ui().mode === 'result' && near(t.ui().result.maxDisp, d1 / 2, 1e-9), 'H doubling I halves the shown result at once', t.ui().result.maxDisp + ' vs ' + d1 / 2);
   ok(t.ui().result.I === 3886, 'H the result remembers the section it used');
-  t.setInput('inI', 1943, 'change'); t.click('#menu [data-close]');
+  t.setInput('inI', 1943, 'change'); t.click('#params2 [data-close]');
   // a member drawn twice is not added twice
   t.click('#tools button[data-mode="draw"]');
   const n0 = t.S().prims.length;

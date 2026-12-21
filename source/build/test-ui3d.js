@@ -19,7 +19,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A the 2D app starts as before', !!t.win.FEMSketch && !t.doc.getElementById('app').classList.contains('m3d'));
   ok('A 3D button in the header', t.shown('#b3Open') && !t.shown('#tools3') && !t.shown('#opts3') && !t.shown('#b3Back'));
   ok('A 3D floater in the menu examples', !!t.doc.querySelector('#menu .btnrow #b3Ex'));
-  ok('A the floater sheet offers the four 2D examples', t.doc.querySelectorAll('#model3 #ex3List [data-ex2]').length === 4 && t.doc.querySelector('#model3 #ex3List .cur').textContent === '3D Floater [beam]');
+  ok('A the floater\'s Parameters holds no list of examples, the menu does', t.doc.querySelectorAll('#model3 [data-ex2], #model3 [data-exo], #model3 [data-ex]').length === 0 && t.doc.querySelector('#model3 .head h2').textContent === 'Parameters');
   t.click('#b3Open'); await t.wait(120);
   ok('A 3D screen is open', t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools3') && t.shown('#opts3') && t.shown('#cv3'));
   ok('A 2D controls are hidden', !t.shown('#tools') && !t.shown('#opts') && !t.shown('#bUndo') && !t.shown('#b3Open'));
@@ -103,7 +103,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('B result stays after turning', !!t.ui().result);
 
   // ---------- C. supports ----------
-  t.click('#b3Menu'); ok('C model sheet opens', !t.hidden('model3'));
+  t.click('#b3Params'); ok('C model sheet opens', !t.hidden('model3'));
   t.click('#model3 [data-c3="empty"]'); ok('C empty case', t.S().supports.length === 0 && t.S().loads.length === 0 && t.hidden('model3') && !t.ui().result);
   t.click('#b3Solve'); ok('C solve without supports is refused', t.ui().mode !== 'result' && /support/i.test(t.text('toast3')), t.text('toast3'));
   t.click('#tools3 [data-m3="support"]'); ok('C support row', !t.hidden('o3Support') && t.doc.querySelector('[data-s3="pin"]').classList.contains('on'));
@@ -150,14 +150,14 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('D no errors', t.errors.length === 0, t.errors);
 
   // ---------- E. the second case, and the values of the model ----------
-  t.click('#b3Menu'); t.click('#model3 [data-c3="blocks"]');
+  t.click('#b3Params'); t.click('#model3 [data-c3="blocks"]');
   ok('E keel block case', t.S().supports.length === 4 && t.S().gravity === true && t.S().loads.length === 0);
   t.click('#b3Solve'); ok('E solves', t.ui().mode === 'result' && t.ui().elastic === false);
   const W = t.api().FEM3.steelMass(t.api().model()) * 9.81;
   near('E blocks carry the steel weight', t.ui().result.sums.r[2], W, 1e-6); near('E steel weight 38.8 MN', W / 1e6, 38.83, 0.005);
   near('E no sideways reaction', Math.abs(t.ui().result.sums.r[0]) + Math.abs(t.ui().result.sums.r[1]), 0, 1);
   const sag0 = t.ui().maxNodeDisp;
-  t.click('#b3Menu');
+  t.click('#b3Params');
   const grpT = (g) => { t.click('#model3 [data-g3="' + g + '"]'); return t.doc.getElementById('in3T').value; };
   const setG = (g, id, v) => { t.click('#model3 [data-g3="' + g + '"]'); t.setInput(id, v, 'change'); };
   ok('E sheet opens on the centre column', t.ui().grp === 'cc' && t.doc.querySelector('#model3 [data-g3="cc"]').classList.contains('on') && t.hidden('f3Strut') && !t.hidden('in3Inside') && t.hidden('own3'));
@@ -171,7 +171,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.setInput('in3T', 0, 'change'); ok('E a zero wall is refused', t.S().opts.g.pon.t === 40 && t.doc.getElementById('in3T').value === '40' && /between 5 and 500/.test(t.text('toast3')), t.text('toast3'));
   t.click('#model3 [data-x3]'); t.click('#b3Solve');
   ok('E thinner wall sags more under its own weight per unit stiffness', t.ui().mode === 'result' && t.ui().maxNodeDisp > 0 && Math.abs(t.ui().maxNodeDisp / sag0 - 1) < 0.2);
-  t.click('#b3Menu'); setG('st', 'sel3Strut', 'off');
+  t.click('#b3Params'); setG('st', 'sel3Strut', 'off');
   ok('E struts can be left out', t.S().opts.strut === 'off' && t.api().model().members.length === 7 && t.S().supports.length === 4);
   t.click('#b3Reset'); ok('E starting values come back', t.S().opts.g.cc.t === 50 && t.S().opts.g.pon.t === 50 && t.S().opts.strut === 'beam' && t.api().model().members.length === 10 && t.doc.getElementById('sel3Strut').value === 'beam');
   t.click('#model3 [data-x3]');
@@ -300,21 +300,21 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('I a view set by hand is kept when the screen changes', t.cam().s === sZoom && t.cam().auto === false);
   t.click('#b3Fit'); near('I fit comes back to the portrait size', t.cam().s, sFit, 1e-6);
   // a line load goes on the member that is seen under the finger
-  t.click('#b3Menu'); t.click('#model3 [data-c3="empty"]');
+  t.click('#b3Params'); t.click('#model3 [data-c3="empty"]');
   t.click('#tools3 [data-m3="load"]'); t.click('[data-k3="q"]'); t.setInput('load3Val', 10); t.frame();
   const pc = t.nodeXY('c2:5'); t.tapScreen(pc[0] + 4 * t.cam().s, pc[1]);
   ok('I a tap on the side of a column, off its axis, picks that column', t.S().dloads.length === 1 && t.S().dloads[0].member === 'col2', JSON.stringify(t.S().dloads));
   t.frame(); const ps = t.nodeXY('s2:2'); t.tapScreen(ps[0] + 4, ps[1] + 4);
   ok('I a tap close to a thin strut picks the strut', t.S().dloads.length === 2 && t.S().dloads[1].member === 'strut2', JSON.stringify(t.S().dloads));
   // a ready-made case does not silently replace your own set-up
-  t.click('#b3Menu'); t.click('#model3 [data-c3="blocks"]');
+  t.click('#b3Params'); t.click('#model3 [data-c3="blocks"]');
   ok('I a case over your own set-up asks for a second tap', t.S().dloads.length === 2 && !t.hidden('model3') && /again/.test(t.doc.querySelector('#model3 [data-c3="blocks"]').textContent));
   t.click('#model3 [data-c3="blocks"]'); ok('I the second tap loads the case', t.S().dloads.length === 0 && t.S().supports.length === 4 && t.hidden('model3'));
   // loads on the struts go with the struts, and you are told
   t.click('#tools3 [data-m3="load"]'); t.click('[data-k3="F"]'); t.setInput('load3Val', 1); t.tapNode('s0:2');
   ok('I a force on a strut', t.S().loads.length === 1 && t.S().loads[0].key === 's0:2');
   t.click('#b3Solve'); ok('I solved before the change', t.ui().mode === 'result');
-  t.click('#b3Menu'); setG('st', 'sel3Strut', 'off');
+  t.click('#b3Params'); setG('st', 'sel3Strut', 'off');
   ok('I leaving the struts out removes that force and says so', t.S().loads.length === 0 && t.api().model().members.length === 7);
   ok('I and the result on screen is worked out again', t.ui().mode === 'result' && !!t.ui().result && t.ui().result.nElems < 51, t.text('toast3'));
   ok('I the toast says the strut force went', /removed/.test(t.text('toast3')), t.text('toast3'));
@@ -336,10 +336,10 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('I a new support leaves the modes of the free hull alone', t.ui().modes === md0 && t.ui().mode === 'support');
   t.click('#b3Modes'); ok('I modes come back at once', t.ui().mode === 'modes' && t.ui().modes === md0 && !t.ui().result);
   t.frame(); ok('I mode shape drawn after coming back', painted(t) > 0.12);
-  t.click('#b3Menu'); setG('st', 'in3T', 30); ok('I a new wall thickness drops the old modes', t.ui().modes === null && t.ui().mode === 'view');
+  t.click('#b3Params'); setG('st', 'in3T', 30); ok('I a new wall thickness drops the old modes', t.ui().modes === null && t.ui().mode === 'view');
   t.click('#b3Reset'); t.click('#model3 [data-x3]');
   // a clamp shows its fixing moments; a far too large load gives a warning
-  t.click('#b3Menu'); t.click('#model3 [data-c3="empty"]'); if (!t.hidden('model3')) t.click('#model3 [data-c3="empty"]');
+  t.click('#b3Params'); t.click('#model3 [data-c3="empty"]'); if (!t.hidden('model3')) t.click('#model3 [data-c3="empty"]');
   t.click('#tools3 [data-m3="support"]'); t.click('[data-s3="clamp"]'); t.tapNode('c0:0');
   t.click('#tools3 [data-m3="load"]'); t.click('[data-k3="F"]'); t.setInput('load3Val', 2); t.click('[data-d3="0+"]'); t.tapNode('c1:6');
   t.click('#b3Solve'); t.click('#b3Details');
@@ -432,7 +432,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.api().setClip({ pos: 500 }); ok('K the plane stays inside the hull', t.S().clip.pos === BB[0][1], t.S().clip.pos);
   t.click('[data-ca="1"]');
   // with stiffeners and bulkheads inside
-  t.click('#b3Menu'); t.click('#b3Example'); t.click('#model3 [data-x3]');
+  t.click('#b3Params'); t.click('#b3Example'); t.click('#model3 [data-x3]');
   const k5 = ids();
   ok('K with the example layout the section shows bulkheads and stiffeners', k5.bulk > 1000 && k5.stf > 500 && k5.ins > 2000 && t.hidden('h3Clip') && !!t.api().model().inner, JSON.stringify(k5));
   t.click('#t3Clip'); const k6 = ids();
@@ -461,7 +461,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('K a saved plane outside the hull is brought back in', t.S().clip.axis === 2 && t.S().clip.pos === 15 && t.S().clip.sgn === -1 && t.errors.length === 0, JSON.stringify(t.S().clip));
   t.close();
   t = open(O({ hash: '#floater', dark: true, w: 844, h: 300 })); await t.wait(120);
-  t.click('#t3Clip'); t.click('#b3Menu'); t.click('#b3Example'); t.click('#model3 [data-x3]');
+  t.click('#t3Clip'); t.click('#b3Params'); t.click('#b3Example'); t.click('#model3 [data-x3]');
   ok('K dark and turned on its side: drawn cut open, no errors', ids().bulk > 300 && t.errors.length === 0, t.errors);
   t.close();
 
@@ -476,7 +476,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   const by0 = t.ui().result.memberForces, tw0 = t.ui().result.U[6 * t.api().model().nodes.findIndex((n) => n.key === 'c0:6')], pon0 = by0[t.api().model().members.find((m) => m.key === 'pon0').id].M, col1 = by0[t.api().model().members.find((m) => m.key === 'col1').id].M;
   const sig0 = t.api().model().members.map((m) => t.ui().result.memberForces[m.id].sig / 1e6), strut0 = t.api().model().members.findIndex((m) => m.key === 'strut0');
   const m0 = massT(); near('L starting mass as before', m0, 3958.0, 1e-5);
-  t.click('#b3Menu');
+  t.click('#b3Params');
   ok('L four groups of members', t.doc.querySelectorAll('#model3 [data-g3]').length === 4 && Array.from(t.doc.querySelectorAll('#model3 [data-g3]')).map((b) => b.textContent).join('|') === 'Centre column|Outer columns|Pontoons|Struts');
   ok('L the section of the centre column is read out', /centre column: area 1\.56 m², second moment of area 19\.3 m⁴|centre column: area 1\.56 m²; second moment of area 19\.3 m⁴/.test(t.text('m3Sec')) && /Mass of the centre column: 429 t/.test(t.text('m3Sec')), t.text('m3Sec'));
   t.click('#model3 [data-g3="pon"]'); ok('L a pontoon has two second moments', /one pontoon: area 1\.94 m²/.test(t.text('m3Sec')) && /17\.8 m⁴ for bending up and down and 43 m⁴ sideways/.test(t.text('m3Sec')) && /617 t/.test(t.text('m3Sec')), t.text('m3Sec'));
@@ -504,18 +504,18 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   // the yield of the chosen material sets the warning
   t.click('#model3 [data-x3]'); t.click('#b3Solve');
   ok('L steel struts under the thrust stay below yield', sig0[strut0] > 20 && sig0[strut0] < 355 && !/yield/.test(t.text('toast3')), sig0[strut0] + ' ' + t.text('toast3'));
-  t.click('#b3Menu'); setG('st', 'sel3Mat', 'own');
+  t.click('#b3Params'); setG('st', 'sel3Mat', 'own');
   const res2 = t.ui().result; t.setInput('in3Fy', Math.floor(sig0[strut0]) - 5, 'change');
   ok('L a new yield strength is kept without a new solve', t.S().opts.g.st.fy === Math.floor(sig0[strut0]) - 5 && t.ui().result === res2);
   t.click('#model3 [data-x3]'); t.click('#b3Solve');
   ok('L a lower yield strength gives the warning with its own number', new RegExp('above the ' + (Math.floor(sig0[strut0]) - 5) + ' MPa yield of its material').test(t.text('toast3')) && /stress in strut 1 reaches/.test(t.text('toast3')), t.text('toast3'));
-  t.click('#b3Menu'); t.setInput('in3Rho', 50, 'change'); ok('L a density of 50 is refused', t.S().opts.g.st.rho === 7850 && /between 100 and 20,000/.test(t.text('toast3')), t.text('toast3'));
+  t.click('#b3Params'); t.setInput('in3Rho', 50, 'change'); ok('L a density of 50 is refused', t.S().opts.g.st.rho === 7850 && /between 100 and 20,000/.test(t.text('toast3')), t.text('toast3'));
   t.click('#b3Reset'); t.click('#model3 [data-x3]');
   // struts as bars
   t.click('#tools3 [data-m3="load"]'); t.click('[data-k3="F"]'); t.setInput('load3Val', 1); t.tapNode('s0:2');
   ok('L a force on a point along a strut', t.S().loads.some((q) => q.key === 's0:2'));
   const nL = t.S().loads.length;
-  t.click('#b3Menu'); setG('st', 'sel3Strut', 'bar');
+  t.click('#b3Params'); setG('st', 'sel3Strut', 'bar');
   ok('L struts as bars: one element each, pinned', t.S().opts.strut === 'bar' && t.api().model().members.length === 10 && t.api().model().elems.length === 42 && t.api().model().nodes.length === 40 && t.api().model().elems.filter((e) => e.bar).length === 3);
   ok('L the force along the strut goes, and you are told why', t.S().loads.length === nL - 1 && /a bar has no points along it/.test(t.text('toast3')), t.text('toast3'));
   t.click('#model3 [data-x3]'); t.click('#b3Solve');
@@ -529,7 +529,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   near('L and the float tilt is the same, to 0.1%', Math.hypot(t.ui().fit.r[0], t.ui().fit.r[1]), Math.hypot(fit0.r[0], fit0.r[1]), 1e-3);
   t.click('#b3Modes'); await t.wait(2200);
   ok('L modes with bars: twenty, none of the struts alone', t.ui().mode === 'modes' && t.ui().modes.list.length === 20 && t.ui().modes.list.filter((q) => q.local).length === 0 && t.errors.length === 0, t.ui().modes && t.ui().modes.list.length + ' ' + t.errors);
-  t.click('#b3Menu'); setG('st', 'sel3Strut', 'beam'); ok('L beams again', t.api().model().elems.length === 51 && t.ui().modes === null);
+  t.click('#b3Params'); setG('st', 'sel3Strut', 'beam'); ok('L beams again', t.api().model().elems.length === 51 && t.ui().modes === null);
   ok('L you are told the modes were closed', !t.hidden('toast3') && /modes were for the old values/.test(t.text('toast3')) && t.ui().mode === 'view', t.text('toast3'));
   // the example layout
   t.click('#b3Example');
@@ -551,7 +551,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.close();
   // the sheet on a narrow phone opens without errors (jsdom has no layout, so widths are not checked here)
   t = open(O({ hash: '#floater', w: 320, h: 500 })); await t.wait(120);
-  t.click('#b3Menu'); setG('st', 'sel3Mat', 'own');
+  t.click('#b3Params'); setG('st', 'sel3Mat', 'own');
   ok('L sheet with own values on a narrow phone, no errors', !t.hidden('own3') && !t.hidden('f3Strut') && t.errors.length === 0, t.errors);
   t.close();
   }
@@ -560,9 +560,9 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t = open(O({ hash: '#floater' })); await t.wait(120);
   { const m = t.api().model(), sm = m.members.find((x) => x.key === 'strut0'); t.S().loads.push({ key: m.nodes[sm.nodes[1]].key, kind: 'F', axis: 2, val: 1 }); }
   t.click('#b3Solve');
-  t.click('#b3Menu'); setG('st', 'sel3Strut', 'bar'); t.click('#model3 [data-x3]');
+  t.click('#b3Params'); setG('st', 'sel3Strut', 'bar'); t.click('#model3 [data-x3]');
   ok('M with a result on screen, a load dropped from a strut is still announced', t.ui().mode === 'result' && !!t.ui().result && !t.hidden('toast3') && /a bar has no points along it/.test(t.text('toast3')), t.text('toast3') + ' ' + t.hidden('toast3'));
-  t.click('#b3Menu'); setG('st', 'sel3Strut', 'beam'); t.click('#model3 [data-x3]');
+  t.click('#b3Params'); setG('st', 'sel3Strut', 'beam'); t.click('#model3 [data-x3]');
   t.click('[data-m3="view"]'); t.click('#t3Clip');
   ok('M the section row shows in View', !t.hidden('clip3') && t.ui().mode === 'view');
   t.click('#b3Solve');
@@ -578,7 +578,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('[data-m3="support"]');
   ok('M not while placing supports', t.ui().mode === 'support' && t.hidden('clip3'));
   t.click('[data-m3="view"]');
-  t.click('#b3Menu');
+  t.click('#b3Params');
   setG('cc', 'in3NS', 1);
   ok('M one stiffener is refused', t.S().opts.g.cc.nS === 0 && /3 or more stiffeners/.test(t.text('toast3')), t.text('toast3'));
   setG('cc', 'in3NS', 3); ok('M three are taken', t.S().opts.g.cc.nS === 3);
@@ -597,7 +597,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   // ---------- W. water, waves and a direction vector of your own ----------
   {
   t = open(O()); await t.wait(40); t.click('#b3Open'); await t.wait(120);
-  t.click('#b3Menu'); t.click('[data-c3="waves"]');
+  t.click('#b3Params'); t.click('[data-c3="waves"]');
   ok('W the waves case: no supports, in water with a wave', t.S().supports.length === 0 && t.S().water.on && t.S().water.wave && t.S().water.draft === 20);
   t.click('[data-m3="load"]'); t.click('[data-k3="w"]');
   ok('W the Water kind shows its chips and hides the value', t.hidden('l3Val') && t.hidden('dirs3') && !t.hidden('t3Water') && !t.hidden('b3Water') && /20 m draft/.test(t.text('h3Load')), t.text('h3Load'));
@@ -789,11 +789,11 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
     saved.floads.push({ f: 'nowhere/wall/1', val: 3 }, { f: saved.floads[0].f, val: -3 }, { f: saved.floads[0].f, val: 3, d: [0, 0, 0] }, { f: 5, val: 3 });
     t = open(O({ storage: { 'femmobile3d.v1': JSON.stringify(Object.assign(saved, { open: true })) } })); await t.wait(120);
     ok('X they come back, and saved face loads that make no sense are dropped', t.S().floads.length === saved.floads.length - 4 && t.errors.length === 0, t.S().floads.length + ' vs ' + (saved.floads.length - 4));
-    t.click('#b3Menu'); t.click('[data-c3="thrust"]'); ok('X with face loads on, a ready-made case asks for a second tap', t.S().floads.length > 0); t.click('[data-c3="thrust"]'); ok('X a ready-made case clears them', t.S().floads.length === 0);
+    t.click('#b3Params'); t.click('[data-c3="thrust"]'); ok('X with face loads on, a ready-made case asks for a second tap', t.S().floads.length > 0); t.click('[data-c3="thrust"]'); ok('X a ready-made case clears them', t.S().floads.length === 0);
     t.close();
     /* every case takes a face pressure from the selection and solves */
     for (const c of ['thrust', 'blocks', 'waves']) {
-      t = open(O({ hash: '#floater' })); await t.wait(120); t.click('#b3Menu'); t.click('[data-c3="' + c + '"]'); t.click('[data-x3]'); t.frame();
+      t = open(O({ hash: '#floater' })); await t.wait(120); t.click('#b3Params'); t.click('[data-c3="' + c + '"]'); t.click('[data-x3]'); t.frame();
       t.click('[data-m3="select"]'); t.click('[data-f3="f"]'); t.click('[data-w3="box"]'); t.drag([5, 5], [t.W - 5, t.H - 5]);
       t.click('[data-m3="load"]'); t.click('[data-k3="p"]'); t.click('[data-pw="1"]'); t.setInput('w3Spd', '40'); t.click('#b3Apply');
       t.click('[data-m3="view"]'); t.click('#b3Solve'); await t.wait(50);
@@ -807,7 +807,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
     const snap = (t) => JSON.stringify([t.S().supports, t.S().loads, t.S().dloads, t.S().floads, t.S().gravity, t.S().water.on]);
     const onC = (t, s) => t.doc.querySelector(s).classList.contains('on');
     for (const c of ['thrust', 'blocks', 'waves']) {
-      let t = open(O({ hash: '#floater' })); await t.wait(120); t.click('#b3Menu'); t.click('[data-c3="' + c + '"]'); t.click('[data-x3]'); t.frame();
+      let t = open(O({ hash: '#floater' })); await t.wait(120); t.click('#b3Params'); t.click('[data-c3="' + c + '"]'); t.click('[data-x3]'); t.frame();
       const api = t.api(), M = () => api.model(), SK = () => api.skin();
       // wind on the faces in view, and a line load on a pontoon
       t.click('[data-m3="select"]'); t.click('[data-f3="f"]'); t.click('[data-w3="box"]'); t.drag([5, 5], [t.W - 5, t.H - 5]);

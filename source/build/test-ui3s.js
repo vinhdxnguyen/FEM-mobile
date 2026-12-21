@@ -315,13 +315,19 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   /* ---------- H. the example sheet ---------- */
   t = H.open({ hash: '#plate', calm: true }); await t.wait(10);
   t.click('#bSMenu');
-  ok(!t.hidden('modelS') && !t.hidden('backdrop'), 'the example sheet opens');
-  ok(sel(t, '#exSList [data-exs]').length === 13 && sel(t, '#exSList .cur').length === 1 && sel(t, '#exSList .cur')[0].textContent === 'Square plate', 'thirteen examples, the present one marked');
-  ok(sel(t, '#exS2 [data-ex2]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring|Pile in waves' && sel(t, '#exS2 [data-exs="floater"]').length === 1, 'the sheet also offers the four 2D examples and the floater');
+  ok(!t.hidden('menu') && !t.hidden('backdrop') && t.hidden('modelS'), 'the menu opens with the examples');
+  ok(sel(t, '#menu [data-exo]').length === 13 && sel(t, '#menu .cur').length === 1 && sel(t, '#menu .cur')[0].textContent === 'Square plate', 'thirteen examples, the present one marked');
+  ok(sel(t, '#menu [data-ex]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring|Pile in waves' && sel(t, '#menu #b3Ex').length === 1, 'the menu also offers the four 2D examples and the floater');
+  ok(sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === 's' && /Select/.test(t.doc.querySelector('#menu [data-how="s"]').textContent), 'with how to use this screen');
+  ok(!/Values you can change|Mesh/.test(t.text('menu')), 'and no values');
+  t.click('#menu [data-close]'); ok(t.hidden('menu') && t.hidden('backdrop'), 'Done closes it');
+  t.click('#bSParams');
+  ok(!t.hidden('modelS') && t.text('exSName') === 'Square plate' && sel(t, '#modelS [data-exs], #modelS [data-exo], #modelS [data-ex2], #modelS [data-ex]').length === 0, 'Parameters opens with the values of this example and no list of examples');
+  ok(sel(t, '#oSView .chip').map((b) => b.textContent).join('|') === 'Mesh|Section|Heat|Parameters', 'the View row reads Mesh, Section, Heat, Parameters');
   ok(/256 shell elements with 4 nodes, 289 nodes, [\d,]+ unknowns\./.test(t.text('meshSInfo')), t.text('meshSInfo'));
   ok(sel(t, '[data-lv="1"]')[0].classList.contains('on') && t.doc.getElementById('bSReset').disabled, 'Normal mesh, and nothing to put back yet');
   ok(sel(t, '#matS input').length === 4 && t.doc.querySelector('[data-mat="t0"]').value === '20' && t.doc.querySelector('[data-mat="E"]').value === '210', 'thickness and material can be typed');
-  t.click('#modelS [data-xs]'); t.api().solve(); const base = centreU(t); t.click('#bSMenu');
+  t.click('#modelS [data-xs]'); t.api().solve(); const base = centreU(t); t.click('#bSParams');
   t.setInput('[data-mat="t0"]', '40', 'change');
   ok(t.cfg().mats[0].t === 0.04 && !t.ui().result && /Solving/.test(toast(t)), 'a new thickness is taken, and the solve says so');
   ok(await solved(t), 'the result is worked out again');
@@ -337,9 +343,9 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   near(centreU(t), base, 0.03, 'nearly the same sag');
   t.click('[data-lv="2"]'); ok(await solved(t) && t.S().level === 2 && t.ex().model.X.length / 3 > 289, 'a finer mesh (' + t.ex().model.X.length / 3 + ' nodes)');
   near(centreU(t), base, 0.01, 'the same sag again');
-  t.click('#exSList [data-exs="hole"]'); ok(t.S().id === 'hole' && t.hidden('modelS') && t.ui().result === null && t.ui().mode === 'view', 'another example can be picked from the sheet');
+  t.click('#modelS [data-xs]'); t.click('#bSMenu'); t.click('#menu [data-exo="hole"]'); ok(t.S().id === 'hole' && t.hidden('menu') && t.hidden('modelS') && t.hidden('backdrop') && t.ui().result === null && t.ui().mode === 'view', 'another example can be picked from the menu');
   ok(t.doc.querySelector('#top .brand').textContent === 'Plate with a hole' && t.S().level === 2, 'its title shows, the mesh choice is kept');
-  t.click('#bSMenu'); t.click('#exSList [data-exs="plate"]'); ok(t.S().id === 'plate' && t.cfg().mats[0].t === 0.02, 'back to the plate');
+  t.click('#bSMenu'); t.click('#menu [data-exo="plate"]'); ok(t.S().id === 'plate' && t.cfg().mats[0].t === 0.02, 'back to the plate');
   /* each example keeps its own settings */
   t.cfg().sup['Left edge'] = 'fix'; t.api().changed(2); t.api().pick('roof'); t.api().pick('plate'); ok(t.cfg().sup['Left edge'] === 'fix', 'an example keeps its settings while another is looked at');
   const saved = t.win.localStorage.getItem(KEY); t.close();
@@ -349,13 +355,14 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
 
   /* ---------- I. beside the floater and the 2D sketch ---------- */
   t = H.open({ hash: '#roof' }); await t.wait(10);
-  t.click('#bSMenu'); t.click('#exS2 [data-exs="floater"]');
-  ok(!t.ui().on && t.win.FEMSketch3D.ui.on && t.hidden('modelS') && t.shown('#tools3') && !t.shown('#toolsS'), 'the floater opens from the example sheet');
+  t.click('#bSMenu'); t.click('#menu #b3Ex');
+  ok(!t.ui().on && t.win.FEMSketch3D.ui.on && t.hidden('menu') && t.shown('#tools3') && !t.shown('#toolsS'), 'the floater opens from the menu');
   ok(!t.hidden('cases3') && sel(t, '#cases3 [data-c3]').length === 4, 'and asks next which ready-made case to start with');
   t.click('#cases3 [data-x3]'); ok(t.hidden('cases3') && t.hidden('backdrop'), 'Done there keeps the case it had');
-  ok(sel(t, '#model3 [data-exo]').length === 13 && sel(t, '#model3 [data-ex2]').length === 4, 'the floater sheet lists the thirteen examples and the 2D ones');
-  t.click('#b3Menu'); t.click('#model3 [data-exo="roof"]');
-  ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'and an example picked there opens');
+  ok(sel(t, '#model3 [data-exo], #model3 [data-ex2], #model3 [data-ex]').length === 0, 'the floater\'s Parameters lists no examples');
+  t.click('#b3Menu'); ok(!t.hidden('menu') && sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === '3d', 'its menu is the same menu, with how to use the floater');
+  t.click('#menu [data-exo="roof"]');
+  ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('menu') && t.hidden('backdrop'), 'and an example picked there opens');
   ok(t.doc.querySelector('#top .brand').textContent === 'Barrel roof', 'with its title');
   t.frame(); ok(drawn(t) > 8000, 'drawn again');
   t.click('#bSBack'); ok(!t.ui().on && !t.win.FEMSketch3D.ui.on && t.shown('#tools') && t.doc.querySelector('#top .brand').textContent === brand0, 'Back goes to the 2D sketch');
@@ -364,35 +371,36 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
   const allEx = labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]');
   ok(allEx.split('|').length === 18 && /^3D Floater \[beam\]\|Cantilever\|Portal frame\|Ring\|Pile in waves\|3D Floater \[cell\/plate\]\|Wind turbine\|Square plate\|/.test(allEx), 'the 2D menu lists all eighteen examples: ' + allEx);
-  ok(labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]') === allEx, 'the floater menu lists the same thirteen: ' + labs('#model3 [data-ex2], #model3 #ex3List .cur, #model3 [data-exo]'));
-  t.click('#bMenu'); t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');
-  ok(labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]') === allEx, 'the plates, shells and solids menu lists the same thirteen: ' + labs('#modelS [data-ex2], #modelS #exS2 [data-exs], #modelS #exSList [data-exs]'));
-  t.click('#exS2 [data-ex2="portal"]'); await t.wait(30);
-  ok(!t.ui().on && !F3.ui.on && t.shown('#tools') && !t.shown('#toolsS') && t.hidden('modelS') && t.hidden('backdrop'), 'a 2D example picked on the examples screen goes to the 2D sketch');
+  ok(sel(t, '[data-exo]').length === 13 && sel(t, '[data-ex]').length === 4 && sel(t, '#b3Ex').length === 1, 'one list of examples in the whole app');
+  t.click('#bMenu'); ok(sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === '2d' && sel(t, '#menu .cur').length === 0 && !/Elastic modulus/.test(t.text('menu')), 'from the 2D sketch it shows how to use the sketch, and no values');
+  t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');
+  ok(labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]') === allEx && !t.hidden('menu'), 'the plates, shells and solids screen opens the same menu');
+  t.click('#menu [data-ex="portal"]'); await t.wait(30);
+  ok(!t.ui().on && !F3.ui.on && t.shown('#tools') && !t.shown('#toolsS') && t.hidden('menu') && t.hidden('backdrop'), 'a 2D example picked on the examples screen goes to the 2D sketch');
   ok(two2().prims.length === 3 && two2().supports.length === 2 && two2().dloads.length === 1 && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the portal frame there');
   ok(/Example loaded/.test(t.doc.getElementById('toastText').textContent) && !t.hidden('toast') && /"open":false/.test(t.win.localStorage.getItem(KEY)), 'with the 2D message, and the examples screen saved as closed');
   t.click('#bUndo'); ok(two2().prims.length === 1 && two2().supports.length === 1, 'Undo brings back the sketch that was there');
   t.click('#bMenu'); t.click('#b3Ex'); await t.wait(60); t.click('#cases3 [data-x3]'); t.click('#b3Menu');
-  ok(F3.ui.on && !t.hidden('model3') && sel(t, '#ex3List .cur').length === 1, 'the floater menu marks the floater as the present example');
-  t.click('#ex3List .cur'); ok(F3.ui.on && t.hidden('model3') && t.hidden('backdrop'), 'picking the present example only closes the menu');
-  t.click('#b3Menu'); t.click('#model3 [data-ex2="ring"]'); await t.wait(30);
-  ok(!F3.ui.on && !t.ui().on && t.shown('#tools') && !t.shown('#tools3') && t.hidden('model3') && t.hidden('backdrop'), 'a 2D example picked in the floater menu goes to the 2D sketch');
+  ok(F3.ui.on && !t.hidden('menu') && sel(t, '#menu .cur').length === 1 && sel(t, '#menu .cur')[0].id === 'b3Ex', 'the floater menu marks the floater as the present example');
+  t.click('#menu .cur'); ok(F3.ui.on && t.hidden('menu') && t.hidden('backdrop') && t.hidden('cases3'), 'picking the present example only closes the menu');
+  t.click('#b3Menu'); t.click('#menu [data-ex="ring"]'); await t.wait(30);
+  ok(!F3.ui.on && !t.ui().on && t.shown('#tools') && !t.shown('#tools3') && t.hidden('menu') && t.hidden('backdrop'), 'a 2D example picked in the floater menu goes to the 2D sketch');
   ok(two2().prims.length === 1 && two2().prims[0].kind === 'circle' && /"open":false/.test(t.win.localStorage.getItem('femmobile3d.v1')) && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the ring there, with the floater saved as closed');
   ok(/Example loaded/.test(t.doc.getElementById('toastText').textContent) && !t.hidden('toast'), 'with the 2D message');
   t.click('#bUndo'); ok(two2().prims.length === 1 && two2().prims[0].kind === 'line', 'Undo brings back the sketch that was there, on this path too');
-  t.click('#b3Open'); await t.wait(60); t.click('#b3Menu'); t.click('#model3 [data-exo="pipe"]'); await t.wait(30);
-  ok(t.ui().on && !F3.ui.on && t.S().id === 'pipe' && t.shown('#toolsS') && t.hidden('model3') && t.hidden('backdrop'), 'a solid example picked in the floater menu opens it');
+  t.click('#b3Open'); await t.wait(60); t.click('#b3Menu'); t.click('#menu [data-exo="pipe"]'); await t.wait(30);
+  ok(t.ui().on && !F3.ui.on && t.S().id === 'pipe' && t.shown('#toolsS') && t.hidden('menu') && t.hidden('backdrop'), 'a solid example picked in the floater menu opens it');
   t.click('#bSBack');
   ok(t.errors.length === 0, 'beside the others: no errors ' + t.errors.join(' | '));
   t.close();
   // a link that names a 3D screen loses its ending when a 2D example is picked there, so a reload stays on the 2D sketch
   t = H.open({ hash: '#floater' }); await t.wait(30);
   ok(t.win.FEMSketch3D.ui.on && /#floater/.test(t.win.location.hash), 'the link opens the floater');
-  t.click('#b3Menu'); t.click('#model3 [data-ex2="cantilever"]'); await t.wait(30);
+  t.click('#b3Menu'); t.click('#menu [data-ex="cantilever"]'); await t.wait(30);
   ok(!t.win.FEMSketch3D.ui.on && !t.ui().on && t.win.location.hash === '' && t.win.FEMSketch.state().prims.length === 1, 'a 2D example from the floater link drops the link ending: ' + t.win.location.hash);
   ok(t.errors.length === 0, 'no errors ' + t.errors.join(' | ')); t.close();
   t = H.open({ hash: '#roof' }); await t.wait(30);
-  t.click('#bSMenu'); t.click('#exS2 [data-ex2="ring"]'); await t.wait(30);
+  t.click('#bSMenu'); t.click('#menu [data-ex="ring"]'); await t.wait(30);
   ok(!t.win.FEMSketch3D.ui.on && !t.ui().on && t.win.location.hash === '' && t.win.FEMSketch.state().prims[0].kind === 'circle', 'a 2D example from an example link drops the link ending: ' + t.win.location.hash);
   ok(t.errors.length === 0, 'no errors ' + t.errors.join(' | ')); t.close();
   t = H.open({ hash: '#hole', dark: true }); await t.wait(10); t.frame(); ok(t.ui().on && drawn(t) > 8000 && t.errors.length === 0, 'dark colours work'); t.api().solve(); t.frame(); ok(t.errors.length === 0, 'and a result in dark'); t.close();
@@ -436,7 +444,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#plate' }); await t.wait(10); t.click('#toolsS [data-ms="load"]'); t.tapRegion('Plate');
   t.setInput('loadSVal', '2e9'); ok(t.cfg().loads[0].v === 1e9 && /largest value/.test(toast(t)), 'a value above the limit is held at the limit and said');
   t.setInput('loadSVal', '2e9', 'change'); ok(t.doc.getElementById('loadSVal').value === '1000000', 'the box then shows the value in use');
-  t.click('#bSMenu'); const eBox = t.doc.querySelector('[data-mat="E"]');
+  t.click('#bSParams'); const eBox = t.doc.querySelector('[data-mat="E"]');
   t.setInput('[data-mat="t0"]', '30', 'change'); ok(t.cfg().mats[0].t === 0.03 && t.doc.querySelector('[data-mat="E"]') === eBox, 'a new value keeps the other boxes in place, so the keyboard stays');
   t.setInput('[data-mat="t0"]', '900', 'change'); ok(t.cfg().mats[0].t === 0.03 && t.doc.querySelector('[data-mat="t0"]').value === '30' && /solid and not a shell/.test(toast(t)), 'a plate too thick to be a shell is refused, with the reason');
   t.close();
@@ -543,7 +551,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.click('#bSClearAll'); t.doc.getElementById('cvS').dispatchEvent(new t.win.WheelEvent('wheel', { deltaY: 10, bubbles: true, cancelable: true })); ok(!ca(t).classList.contains('on'), 'so does the wheel');
     t.click('#bSClearAll'); t.click('#bSFit'); ok(!ca(t).classList.contains('on'), 'and Fit');
     t.click('#bSClearAll'); t.click('[data-ms="load"]'); ok(!ca(t).classList.contains('on') && ca(t).textContent === 'Clear all', 'and another tool');
-    t.click('[data-ms="erase"]'); t.click('#bSClearAll'); t.click('#bSMenu'); ok(!ca(t).classList.contains('on'), 'and the menu'); t.click('#modelS [data-xs]');
+    t.click('[data-ms="erase"]'); t.click('#bSClearAll'); t.click('#bSParams'); ok(!ca(t).classList.contains('on'), 'and Parameters'); t.click('#modelS [data-xs]');
     t.click('[data-ms="erase"]'); t.click('#bSClearAll'); await t.wait(3650); ok(!ca(t).classList.contains('on') && t.cfg().loads.length === 1, 'and waiting');
     t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll');
     ok(Object.keys(t.cfg().sup).length === 0 && t.cfg().loads.length === 0 && t.cfg().g === 0, 'the second tap removes every support and load');
@@ -551,9 +559,9 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     ok(t.ex().model.X.length === nodes0 && JSON.stringify(t.cfg().mats) === mats0 && t.ui().mode === 'erase', 'the mesh, the thickness and the material stay');
     t.frame(); ok(names(t).length === 0 && t.errors.length === 0, 'nothing is left to tap');
     { const sv = JSON.parse(t.win.localStorage.getItem(KEY)).cfg.plate; ok(Object.keys(sv.sup).length === 0 && sv.loads.length === 0, 'the empty set-up is saved'); }
-    t.click('#bSMenu'); ok(!t.doc.getElementById('bSReset').disabled, 'the menu offers the starting set-up');
+    t.click('#bSParams'); ok(!t.doc.getElementById('bSReset').disabled, 'Parameters offers the starting set-up');
     t.click('#bSUndo'); ok(JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g }) === before, 'Undo brings them all back');
-    t.click('#bSReset'); t.click('[data-ms="erase"]'); t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll'); t.click('#bSMenu'); t.click('#bSUndo');
+    t.click('#bSReset'); t.click('[data-ms="erase"]'); t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll'); t.click('#bSParams'); t.click('#bSUndo');
     ok(t.doc.getElementById('bSReset').disabled, 'an Undo with the menu open puts the menu right as well'); t.click('#modelS [data-xs]');
     t.tapRegion('Left edge'); t.click('#bSUndo');
     t.click('#bSClearAll'); await t.wait(450); t.click('#bSClearAll'); ok(!!undoBtn(t), 'cleared again');
@@ -562,7 +570,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.click('#bSClearAll'); ok(/^Nothing to clear\.$/.test(toast(t)) && !ca(t).classList.contains('on'), 'with nothing left Clear all says so');
     t.tapScreen(200, 300); ok(/nothing left to erase/.test(toast(t)), 'and so does a tap');
     t.click('#bSSolve'); await until(() => !t.api().busy()); ok(t.errors.length === 0 && !t.ui().result && t.doc.getElementById('toastS').classList.contains('warn') && !/^Solving/.test(toast(t)), 'Solve on the bare plate gives a warning and no error (' + toast(t) + ')');
-    t.click('#bSMenu'); ok(!t.doc.getElementById('bSReset').disabled, 'Back to the starting set-up is on offer after a clear'); t.click('#bSReset');
+    t.click('#bSParams'); ok(!t.doc.getElementById('bSReset').disabled, 'Back to the starting set-up is on offer after a clear'); t.click('#bSReset');
     ok(JSON.stringify({ sup: t.cfg().sup, loads: t.cfg().loads, g: t.cfg().g }) === start, 'and brings the textbook case back');
     /* an Undo does not outlive a change of example or mesh */
     t.click('[data-ms="erase"]'); t.tapRegion('Plate'); ok(!!undoBtn(t), 'erased once more');

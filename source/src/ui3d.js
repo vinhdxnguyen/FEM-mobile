@@ -1233,7 +1233,6 @@
     menu: '<svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>'
   };
   /* the 2D menu's own examples, so that every menu offers the same list */
-  function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + b.getAttribute('data-ex') + '">' + b.textContent.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
     var app = $('app'), top = $('top');
@@ -1244,11 +1243,11 @@
     add(document.body, '<div id="toast3" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-d3="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-d3="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
     add(app, '<section id="opts3">' +
-      '<div id="o3View" class="orow"><span class="hint" id="h3View">Drag to turn. Two fingers to move and zoom.</span><button id="t3Mesh" class="chip">Beam model</button><button id="t3Clip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="b3Cases" class="chip">Cases and values</button></div>' +
+      '<div id="o3View" class="orow"><span class="hint" id="h3View">Drag to turn. Two fingers to move and zoom.</span><button id="t3Mesh" class="chip">Beam model</button><button id="t3Clip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="b3Params" class="chip">Parameters</button></div>' +
       '<div id="clip3" class="crow" hidden><div class="seg" role="group" aria-label="The plane cuts across this axis"><button data-ca="0">X</button><button data-ca="1">Y</button><button data-ca="2">Z</button></div>' +
       '<button id="b3Flip" class="chip" aria-label="Show the other side of the cut">Flip</button>' +
       '<div class="cpos"><button id="b3ClipDn" class="cstep" aria-label="Move the plane back 0.25 m">&#8722;</button><input id="clip3Pos" type="range" aria-label="Where the section plane sits"><button id="b3ClipUp" class="cstep" aria-label="Move the plane on 0.25 m">+</button></div>' +
-      '<span class="hint" id="h3Clip" hidden>The hull is empty inside. Add stiffeners and bulkheads in Cases and values.</span></div>' +
+      '<span class="hint" id="h3Clip" hidden>The hull is empty inside. Add stiffeners and bulkheads in Parameters.</span></div>' +
       '<div id="o3Select" class="orow" hidden><div class="seg" role="group" aria-label="What to select"><button data-f3="p">Point</button><button data-f3="m">Member</button><button data-f3="f">Hull face</button></div>' +
       '<div class="seg" role="group" aria-label="How to select"><button data-w3="tap">Tap</button><button data-w3="box">Box</button></div><span class="hint" id="sel3Txt"></span><button id="b3SelClr" class="chip">Clear selection</button></div>' +
       '<div id="o3Support" class="orow" hidden><button class="chip" data-s3="pin">Fixed (pin)</button><button class="chip" data-s3="clamp">Clamp</button><button class="chip" data-s3="roller">Roller</button><button class="chip" data-s3="hold">Sideways hold</button><button class="chip" data-s3="water">Water spring</button><button class="chip" data-s3="moor">Mooring spring</button><button id="b3SupSel" class="chip" hidden></button></div>' +
@@ -1275,9 +1274,9 @@
       '<button data-m3="view">' + ICON.view + '<span>View</span></button><button data-m3="select">' + ICON.select + '<span>Select</span></button><button data-m3="support">' + ICON.support + '<span>Support</span></button><button data-m3="load">' + ICON.load + '<span>Load</span></button>' +
       '<button data-m3="erase">' + ICON.erase + '<span>Erase</span></button><button id="b3Solve">' + ICON.solve + '<span>Solve</span></button><button id="b3Modes">' + ICON.modes + '<span>Modes</span></button></nav>');
     var P = ' <span class="tag3">published</span>', A = ' <span class="tag3 a">assumed</span>';
-    add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>' + NAME3 + '</h2><button class="btn" data-x3>Done</button></div>' +
+    /* Parameters: the cases and values of the floater. The examples are in the menu (☰), the same list on every screen. */
+    add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>Parameters</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
-      '<h3>Beams</h3><div class="btnrow" id="ex3List"><button class="btn cur" aria-current="true" data-x3>' + NAME3 + '</button>' + ex2Html() + '</div>' +
       '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
       '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring on each column half way up the pontoons and a mooring spring of 25 kN/m sideways at the fairlead of each outer column, as on 3D Floater [cell/plate]. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
       '<h3>Members and what is inside them</h3>' +
@@ -1341,11 +1340,13 @@
       '<div id="details3" class="sheet" hidden><div class="head"><h2 id="det3Title">Results</h2><button class="btn" data-x3>Done</button></div><div id="det3Body"></div></div>');
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) add(exRow, '<button class="btn" id="b3Ex">' + NAME3 + '</button>', exRow.firstChild);   // first among the beams
+    var how2 = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
+    if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode.</li></ol></div>', how2.nextSibling);
     /* picked from a menu, the floater asks next for the case to start with: one of the ready-made ones, or none */
     add(document.body, '<div id="cases3" class="sheet" hidden><div class="head"><h2>' + NAME3 + '</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>Start with a ready-made case of supports and loads, or with none and add your own.</p><div class="btnrow">' +
       '<button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
-      '<p>Done keeps the case it has now. Each is explained under Ready-made cases in the menu, where you can change it later.</p></div>');
+      '<p>Done keeps the case it has now. Each is explained under Ready-made cases in Parameters, where you can change it later.</p></div>');
     cv = $('cv3'); rctx = cv.getContext('2d'); ov = $('ov3'); ctx = ov.getContext('2d');
   }
   /* a second tap within a few seconds confirms a step that throws work away */
@@ -1373,16 +1374,17 @@
     ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
     $('b3Open').addEventListener('click', open);
     $('b3Back').addEventListener('click', close);
-    if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { $('backdrop').click(); open(); askCase(); });
+    if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { var was = ui.on; $('backdrop').click(); if (was) return; open(); askCase(); });   // picked again where it already is: the menu only closes
     $('b3Fit').addEventListener('click', function () { cam.az = AZ0; cam.el = EL0; fitView(); draw(); saveSoon(); });
-    $('b3Menu').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
-    $('b3Cases').addEventListener('click', function () {   // this chip goes straight to the cases, past the list of examples
-      syncSheet(); openSheet('model3');
-      var m = $('model3'), c = $('h3Cases'), hd = m.querySelector('.head'); if (c) m.scrollTop = Math.max(0, c.offsetTop - (hd ? hd.offsetHeight : 0) - 8);
+    $('b3Menu').addEventListener('click', function () {   // the examples, the same menu as on the other screens, with how to use this one
+      each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== '3d'; });
+      each('#menu .btnrow .btn', function (b) { var on = b.id === 'b3Ex'; b.classList.toggle('cur', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+      openSheet('menu');
     });
+    $('b3Params').addEventListener('click', function () { syncSheet(); openSheet('model3'); });
+    each('#menu [data-close]', function (b) { b.addEventListener('click', closeSheets); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-x3]', function (b) { b.addEventListener('click', closeSheets); });
-    each('#model3 [data-ex2]', function (b) { b.addEventListener('click', function () { close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2')); }); });   // a 2D example opens on the 2D screen
     each('#tools3 button[data-m3]', function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-m3')); }); });
     $('b3Solve').addEventListener('click', solve);
     $('b3Modes').addEventListener('click', function () { blurLoad(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });

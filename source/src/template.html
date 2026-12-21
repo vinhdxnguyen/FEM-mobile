@@ -24,7 +24,7 @@
     <button id="bUndo" class="ib" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button id="bRedo" class="ib" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     <button id="bFit" class="ib" aria-label="Fit drawing to screen"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>
-    <button id="bMenu" class="ib" aria-label="Menu and settings"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <button id="bMenu" class="ib" aria-label="Examples and how to use"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </header>
   <main id="stage">
     <canvas id="cv"></canvas>
@@ -36,6 +36,7 @@
     <div id="oDraw" class="orow">
       <span class="hint">Draw with one finger. Use two fingers to move and zoom.</span>
       <button id="tSnap" class="chip">Grid snap</button>
+      <button id="bParams" class="chip">Parameters</button>
     </div>
     <div id="oSelect" class="orow" hidden>
       <div class="seg" role="group" aria-label="What to select"><button data-sel="point">Point</button><button data-sel="member">Member</button><button data-sel="span">Span</button></div>
@@ -104,6 +105,7 @@
 <div id="backdrop" hidden></div>
 <div id="menu" class="sheet" hidden>
   <div class="head"><h2>FEM Sketch</h2><button class="btn" data-close>Done</button></div>
+  <div data-how="2d">
   <h3>How to use</h3>
   <ol>
     <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
@@ -112,8 +114,9 @@
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on. <b>Temperature</b> warms or cools a member by the degrees you type (minus to cool), or all of them with All members.</li>
     <li><b>Erase</b>: tap a line, support or load to remove it. Choose Box and drag a box round many, or press On the selection, then pick Loads, Supports or Both and press Remove. Undo brings them back.</li>
     <li><b>Solve</b> shows the original shape in grey and the deformed shape in colour. The list beside the result picks what the colour shows: the movement, or a stress in the members.</li>
-    <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. It uses the density below and ignores the loads. It also works with no supports.</li>
+    <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. It uses the density in Parameters and ignores the loads. It also works with no supports.</li>
   </ol>
+  </div>
   <h3>Beams</h3>
   <div class="btnrow">
     <button class="btn" data-ex="cantilever">Cantilever</button>
@@ -121,6 +124,9 @@
     <button class="btn" data-ex="ring">Ring</button>
     <button class="btn" data-ex="pile">Pile in waves</button>
   </div>
+</div>
+<div id="params2" class="sheet" hidden>
+  <div class="head"><h2>Parameters</h2><button class="btn" data-close>Done</button></div>
   <h3>Material and section (all members)</h3>
   <label class="field"><span>Preset</span><select id="preset"></select></label>
   <label class="field"><span>Elastic modulus E</span><input id="inE" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>

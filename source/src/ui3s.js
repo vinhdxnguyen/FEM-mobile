@@ -1581,8 +1581,7 @@
   }
   function syncSheet() {
     var h = '';
-    listed().forEach(function (x) { h += '<button class="btn' + (x.id === S.id ? ' cur' : '') + '" data-exs="' + x.id + '">' + esc(x.title) + '</button>'; });
-    $('exSList').innerHTML = h;
+    $('exSName').textContent = (FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0] || {}).title || '';
     $('exSSub').textContent = EX.sub + '. ' + EX.text;
     each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
     $('meshSInfo').textContent = countLine() + '.';
@@ -1727,18 +1726,17 @@
   function vecRow(id, pre) { return '<div id="' + id + '" class="crow" hidden><span class="hint" id="' + pre + 'Lbl">Direction</span>' + AX.map(function (a, i) { return '<label class="val vec"><span>' + a.toLowerCase() + '</span><input id="' + pre + i + '" type="number" inputmode="decimal" step="any" aria-label="Direction vector ' + a + '"></label>'; }).join('') + '<span class="hint" id="' + pre + 'Comp"></span></div>'; }
   /* the examples in the order the menus show them: the floater and the turbine on it first, then the rest as built */
   function listed() { var first = ['hull', 'turbine'], L = FEMSX.LIST; return first.map(function (id) { return L.filter(function (x) { return x.id === id; })[0]; }).filter(Boolean).concat(L.filter(function (x) { return first.indexOf(x.id) < 0; })); }
-  function ex2Html() { var h = ''; if (!(window.FEMSketch && window.FEMSketch.example)) return h; each('#menu [data-ex]', function (b) { h += '<button class="btn" data-ex2="' + esc(b.getAttribute('data-ex')) + '">' + esc(b.textContent) + '</button>'; }); return h; }
   function add(parent, html, before) { var t = document.createElement('div'); t.innerHTML = html; var out = []; while (t.firstChild) { out.push(t.firstChild); parent.insertBefore(t.firstChild, before || null); } return out; }
   function mount() {
     var app = $('app'), top = $('top');
     stage = $('stage');
     add(top, '<button id="bSBack" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
-      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="Examples and values">' + ICON.menu + '</button>', $('bUndo'));
+      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="Examples and how to use">' + ICON.menu + '</button>', $('bUndo'));
     add(stage, '<canvas id="cvS" role="img" aria-label="3D view of the example. Drag to turn, two fingers to move and zoom, tap a named edge or face to pick it."></canvas><canvas id="ovS" aria-hidden="true"></canvas>', $('toast'));
     add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
     add(app, '<section id="optsS">' +
-      '<div id="oSView" class="orow"><span class="hint" id="hSView">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="tSClip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="bSHeat" class="chip" aria-label="Heat: temperatures, and their stresses">Heat</button><button id="bSExamples" class="chip">Examples and values</button></div>' +
+      '<div id="oSView" class="orow"><span class="hint" id="hSView">Drag to turn. Two fingers to move and zoom.</span><button id="tSMesh" class="chip">Mesh</button><button id="tSClip" class="chip" aria-label="Section: cut the model open with a plane">Section</button><button id="bSHeat" class="chip" aria-label="Heat: temperatures, and their stresses">Heat</button><button id="bSParams" class="chip">Parameters</button></div>' +
       '<div id="clipS" class="crow" hidden><div class="seg" role="group" aria-label="The plane cuts across this axis"><button data-cs="0">X</button><button data-cs="1">Y</button><button data-cs="2">Z</button></div>' +
       '<button id="bSFlip" class="chip" aria-label="Show the other side of the cut">Flip</button>' +
       '<div class="cpos"><button id="bSClipDn" class="cstep">&#8722;</button><input id="clipSPos" type="range" aria-label="Where the section plane sits"><button id="bSClipUp" class="cstep">+</button></div></div>' +
@@ -1767,15 +1765,12 @@
       '</section><nav id="toolsS">' +
       '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="select">' + ICON.select + '<span>Select</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button><button data-ms="erase">' + ICON.erase + '<span>Erase</span></button>' +
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
-    add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Plates, shells and solids</h2><button class="btn" data-xs>Done</button></div>' +
-      '<p>Ready-made structures in shell and solid elements. Each one starts with a textbook case, so the result can be checked against theory.</p>' +
-      '<h3>Beams</h3><div class="btnrow" id="exS2">' + (window.FEMSketch3D ? '<button class="btn" data-exs="floater">3D Floater [beam]</button>' : '') + ex2Html() + '</div>' +
-      '<h3>Plates, shells and solids (3D)</h3><div class="btnrow" id="exSList"></div><p id="exSSub"></p>' +
+    /* Parameters: the values of the example on the screen. The examples themselves are in the menu (☰), the same list on every screen. */
+    add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Parameters</h2><button class="btn" data-xs>Done</button></div>' +
+      '<h3 id="exSName"></h3><p id="exSSub"></p>' +
       '<div id="partsS" hidden></div>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
-      '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only. Each support shows its usual symbol: a hatched wall for fixed, a triangle for pinned, a triangle on wheels for a roller that holds one way, two rails for a guide that leaves one way free.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
-      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
       '<div id="detailsS" class="sheet" hidden><div class="head"><h2 id="detSTitle">Results</h2><button class="btn" data-xs>Done</button></div><div id="detSBody"></div></div>');
@@ -1784,12 +1779,9 @@
       var h = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
       listed().forEach(function (x) { h += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
       add(exRow.parentNode, h + '</div>', exRow.nextSibling);
-    }
-    var m3 = $('model3'), row3 = m3 && (m3.querySelector('#ex3List') || m3.querySelector('.btnrow'));   // the floater's sheet lists the eight as well
-    if (row3) {
-      var h3 = '<h3>Plates, shells and solids (3D)</h3><div class="btnrow">';
-      listed().forEach(function (x) { h3 += '<button class="btn" data-exo="' + x.id + '">' + esc(x.title) + '</button>'; });
-      add(m3, h3 + '</div>', row3.nextSibling);
+      var how = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
+      if (how) add(how.parentNode, '<div data-how="s" hidden>' +       '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only. Each support shows its usual symbol: a hatched wall for fixed, a triangle for pinned, a triangle on wheels for a roller that holds one way, two rails for a guide that leaves one way free.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' + '</div>', how.nextSibling);
     }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
@@ -1842,8 +1834,14 @@
     on('bSBack', 'click', close);
     each('[data-exo]', function (b) { b.addEventListener('click', function () { $('backdrop').click(); open(b.getAttribute('data-exo') || undefined); }); });
     on('bSFit', 'click', function () { disarmS(); homeView(); fitView(); draw(); saveSoon(); });
-    on('bSMenu', 'click', function () { disarmS(); syncSheet(); openSheet('modelS'); });
-    on('bSExamples', 'click', function () { syncSheet(); openSheet('modelS'); });
+    on('bSMenu', 'click', function () {   // the examples, the same menu as on the other screens, with how to use this one
+      disarmS();
+      each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== 's'; });
+      each('#menu .btnrow .btn', function (b) { var on = b.getAttribute('data-exo') === S.id; b.classList.toggle('cur', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
+      openSheet('menu');
+    });
+    on('bSParams', 'click', function () { disarmS(); syncSheet(); openSheet('modelS'); });
+    each('#menu [data-close]', function (b) { b.addEventListener('click', closeSheets); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-xs]', function (b) { b.addEventListener('click', closeSheets); });
     each('#toolsS button[data-ms]', function (b) { b.addEventListener('click', function () { blurVal(); setMode(b.getAttribute('data-ms')); }); });
@@ -1987,12 +1985,6 @@
       if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
       if (e.target.id === 'bSMore') { closeSheets(); runModes(20); }   // the list in hand stays until the longer one is ready
     });
-    on('exS2', 'click', function (e) {
-      var b = e.target.closest ? e.target.closest('[data-exs],[data-ex2]') : null; if (!b) return;
-      if (b.hasAttribute('data-exs')) { closeSheets(); pickExample(b.getAttribute('data-exs')); return; }
-      close(); if (window.FEMSketch && window.FEMSketch.example) window.FEMSketch.example(b.getAttribute('data-ex2'));   // a 2D example opens on the 2D screen
-    });
-    on('exSList', 'click', function (e) { var b = e.target.closest ? e.target.closest('[data-exs]') : null; if (!b) return; closeSheets(); pickExample(b.getAttribute('data-exs')); });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
     on('partsS', 'click', function (e) { var b = e.target.closest && e.target.closest('[data-po]'); if (b) { var q = b.getAttribute('data-po').split(':'); setOption(q[0], q[1]); } });
     on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });

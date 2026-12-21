@@ -888,7 +888,7 @@ var FEMRange = (function () {
     ctx.fillStyle = pal.bubbleText; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
     for (i = 0; i < lines.length; i++) ctx.fillText(lines[i], bx + 8, by + 13 + i * 16);
   }
-  /* Stresses at every point where the shape is sampled, for the section in the menu (Pa), and where each result is highest, lowest and largest. */
+  /* Stresses at every point where the shape is sampled, for the section in Parameters (Pa), and where each result is highest, lowest and largest. */
   function addStress(r) {
     var A = cfg.A * 1e-4, I = cfg.I * 1e-8, c = cfg.h / 200;
     r.h = cfg.h; r.peak = {};
@@ -1244,7 +1244,7 @@ var FEMRange = (function () {
       if (k < 1 && ui.mode === 'result') raf(tick); else { ui.anim = 1; draw(); }
     });
   }
-  function depthNote() { toast('No section depth was saved with these values, so ' + trim(cfg.h, 2) + ' cm is used for the stresses. You can change it in the menu.', null, null, 'warn', 6500); cfg.hSet = true; save(); }
+  function depthNote() { toast('No section depth was saved with these values, so ' + trim(cfg.h, 2) + ' cm is used for the stresses. You can change it in Parameters.', null, null, 'warn', 6500); cfg.hSet = true; save(); }
   function setField(id) {
     cfg.field = fieldOf(id).id; save(); syncAll();
     if (ui.result) details(ui.result);
@@ -1263,7 +1263,7 @@ var FEMRange = (function () {
   function doSolve() {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if (ui.pending) applyPending(ui.pending.guess);
-    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.h > 0)) { toast('Check the material and section values in the menu: they must be above zero.', null, null, 'warn', 6000); return; }
+    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.h > 0)) { toast('Check the material and section values in Parameters: they must be above zero.', null, null, 'warn', 6000); return; }
     if (window.FEMTime) window.FEMTime.left('2d');
     var r;
     try { r = FEM.solve(modelNow()); }
@@ -1304,7 +1304,7 @@ var FEMRange = (function () {
   function doModes(keep) {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if (ui.pending) applyPending(ui.pending.guess);
-    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.rho > 0)) { toast('Check the material and section values in the menu: they must be above zero.', null, null, 'warn', 6000); return; }
+    if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.rho > 0)) { toast('Check the material and section values in Parameters: they must be above zero.', null, null, 'warn', 6000); return; }
     var r;
     try { r = FEM.modes({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho }, NMODES); }
     catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
@@ -1325,7 +1325,7 @@ var FEMRange = (function () {
     if (r.lost) { notes.push(r.lost === 1 ? '1 support is not on the structure and was left out.' : r.lost + ' supports are not on the structure and were left out.'); warn = true; }
     if (!r.converged) { notes.push(r.cut ? SLOW : ROUGH); warn = true; }
     if (r.dropped > 0) notes.push(FEWER(r));
-    if (!cfg.rhoSet) { notes.push('No density was saved with this section, so ' + trim(cfg.rho, 1) + ' kg/m\u00b3 is used. You can change it in the menu.'); cfg.rhoSet = true; save(); }
+    if (!cfg.rhoSet) { notes.push('No density was saved with this section, so ' + trim(cfg.rho, 1) + ' kg/m\u00b3 is used. You can change it in Parameters.'); cfg.rhoSet = true; save(); }
     if (r.nrig && !keep) notes.push(S.supports.length ? 'Not fully held: ' + freeText(r.nrig) + ' left out of the list.' : 'No supports, so these are the modes of the structure floating free. ' + freeText(r.nrig) + ' left out of the list.');
     if (notes.length) toast(notes.join(' '), null, null, warn ? 'warn' : '', 4000 + 2500 * notes.length);
   }
@@ -1357,7 +1357,7 @@ var FEMRange = (function () {
     var h = (r.timeNote ? '<p class="warn">' + r.timeNote + '</p>' : '') + '<p>Largest movement</p><div class="big">' + fmtU(r.maxDisp) + '</div>';
     h += '<p>at x = ' + trim(r.maxAt[0], 2) + ' m, y = ' + trim(r.maxAt[1], 2) + ' m. The drawing shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
     if (r.sea) h += '<h3>Wave and current load</h3><p>Sideways ' + f3(r.sea.fx) + ' kN and upward ' + f3(r.sea.fy) + ' kN on the wet members, turning ' + f3(r.sea.m) + ' kN·m about the sea bed at x = 0 (anticlockwise is plus). ' +
-      (r.sea.len > 0 ? 'The wave is ' + trim(r.sea.len, 1) + ' m long in ' + trim(r.sea.depth, 1) + ' m of water and stands at the instant of its largest sideways push (phase ' + trim(r.sea.phase, 0) + '°).' : 'No wave: the current alone.') + ' Morison loads with the values in the menu; the members&rsquo; own movement and the forces along a member are left out.</p>';
+      (r.sea.len > 0 ? 'The wave is ' + trim(r.sea.len, 1) + ' m long in ' + trim(r.sea.depth, 1) + ' m of water and stands at the instant of its largest sideways push (phase ' + trim(r.sea.phase, 0) + '°).' : 'No wave: the current alone.') + ' Morison loads with the values in Parameters; the members&rsquo; own movement and the forces along a member are left out.</p>';
     if (!r.timeNote) h += '<h3>Support reactions</h3><table><tr><th>Support at (x, y) m</th><th>Rx kN</th><th>Ry kN</th><th>M kN·m</th></tr>';
     if (!r.timeNote) r.reactions.forEach(function (q) {
       h += '<tr><td>' + SUPN[q.type] + ' (' + trim(q.x, 2) + ', ' + trim(q.y, 2) + ')</td><td>' + f3(q.rx) + '</td><td>' + f3(q.ry) + '</td><td>' + (q.type === 'clamp' ? f3(q.m) : '&ndash;') + '</td></tr>';
@@ -1370,7 +1370,7 @@ var FEMRange = (function () {
       var pk = peakOf(r, f), q = pk[1] ? pk[1].el.sm[pk[1].k] : null;
       h += '<tr' + (f.id === cfg.field ? ' class="cur"' : '') + '><td>' + PEAKW[f.id] + '</td><td>' + FEMRange.num(pk[0] * sk) + '</td><td>' + (q ? '(' + trim(q[0], 2) + ', ' + trim(q[1], 2) + ')' : '&ndash;') + '</td></tr>';
     });
-    h += '</table><p>Every member is a beam with the section in the menu, with its outer fibres h/2 = ' + trim(r.h / 2, 3) + ' cm above and below its centre. Stresses are in each member&rsquo;s own axes: x along it, y across it in the plane of the frame, z out of that plane. ' +
+    h += '</table><p>Every member is a beam with the section in Parameters, with its outer fibres h/2 = ' + trim(r.h / 2, 3) + ' cm above and below its centre. Stresses are in each member&rsquo;s own axes: x along it, y across it in the plane of the frame, z out of that plane. ' +
       '<b>&sigma;xx</b> is the stress along the member: the axial force over the area, plus or minus the bending moment over W = 2I/h = ' + trim(2 * r.I / r.h, 4) + ' cm&sup3;. Highest and lowest are the two outer fibres of a cross-section, plus in tension. ' +
       '<b>&tau;xy</b> is the shear force over the whole area, an average; in an I-beam the web carries most of it, so its real peak is higher. ' +
       '<b>Von Mises</b> is &radic;(&sigma;xx&sup2; + 3&tau;xy&sup2;) with the larger outer-fibre &sigma;xx and that shear. In a real section the two peak at different heights, so it errs on the high side. ' +
@@ -1383,7 +1383,7 @@ var FEMRange = (function () {
     $('detBody').innerHTML = h;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
-  function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; runModes(); }
+  function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; $('params2').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; runModes(); }
   var ringPts = FEM.circlePts([0, 0], 1.5, 64, -PI / 2); ringPts[0] = [0, -1.5]; ringPts[32] = [0, 1.5];
   var EX = {
     cantilever: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [4, 0]], closed: false }], supports: [{ id: 2, x: 0, y: 0, type: 'clamp' }],
@@ -1430,7 +1430,9 @@ var FEMRange = (function () {
     });
     $('bUndo').addEventListener('click', doUndo); $('bRedo').addEventListener('click', doRedo);
     $('bFit').addEventListener('click', function () { disarmClear(); zoomFit(); draw(); });
-    $('bMenu').addEventListener('click', function () { syncAll(); openSheet('menu'); });
+    /* the menu holds the examples, the same on every screen, and how to use the screen it is opened from; the values are in Parameters */
+    $('bMenu').addEventListener('click', function () { each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== '2d'; }); each('#menu .btn.cur', function (b) { b.classList.remove('cur'); b.removeAttribute('aria-current'); }); openSheet('menu'); });
+    $('bParams').addEventListener('click', function () { syncAll(); openSheet('params2'); });
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });
     function setSnap(v) { cfg.gridSnap = v; save(); syncAll(); }
@@ -1475,7 +1477,10 @@ var FEMRange = (function () {
       setField(rf.value);
     });
     $('bDetails').addEventListener('click', function () { if (ui.result) { details(ui.result); openSheet('details'); } });
-    each('[data-ex]', function (b) { b.addEventListener('click', function () { loadExample(b.getAttribute('data-ex')); }); });
+    each('[data-ex]', function (b) { b.addEventListener('click', function () {
+      [window.FEMSketchS, window.FEMSketch3D].forEach(function (X) { if (X && X.ui && X.ui.on) X.close(); });   // picked from the menu of a 3D screen: back to the 2D screen first
+      loadExample(b.getAttribute('data-ex'));
+    }); });
     var sel = $('preset');
     PRESETS.forEach(function (p, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = p[0]; sel.appendChild(o); });
     var oc = document.createElement('option'); oc.value = '-1'; oc.textContent = 'Custom values'; sel.appendChild(oc);
