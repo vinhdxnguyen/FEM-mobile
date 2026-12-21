@@ -1,13 +1,16 @@
 /* The 3D Floater with its inside as a mesh: the plates as shell elements (a few of three corners, where straight lines meet a round
    wall), the stiffeners, face plates and struts as beams on the plates' lines, set off along their webs. Built from FLOATIN at one of
-   three sizes. At Fine every stiffener has its own line, as in floatFEM's 0.8 m mesh; at Normal and Coarse the mesh keeps every second
-   or third line, and each stiffener between them is shared by its two neighbours in proportion, so its steel stays. No DOM. */
+   three sizes. At Fine every stiffener has its own line, as in floatFEM's 0.8 m mesh, and the whole has no more nodes than that mesh
+   (one pontoon side stiffener moves 0.19 m up onto the column flat's row, so that no thin row runs round the columns); at Normal and
+   Coarse the mesh keeps every second or third line, and each stiffener between them is shared by its two neighbours in proportion, so
+   its steel stays. Column 1, pontoon 1 and strut 1 are built once in their own axes and laid down three times, turned. No DOM. */
 var FLOATMESH = (function (I, B3) {
   'use strict';
   var PI = Math.PI, sqrt = Math.sqrt, abs = Math.abs, D2R = PI / 180, H = I.HULL;
   var LEVELS = [{ step: 3, h: 2.4 }, { step: 2, h: 1.6 }, { step: 1, h: 0.8 }];
-  var TIE = 0.9;     // a strut's end is tied to the wall nodes this near (floatFEM's rigid spider)
   var NEAR = 0.35;   // a filled-in station closer than this part of the size to the end of a line is left out
+  var FILL1 = 0.875; // at Fine, the outer columns' rows above the pontoons (no stiffener runs round there) are this far apart
+  var PIECES = 12;   // a strut's pieces: its beams are cubic, so a dozen give its first bending modes
   var MATS = [0.032, 0.028, 0.020];   // the plate thicknesses: one material each
 
   /* ---------- nodes, elements and beams ---------- */
@@ -32,8 +35,17 @@ var FLOATMESH = (function (I, B3) {
 
   function Mesh(level) {
     this.L = level; this.S = new Store(); this.conn = []; this.emat = []; this.etag = []; this.lines = []; this.tags = []; this.tagIx = {};
-    this.ties = []; this.points = {}; this.secs = {};
+    this.ties = []; this.points = {}; this.secs = {}; this.id = '1'; this.turn = function (p) { return p; };
   }
+  /* The same mesh seen from axes turned about z by k times -120 degrees (k = 1, 2: columns 2 and 3): a part built in column 1's axes
+     lands turned, its nodes shared with whatever already sits there. The turn is exact, so the three copies meet node for node. */
+  Mesh.prototype.view = function (k) {
+    var c = k ? -0.5 : 1, s = k === 1 ? -sqrt(3) / 2 : k === 2 ? sqrt(3) / 2 : 0, S = this.S, V = Object.create(this);
+    var fw = function (p) { return [c * p[0] - s * p[1], s * p[0] + c * p[1], p[2]]; }, bw = function (p) { return [c * p[0] + s * p[1], -s * p[0] + c * p[1], p[2]]; };
+    V.S = { node: function (p) { return S.node(fw(p)); }, at: function (i) { return bw(S.at(i)); } };
+    V.id = String(k + 1); V.turn = fw;
+    return V;
+  };
   Mesh.prototype.tag = function (name) { var t = this.tagIx[name]; if (t === undefined) { t = this.tagIx[name] = this.tags.length; this.tags.push(name); } return t; };
   /* an element of three or four nodes, turned so that its normal points along `want` (a vector, or a function of its centre) */
   Mesh.prototype.elem = function (n, t, tag, want) {
@@ -57,6 +69,7 @@ var FLOATMESH = (function (I, B3) {
   /* a beam from node a to node b: `up` is its web's direction, and its axis is set off along it by half the plate plus its centroid */
   Mesh.prototype.beam = function (a, b, name, w, up, plateT, tag) {
     if (!(w > 1e-9) || a === b) return;
+    up = this.turn(up);
     var s = this.sec(name, w), e = name === 'strut_pipe' ? 0 : plateT / 2 + s.yc, l = { kind: 'beam', a: a, b: b, sec: s, E: I.STEEL.E, nu: I.STEEL.nu, rho: I.STEEL.rho, up: up, role: tag };
     if (e) l.off = [up[0] * e, up[1] * e, up[2] * e];
     this.lines.push(l);
@@ -224,9 +237,10 @@ var FLOATMESH = (function (I, B3) {
     });
     return W;
   }
-  /* a ring frame: from the wall in by DEEP, m elements across, with a face plate round its inner edge */
-  function ringFrame(M, name, c, R, TH, wallRow, z, m) {
-    var S = M.S, rows = [wallRow];
+  /* a ring frame: from the wall in by DEEP, one element across (the shell's membrane bends exactly in its own plane, so one is
+     enough), with a face plate round its inner edge */
+  function ringFrame(M, name, c, R, TH, wallRow, z) {
+    var S = M.S, rows = [wallRow], m = 1;
     for (var k = 1; k <= m; k++) { var r = R - I.DEEP * k / m; rows.push(TH.map(function (a) { return S.node([c[0] + r * Math.cos(a * D2R), c[1] + r * Math.sin(a * D2R), z]); })); }
     for (k = 0; k < m; k++) for (var ia = 0; ia < TH.length; ia++) { var ib = (ia + 1) % TH.length; M.elem([rows[k][ia], rows[k][ib], rows[k + 1][ib], rows[k + 1][ia]], 0.020, name + '.ring', [0, 0, 1]); }
     var inner = rows[m];
@@ -238,9 +252,9 @@ var FLOATMESH = (function (I, B3) {
 
   /* column 1: its wall, discs with their chords, ring frames; gives its nodes by angle and row */
   function outerColumn(M, G) {
-    var L = M.L, name = 'column1', cx = -H.R, c = [cx, 0], R = H.ro, TH = G.TH1, Z = G.Z1, S = M.S;
+    var L = M.L, name = 'column' + M.id, cx = -H.R, c = [cx, 0], R = H.ro, TH = G.TH1, Z = G.Z1, S = M.S;
     var W = wall(M, name, c, R, TH, Z, I.outerAngles());
-    I.LEVELS.outer.rings.forEach(function (z) { ringFrame(M, name, c, R, TH, W[posIx(Z, z)], z, L.step === 1 ? 2 : 1); });
+    I.LEVELS.outer.rings.forEach(function (z) { ringFrame(M, name, c, R, TH, W[posIx(Z, z)], z); });
     /* the discs: strips between the kept chords, and the two pieces beyond the outermost */
     var O = G.Ukept, allO = I.longU(), d = 2 * R / Math.max(2, Math.round(2 * R / L.h));
     [['keel', H.keel, 1], ['flat', -18.25, 1], ['flat', -13.0, 1], ['top', H.top, -1]].forEach(function (disc) {
@@ -293,26 +307,38 @@ var FLOATMESH = (function (I, B3) {
   function centreColumn(M, G) {
     var L = M.L, name = 'center_column', c = [0, 0], R = H.rc, TH = G.TH0, Z = G.Z0, S = M.S, N = TH.length;
     var W = wall(M, name, c, R, TH, Z, I.centreAngles());
-    I.LEVELS.centre.rings.forEach(function (z) { ringFrame(M, name, c, R, TH, W[posIx(Z, z)], z, L.step === 1 ? 2 : 1); });
+    I.LEVELS.centre.rings.forEach(function (z) { ringFrame(M, name, c, R, TH, W[posIx(Z, z)], z); });
     var ri = R / 2, nr = Math.max(2, Math.round((R - ri) / L.h)), spokes = G.spokes;
     [['keel', H.keel, 1], ['flat', -13.0, 1], ['top', H.top, -1]].forEach(function (disc) {
       var z = disc[1], up = [0, 0, disc[2]], tag = name + '.' + disc[0], rows = [W[posIx(Z, z)]];
       for (var k = 1; k <= nr; k++) { var r = R - (R - ri) * k / nr; rows.push(TH.map(function (a) { return S.node([r * Math.cos(a * D2R), r * Math.sin(a * D2R), z]); })); }
       for (k = 0; k < nr; k++) for (var ia = 0; ia < N; ia++) { var ib = (ia + 1) % N; M.elem([rows[k][ia], rows[k][ib], rows[k + 1][ib], rows[k + 1][ia]], 0.032, tag, up); }
-      /* the core: a four-sided patch of a x b quads inside the inner ring, and one layer of quads between them */
-      var inner = rows[nr], a = Math.ceil(N / 4), b = N / 2 - a, i0 = 0, best = 1e9;
+      /* The core: a four-sided patch inside the inner ring, its corners on the ring's lines nearest 45, 135, 225 and 315 degrees.
+         At Normal and Coarse the patch takes the ring's count and one layer of quads joins them. At Fine, where every one of the
+         wall's stiffeners has its line and the ring's nodes are 0.44 m apart, the patch is ns x ns at about the size and the layer
+         between is filled from both sides (a few three-corner pieces, inside the ring stiffener where the disc is calm). */
+      var inner = rows[nr], a = Math.ceil(N / 4), b = N / 2 - a, i0 = 0, best = 1e9, ns = Math.max(1, Math.round(ri / L.h));
       TH.forEach(function (t, i) { var dd = abs(norm360(t - 45)); dd = Math.min(dd, 360 - dd); if (dd < best) { best = dd; i0 = i; } });
       var corner = [i0, (i0 + a) % N, (i0 + a + b) % N, (i0 + 2 * a + b) % N], hs = 0.5 * ri * Math.SQRT2, cp = corner.map(function (q) { var t = TH[q] * D2R; return [hs * Math.cos(t), hs * Math.sin(t)]; });
-      var side = [a, b, a, b], sq = [];
-      for (var sd = 0; sd < 4; sd++) for (var q = 0; q < side[sd]; q++) { var f = q / side[sd], p0 = cp[sd], p1 = cp[(sd + 1) % 4]; sq.push([p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f]); }
+      var zip = L.step === 1 && a > ns, side = zip ? [ns, ns, ns, ns] : [a, b, a, b], Nq = 2 * (side[0] + side[1]), sq = [], q, i;
+      for (var sd = 0; sd < 4; sd++) for (q = 0; q < side[sd]; q++) { var f = q / side[sd], p0 = cp[sd], p1 = cp[(sd + 1) % 4]; sq.push([p0[0] + (p1[0] - p0[0]) * f, p0[1] + (p1[1] - p0[1]) * f]); }
       var sqn = sq.map(function (p) { return S.node([p[0], p[1], z]); });
-      for (q = 0; q < N; q++) { var i = (i0 + q) % N, i2 = (i0 + q + 1) % N; M.elem([inner[i], inner[i2], sqn[(q + 1) % N], sqn[q]], 0.032, tag, up); }
+      if (zip) {
+        var xy = function (n) { var pt = S.at(n); return [pt[0], pt[1]]; }, ringSide = [a, b, a, b];
+        for (sd = 0; sd < 4; sd++) {
+          var Pc = [], Qc = [];
+          for (q = 0; q <= ringSide[sd]; q++) Pc.push(inner[(corner[sd] + q) % N]);
+          for (q = 0; q <= ns; q++) Qc.push(sqn[(sd * ns + q) % Nq]);
+          zipTris(Pc, Qc, xy).forEach(function (n) { M.elem(n, 0.032, tag, up); });
+        }
+      } else for (q = 0; q < N; q++) { i = (i0 + q) % N; var i2 = (i0 + q + 1) % N; M.elem([inner[i], inner[i2], sqn[(q + 1) % N], sqn[q]], 0.032, tag, up); }
+      a = side[0]; b = side[1];
       /* the patch by transfinite interpolation over its four sides: (u along sides 0 and 2, v along sides 3 and 1) */
       var g = [];
       for (var v = 0; v <= b; v++) {
         g.push([]);
         for (var u = 0; u <= a; u++) {
-          var bot = sq[u], top = sq[(2 * a + b - u) % N], lef = sq[(N - v) % N], rig = sq[a + v];
+          var bot = sq[u], top = sq[(2 * a + b - u) % Nq], lef = sq[(Nq - v) % Nq], rig = sq[a + v];
           var C00 = sq[0], C10 = sq[a], C11 = sq[a + b], C01 = sq[2 * a + b], fu = u / a, fv = v / b;
           var x = (1 - fv) * bot[0] + fv * top[0] + (1 - fu) * lef[0] + fu * rig[0] - ((1 - fu) * (1 - fv) * C00[0] + fu * (1 - fv) * C10[0] + fu * fv * C11[0] + (1 - fu) * fv * C01[0]);
           var y = (1 - fv) * bot[1] + fv * top[1] + (1 - fu) * lef[1] + fu * rig[1] - ((1 - fu) * (1 - fv) * C00[1] + fu * (1 - fv) * C10[1] + fu * fv * C11[1] + (1 - fu) * fv * C01[1]);
@@ -329,7 +355,7 @@ var FLOATMESH = (function (I, B3) {
 
   /* pontoon 1, in its own axes s, u, v: decks, sides, web frames, bulkhead, partial frames and longitudinals */
   function pontoon(M, G, W0, W1) {
-    var L = M.L, name = 'pontoon1', S = M.S, w = H.pb / 2, hh = H.ph / 2, pp = I.partials(), sc = I.hubCorner(), sT = H.R;
+    var L = M.L, name = 'pontoon' + M.id, S = M.S, w = H.pb / 2, hh = H.ph / 2, pp = I.partials(), sc = I.hubCorner(), sT = H.R;
     var P = function (s, u, v) { return [-s, -u, H.pz + v]; }, U = G.U, SS = G.SS, ZP = G.ZP, VP = ZP.map(function (z) { return z - H.pz; });
     var uA = H.rc * Math.sin(PI / 3), T60 = Math.tan(PI / 3), st = I.stations(), frames = st.map(function (s) { return { s: s, lo: 0 }; });
     frames.push({ s: pp.open.s, lo: pp.open.u - 1e-9 }, { s: pp.plate.s, lo: pp.plate.u - 1e-6 });
@@ -402,7 +428,7 @@ var FLOATMESH = (function (I, B3) {
     var D = { top: deck(hh), bot: deck(-hh) };
     function atS(lines, k, s) { var l = lines[k], j = l.s.findIndex(function (x) { return abs(x - s) < 1e-9; }); if (j < 0) throw new Error('mesh: no deck node at ' + s); return l.n[j]; }
     /* the sides: the side line's stations by the rows, from the hub corner to where the side touches the outer column */
-    var allV = I.sideV(), shV = share(VP.slice(1, -1), allV), sides = {};   // onto the inner rows only, as on the decks
+    var allV = G.sideV, shV = share(VP.slice(1, -1), allV), sides = {};   // onto the inner rows only, as on the decks
     [[U.length - 1, 1, '+'], [0, -1, '-']].forEach(function (q) {
       var k = q[0], sg = q[1], u = sg * w, sl = D.top[k].s, tag = name + '.shell_side' + q[2], grid = [];
       if (sl.join() !== D.bot[k].s.join()) throw new Error('mesh: the two decks differ at the side');
@@ -429,7 +455,7 @@ var FLOATMESH = (function (I, B3) {
       for (k = 0; k < m; k++) for (var i = 0; i + 1 < outer.length; i++) M.elem([rows[k][i], rows[k][i + 1], rows[k + 1][i + 1], rows[k + 1][i]], t, tag, want);
       return rows;
     }
-    var m = L.step === 1 ? 2 : 1, a = w - I.DEEP, b = hh - I.DEEP, normS = [-1, 0, 0];
+    var m = 1, a = w - I.DEEP, b = hh - I.DEEP, normS = [-1, 0, 0];
     function faceAlong(nodes, up, tag) { for (var i = 0; i + 1 < nodes.length; i++) M.beam(nodes[i], nodes[i + 1], 'face_plate', 1, up, 0, tag); }
     st.forEach(function (s, kf) {
       var botN = U.map(function (u, k) { return atS(D.bot, k, s); }), topN = U.map(function (u, k) { return atS(D.top, k, s); });
@@ -469,19 +495,23 @@ var FLOATMESH = (function (I, B3) {
     });
   }
 
-  /* strut 1: a tube from the centre column's wall to column 1's, in pieces; its ends tied to the wall nodes near them */
+  /* strut 1: a tube from the centre column's wall to column 1's, in pieces; its ends tied to the wall nodes round them */
   function strut(M, G, W0, W1) {
-    var L = M.L, S = M.S, z = H.strutZ, a = W0[posIx(G.Z0, z)][angIx(G.TH0, 180)], b = W1[posIx(G.Z1, z)][angIx(G.TH1, 0)];
-    var pa = S.at(a), pb = S.at(b), len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]), n = Math.max(10, Math.round(len / L.h)), prev = a, k;
-    for (k = 1; k <= n; k++) { var q = k === n ? b : S.node([pa[0] + (pb[0] - pa[0]) * k / n, pa[1] + (pb[1] - pa[1]) * k / n, z]); M.beam(prev, q, 'strut_pipe', 1, [0, 0, 1], 0, 'strut1.brace'); prev = q; }
-    [[a, W0], [b, W1]].forEach(function (e) {
-      var p = S.at(e[0]), near = [];
-      e[1].forEach(function (row) { row.forEach(function (nn) { if (nn !== e[0]) { var r = S.at(nn), d = Math.hypot(r[0] - p[0], r[1] - p[1], r[2] - p[2]); if (d <= TIE) near.push([d, nn]); } }); });
-      near.sort(function (x, y) { return x[0] - y[0] || x[1] - y[1]; });
-      M.ties.push({ centre: e[0], nodes: near.map(function (x) { return x[1]; }), role: 'strut1' });
+    var S = M.S, z = H.strutZ, a = W0[posIx(G.Z0, z)][angIx(G.TH0, 180)], b = W1[posIx(G.Z1, z)][angIx(G.TH1, 0)], name = 'strut' + M.id;
+    var pa = S.at(a), pb = S.at(b), n = PIECES, prev = a, k;
+    for (k = 1; k <= n; k++) { var q = k === n ? b : S.node([pa[0] + (pb[0] - pa[0]) * k / n, pa[1] + (pb[1] - pa[1]) * k / n, z]); M.beam(prev, q, 'strut_pipe', 1, [0, 0, 1], 0, name + '.brace'); prev = q; }
+    /* each end is tied to its four neighbours on the wall's lines, one each way (floatFEM's rigid spider of four) */
+    [[W0, posIx(G.Z0, z), angIx(G.TH0, 180)], [W1, posIx(G.Z1, z), angIx(G.TH1, 0)]].forEach(function (e) {
+      var Wn = e[0], r = e[1], c = e[2], N = Wn[r].length, centre = Wn[r][c];
+      var near = [Wn[r][(c + 1) % N], Wn[r + 1][c], Wn[r][(c + N - 1) % N], Wn[r - 1][c]];
+      M.ties.push({ centre: centre, nodes: near, role: name });
     });
-    M.points.strut1 = [a, b];
-    M.points.fairlead1 = W1[posIx(G.Z1, I.HULL.fair.z)][angIx(G.TH1, 180)];
+    M.points[name] = [a, b];
+    /* The fairlead sits on the wall's line at 180 degrees between two rows: what is hung on it is shared by the two nodes around it
+       in proportion, so its total and its height stay. */
+    var fz = H.fair.z, Z = G.Z1, r = 0; while (Z[r + 1] < fz - 1e-9) r++;
+    var lo = W1[r][angIx(G.TH1, 180)], hi = W1[r + 1][angIx(G.TH1, 180)], f = (fz - Z[r]) / (Z[r + 1] - Z[r]);
+    M.points['fairlead' + M.id] = { p: M.turn([-H.fair.r, 0, fz]), nodes: f < 1e-9 ? [lo] : [lo, hi], w: f < 1e-9 ? [1] : [1 - f, f] };
   }
 
   /* the lines the whole mesh shares: wall angles and rows, deck lines and stations */
@@ -502,9 +532,13 @@ var FLOATMESH = (function (I, B3) {
       G.TH0 = G.TH0.concat([mid, mid + 120, mid + 240].map(norm360)).sort(function (p, q) { return p - q; });
     }
     G.spokes = spokes;
-    var zs = I.sideV().map(function (v) { return H.pz + v; });
-    var f1 = [H.keel, -18.25, H.fair.z, -13, -6, 0, 1, 8, H.strutZ, H.top].concat(L.step === 1 ? zs : []).concat(loc ? [H.strutZ - loc] : []);
-    G.Z1 = filled(f1, h);
+    /* The pontoons' side stiffeners: at Fine each has its own row round the outer columns, and the one 0.19 m below the column
+       flat's row (z -18.25) moves up onto it, so that no thin row runs round the columns; at Normal and Coarse they are shared. */
+    G.sideV = I.sideV().map(function (v) { return L.step === 1 && abs(H.pz + v + 18.25) < 0.25 ? -18.25 - H.pz : v; });
+    var zs = G.sideV.map(function (v) { return H.pz + v; });
+    /* the fairlead needs no row of its own (see strut) */
+    var f1 = [H.keel, -18.25, -13, -6, 0, 1, 8, H.strutZ, H.top].concat(L.step === 1 ? zs : []).concat(loc ? [H.strutZ - loc] : []);
+    G.Z1 = filled(f1, L.step === 1 ? FILL1 : h);   // at Fine every row below the pontoons' tops is fixed, so FILL1 acts above them only
     G.ZP = G.Z1.filter(function (z) { return z <= -13 + 1e-9; });
     var f0 = [H.keel, -15, -13, -10, -5, 0, 5, 10, H.strutZ, H.top].concat(loc ? [H.strutZ - loc] : []);
     G.Z0 = filled(f0, h);
@@ -512,17 +546,22 @@ var FLOATMESH = (function (I, B3) {
     return G;
   }
 
-  /* The mesh of the parts asked for (4a: the centre column, column 1, pontoon 1 and strut 1). level: 0 Coarse, 1 Normal, 2 Fine. */
+  /* The mesh of the whole floater: the centre column, then column, pontoon and strut 1 laid down three times, turned by 0, -120 and
+     -240 degrees. Each copy sees the centre column's lines in its own axes. level: 0 Coarse, 1 Normal, 2 Fine. */
   function build(level) {
-    var L = LEVELS[level], M = new Mesh(L), G = grid(L);
-    var W0 = centreColumn(M, G), W1 = outerColumn(M, G);
-    pontoon(M, G, W0, W1);
-    strut(M, G, W0, W1);
+    var L = LEVELS[level], M = new Mesh(L), G = grid(L), W0 = centreColumn(M, G);
+    [0, 1, 2].forEach(function (k) {
+      var V = M.view(k), Gk = Object.create(G);
+      Gk.TH0 = G.TH0.map(function (a) { return norm360(a + 120 * k); });
+      var W1 = outerColumn(V, Gk);
+      pontoon(V, Gk, W0, W1);
+      strut(V, Gk, W0, W1);
+    });
     return { X: Float64Array.from(M.S.P), conn: Int32Array.from(M.conn), emat: Uint8Array.from(M.emat), etag: Uint16Array.from(M.etag), tags: M.tags,
       mat: MATS.map(function (t) { return { name: 'Steel ' + Math.round(t * 1000) + ' mm', t: t, E: I.STEEL.E, nu: I.STEEL.nu, rho: I.STEEL.rho }; }),
       lines: M.lines, ties: M.ties, points: M.points, grid: G, level: L };
   }
 
-  return { LEVELS: LEVELS, MATS: MATS, TIE: TIE, build: build, grid: grid, filled: filled, ring: ring, share: share, shareAng: shareAng, strip: strip, zipTris: zipTris };
+  return { LEVELS: LEVELS, MATS: MATS, build: build, grid: grid, filled: filled, ring: ring, share: share, shareAng: shareAng, strip: strip, zipTris: zipTris };
 })(typeof FLOATIN !== 'undefined' ? FLOATIN : require('./inside3s.js'), typeof FEM3 !== 'undefined' ? FEM3 : require('./core3d.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FLOATMESH;
