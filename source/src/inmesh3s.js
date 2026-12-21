@@ -555,9 +555,31 @@ var FLOATMESH = (function (I, B3) {
       pontoon(V, Gk, W0, W1);
       strut(V, Gk, W0, W1);
     });
-    return { X: Float64Array.from(M.S.P), conn: Int32Array.from(M.conn), emat: Uint8Array.from(M.emat), etag: Uint16Array.from(M.etag), tags: M.tags,
-      mat: MATS.map(function (t) { return { name: 'Steel ' + Math.round(t * 1000) + ' mm', t: t, E: I.STEEL.E, nu: I.STEEL.nu, rho: I.STEEL.rho }; }),
+    var out = { X: Float64Array.from(M.S.P), conn: Int32Array.from(M.conn), emat: Uint8Array.from(M.emat), etag: Uint16Array.from(M.etag), tags: M.tags,
+      mat: MATS.map(function (t) { return { name: 'Steel ' + Math.round(t * 1000) + ' mm', t: t, E: I.STEEL.E, nu: I.STEEL.nu, rho: I.STEEL.rho, rho0: I.STEEL.rho }; }),
       lines: M.lines, ties: M.ties, points: M.points, grid: G, level: L };
+    return fullSteel(out);
+  }
+
+  /* Straight-sided elements on a round plate cover a little less than the plate (and a deck that meets a round wall a little more),
+     and a face plate round a ring is a little shorter than the ring. So that the mesh carries the drawing's steel at every size, each
+     plate thickness and each kind of beam gets the density that makes its mass the drawing's: within 0.15 % of steel's at Fine and
+     0.75 % at Coarse. Stiffness is left as it is. rho0 keeps steel's own. */
+  function fullSteel(m) {
+    var exact = I.steel(I.build().features).groups, copies = { center_column: 1, column: 3, pontoon: 3, strut: 3 }, X = m.X, ne = m.conn.length / 4;
+    var want = function (tag) { var g = tag.replace(/^(column|pontoon|strut)\d\./, '$1.'); return exact[g].kg / copies[g.split('.')[0]]; };
+    var P = function (i) { return [X[3 * i], X[3 * i + 1], X[3 * i + 2]]; }, area3 = function (a, b, c) { return 0.5 * Math.hypot.apply(null, cross(sub(b, a), sub(c, a))); };
+    var has = m.mat.map(function () { return 0; }), wants = m.mat.map(function () { return 0; }), seen = {};
+    for (var e = 0; e < ne; e++) {
+      var n = [m.conn[4 * e], m.conn[4 * e + 1], m.conn[4 * e + 2], m.conn[4 * e + 3]], k = m.emat[e], tag = m.tags[m.etag[e]];
+      has[k] += m.mat[k].t * m.mat[k].rho * (area3(P(n[0]), P(n[1]), P(n[2])) + (n[2] !== n[3] ? area3(P(n[0]), P(n[2]), P(n[3])) : 0));
+      if (!seen[tag]) { seen[tag] = 1; wants[k] += want(tag); }
+    }
+    m.mat.forEach(function (q, k) { if (has[k] > 0) q.rho *= wants[k] / has[k]; });
+    var roles = {};
+    m.lines.forEach(function (l) { var r = roles[l.role] || (roles[l.role] = { has: 0, lines: [] }); r.has += l.rho * l.sec.A * Math.hypot.apply(null, sub(P(l.b), P(l.a))); r.lines.push(l); });
+    Object.keys(roles).forEach(function (r) { var f = want(r) / roles[r].has; roles[r].lines.forEach(function (l) { l.rho *= f; }); });
+    return m;
   }
 
   return { LEVELS: LEVELS, MATS: MATS, build: build, grid: grid, filled: filled, ring: ring, share: share, shareAng: shareAng, strip: strip, zipTris: zipTris };
