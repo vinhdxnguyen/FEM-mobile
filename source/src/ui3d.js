@@ -1227,7 +1227,7 @@
   function mount() {
     var app = $('app'), top = $('top');
     stage = $('stage');
-    add(top, '<button id="b3Open" class="chip c3" aria-label="Open the 3D floater">3D</button><button id="b3Back" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
+    add(top, '<button id="b3Open" class="chip c3" aria-label="Open 3D Floater [beam]">3D</button><button id="b3Back" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
       '<button id="b3Fit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="b3Menu" class="ib" aria-label="Cases and model values">' + ICON.menu + '</button>', $('bUndo'));
     add(stage, '<canvas id="cv3" role="img" aria-label="3D view of the floater. Drag to turn, two fingers to move and zoom, tap a point to pick it."></canvas><canvas id="ov3" aria-hidden="true"></canvas>', $('toast'));
     add(document.body, '<div id="toast3" role="status" aria-live="polite" hidden></div>');
@@ -1334,7 +1334,7 @@
     add(document.body, '<div id="cases3" class="sheet" hidden><div class="head"><h2>' + NAME3 + '</h2><button class="btn" data-x3>Done</button></div>' +
       '<p>Start with a ready-made case of supports and loads, or with none and add your own.</p><div class="btnrow">' +
       '<button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
-      '<p>Each is explained under Ready-made cases in the menu, where you can change it later.</p></div>');
+      '<p>Done keeps the case it has now. Each is explained under Ready-made cases in the menu, where you can change it later.</p></div>');
     cv = $('cv3'); rctx = cv.getContext('2d'); ov = $('ov3'); ctx = ov.getContext('2d');
   }
   /* a second tap within a few seconds confirms a step that throws work away */

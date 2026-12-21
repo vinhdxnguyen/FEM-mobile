@@ -43,3 +43,4 @@
 .sheet .field[hidden],.sheet #own3[hidden],.sheet #in3Inside[hidden]{display:none}
 @media (max-width:359px){#top{padding-left:calc(8px + env(safe-area-inset-left,0px))}#top .ib{width:38px}.c3{padding:0 8px}}
 @media (orientation:landscape) and (max-height:500px){#opts3{padding-top:4px;padding-bottom:4px}#tools3{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools3 button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
+#app.m3d #top .brand{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
