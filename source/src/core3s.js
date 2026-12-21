@@ -436,16 +436,28 @@ var FEMS = (function () {
      thin: the half width of sticks, legs and blocks, in metres (they have no size of their own).
      A beam may say how its body is drawn past its two nodes, where it runs on into another part: draw { a, b } lengthens it by so many
      metres beyond each end, and { va, vb } shorten that by so much for each metre a point sits off the middle of the section, which
-     cuts the end to a point as where three boxes meet. This changes the picture only. */
+     cuts the end to a point as where three boxes meet. { ma, mb }, a unit vector at either end, is the plane through the node that
+     the body runs on to where it meets another beam at an angle, so the two meet in a mitre: ma is the beam's own way in at end a
+     less the other's way in, made one long. Either may also be a list of planes through the node, such as the faces of a wall a bar
+     ends against from outside its bend, and the body runs on to the farthest of them; { na, nb } is such a list where the bar meets
+     the inside of the bend, and the body runs on to the nearest. The body is only lengthened, never cut short. These change the
+     picture only. */
   function partSkin(model, thin) {
     var X = model.X, nd = dims(model).nd, V = [], node = [], end = [], wy = [], wz = [], quad = [], ql = [], kind = [], NS = 12, i, k;
     function pt(n, off, e, y, z) { V.push(X[3 * n] + off[0], X[3 * n + 1] + off[1], X[3 * n + 2] + off[2]); node.push(n); end.push(e); wy.push(y || 0); wz.push(z || 0); return node.length - 1; }
     function tubeOf(l, i, ring, kd, open) {   // ring: [[y, z], ...] round the section, anticlockwise seen from end b; open: a strip, not closed
       var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]); if (!(L > 0)) return;
       var R = beams().rotOf([d[0] / L, d[1] / L, d[2] / L], l.up || [0, 0, 1]), A = [], Bv = [], q, dr = l.draw, o = l.kind === 'beam' && l.off ? l.off : [0, 0, 0];
+      var mit = function (m, s, w) {   // how far a point at w off the node runs on to the plane m through it (s: 1 at end a, -1 at end b)
+        var c = s * (m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / L; return c > 0.2 ? (m[0] * w[0] + m[1] * w[1] + m[2] * w[2]) / c : NaN;
+      }, runOn = function (m, s, w, near) {   // to the plane m, or to the farthest (nearest) of a list of planes; never back
+        var ms = typeof m[0] === 'number' ? [m] : m, e = NaN;
+        for (var j = 0; j < ms.length; j++) { var q = mit(ms[j], s, w); if (q === q) e = e === e ? (near ? Math.min(e, q) : Math.max(e, q)) : q; }
+        return e > 0 ? Math.min(e, 1) : 0;
+      };
       for (q = 0; q < ring.length; q++) {
         var y = ring[q][0], z = ring[q][1], off = [o[0] + R[3] * y + R[6] * z, o[1] + R[4] * y + R[7] * z, o[2] + R[5] * y + R[8] * z];
-        var ea = dr ? (Number(dr.a) || 0) - (Number(dr.va) || 0) * Math.abs(y) : 0, eb = dr ? (Number(dr.b) || 0) - (Number(dr.vb) || 0) * Math.abs(y) : 0;
+        var ea = dr ? (Number(dr.a) || 0) - (Number(dr.va) || 0) * Math.abs(y) + (dr.ma ? runOn(dr.ma, 1, off) : 0) + (dr.na ? runOn(dr.na, 1, off, true) : 0) : 0, eb = dr ? (Number(dr.b) || 0) - (Number(dr.vb) || 0) * Math.abs(y) + (dr.mb ? runOn(dr.mb, -1, off) : 0) + (dr.nb ? runOn(dr.nb, -1, off, true) : 0) : 0;
         A.push(pt(l.a, [off[0] - ea * d[0] / L, off[1] - ea * d[1] / L, off[2] - ea * d[2] / L], 0, y, z)); Bv.push(pt(l.b, [off[0] + eb * d[0] / L, off[1] + eb * d[1] / L, off[2] + eb * d[2] / L], 1, y, z));
       }
       for (q = 0; q < (open ? ring.length - 1 : ring.length); q++) { var r = (q + 1) % ring.length; quad.push(A[q], A[r], Bv[r], Bv[q]); ql.push(i); kind.push(kd); }

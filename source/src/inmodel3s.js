@@ -24,6 +24,51 @@ var FLOATINEX = (function (FM, I) {
 
   /* H: what the screen's builders share (F the shell core, B3 the beam core and the floater's shape, surface, S_FIX, AFLOAT, draftOf,
      load, onlyLoads, placed). */
+  /* Bars drawn so that where they meet nothing parts; the model is the same, only the picture changes (see partSkin's draw).
+     Where two bars end at one node at an angle, as the side stiffeners of two pontoons where their walls meet at the hub, each is
+     drawn standing off its own plate, so their ends would part: they are drawn on to meet in a mitre. A bar that ends against a
+     plate at a slant, as a pontoon's outer stiffener at a round column, a chord meeting a column's wall from inside, or a strut's
+     tube against the faces of a round wall, is drawn on to the plate's faces at its node, so no corner of it stands short. */
+  function drawJoints(X, conn, beams) {
+    var at = function (q) { return [X[3 * q], X[3 * q + 1], X[3 * q + 2]]; }, dot = function (a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    var unit = function (a) { var l = Math.hypot(a[0], a[1], a[2]); return l > 0 ? [a[0] / l, a[1] / l, a[2] / l] : null; };
+    var way = function (n, far) { var p = at(n), q = at(far); return unit([q[0] - p[0], q[1] - p[1], q[2] - p[2]]); };
+    var set = function (l, k, v) { l.draw = l.draw || {}; l.draw[k] = v; };
+    var endsAt = {};
+    beams.forEach(function (l) { if (l.kind === 'beam') [[l.a, 'a', l.b], [l.b, 'b', l.a]].forEach(function (t) { (endsAt[t[0]] = endsAt[t[0]] || []).push({ l: l, k: t[1], far: t[2] }); }); });
+    Object.keys(endsAt).forEach(function (n) {
+      var E = endsAt[n]; if (E.length !== 2) return;
+      var w = E.map(function (t) { return way(n, t.far); }), c = dot(w[0], w[1]);
+      if (c < -0.995 || c > 0.9) return;   // one bar running on, or folded back
+      var o = E.map(function (t) { return unit(t.l.off || [0, 0, 0]); });
+      if (!o[0] || !o[1] || dot(o[0], o[1]) < 0.3) return;   // bars on two sides of a wall never meet
+      var u = unit([w[0][0] - w[1][0], w[0][1] - w[1][1], w[0][2] - w[1][2]]);
+      set(E[0].l, 'm' + E[0].k, u); set(E[1].l, 'm' + E[1].k, [-u[0], -u[1], -u[2]]);
+    });
+    var faces = {};
+    for (var e = 0; e < conn.length / 4; e++) {
+      var c4 = [0, 1, 2, 3].map(function (j) { return conn[4 * e + j]; }), cs = c4.filter(function (v, j) { return c4.indexOf(v) === j; }), P = cs.map(at);
+      var nv = unit([(P[1][1] - P[0][1]) * (P[P.length - 1][2] - P[0][2]) - (P[1][2] - P[0][2]) * (P[P.length - 1][1] - P[0][1]), (P[1][2] - P[0][2]) * (P[P.length - 1][0] - P[0][0]) - (P[1][0] - P[0][0]) * (P[P.length - 1][2] - P[0][2]), (P[1][0] - P[0][0]) * (P[P.length - 1][1] - P[0][1]) - (P[1][1] - P[0][1]) * (P[P.length - 1][0] - P[0][0])]);
+      var mid = [0, 1, 2].map(function (j) { return P.reduce(function (s, p) { return s + p[j]; }, 0) / P.length; });
+      if (nv) cs.forEach(function (q) { (faces[q] = faces[q] || []).push({ n: nv, mid: mid }); });
+    }
+    Object.keys(endsAt).forEach(function (n) {
+      endsAt[n].forEach(function (t) {
+        if (t.l.draw && t.l.draw['m' + t.k]) return;   // drawn on to a mitre already
+        if (endsAt[n].some(function (s) { return s !== t && s.l.role === t.l.role; })) return;   // the bar runs on here
+        var w = way(n, t.far), F = [];
+        (faces[n] || []).forEach(function (f) {
+          var c = dot(f.n, w); if (Math.abs(c) < 0.2) return;
+          var g = c > 0 ? f.n : [-f.n[0], -f.n[1], -f.n[2]];
+          if (!F.some(function (h) { return dot(h.n, g) > 0.99996; })) F.push({ n: g, mid: f.mid });
+        });
+        if (!F.length) return;
+        /* the faces bend towards the bar (it meets the inside of the bend) when one face stands in front of another's plane */
+        var p = at(n), inside = F.some(function (f) { return F.some(function (h) { return h !== f && dot(h.n, [f.mid[0] - p[0], f.mid[1] - p[1], f.mid[2] - p[2]]) > 1e-6; }); });
+        set(t.l, (inside ? 'n' : 'm') + t.k, F.map(function (f) { return f.n; }));
+      });
+    });
+  }
   function build(level, opt, H) {
     var F = H.F, B3 = H.B3, AF = H.AFLOAT, GEO = B3.GEO, STEEL = I.STEEL, m = FM.build(level), ne = m.conn.length / 4, nn = m.X.length / 3, i, k;
     /* the elements in the order of their parts, so that each part is one block and its outline is drawn where it meets another */
@@ -43,6 +88,7 @@ var FLOATINEX = (function (FM, I) {
     var model = { kind: 'shell', X: m.X, conn: conn, emat: emat, mat: mats, lines: m.lines.slice(), points: [] };
     var beams = model.lines.slice();
     beams.forEach(function (l) { l.f = l.rho / STEEL.rho; });   // each beam's share of steel's density that gives it the drawing's steel
+    drawJoints(m.X, conn, beams);
     /* the strut ends: tied to their four neighbours on the wall by links a thousand times as stiff as the wall, hidden by it */
     var kLink = 1e3 * STEEL.E * mats[0].t;
     m.ties.forEach(function (q) { F.joint(model, q.centre, q.nodes, { k: kLink }).lines.forEach(function (j) { model.lines[j].inside = true; }); });

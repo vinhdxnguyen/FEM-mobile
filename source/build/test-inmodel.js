@@ -50,6 +50,16 @@ const slow = {};
   const S = F.partSkin(m, 1), shown = m.lines.filter((l) => l.kind === 'beam').length, nT = m.lines.filter((l) => l.sec && l.sec.name === 'stiff_T').length, nF = m.lines.filter((l) => l.sec && l.sec.name === 'face_plate').length;
   ok(m.lines.filter((l) => l.kind === 'link').every((l) => l.inside) && m.lines.filter((l) => l.kind === 'link').length === 24, tag + 'the struts\' ends are tied by four hidden links each');
   ok(S.quad.length / 4 >= 2 * nT + nF + (shown - nT - nF) * 8 && S.kind.every((k) => k !== 4), tag + 'every stiffener is drawn as its web and flange, a face plate as its bar, a strut as its tube', S.quad.length / 4 + ' strips for ' + shown + ' beams');
+  {   // where the side stiffeners of two pontoons end at the hub's corners, their drawn ends meet; no drawn bar runs on far
+    const pts = {}; for (let q = 0; q < S.ql.length; q++) { const li = S.ql[q]; if (li < 0) continue; for (let k = 0; k < 4; k++) { const v = S.quad[4 * q + k]; (pts[li + ':' + S.end[v]] = pts[li + ':' + S.end[v]] || new Set()).add(v); } }
+    const rc = 6.25 / Math.sin(Math.PI / 3), at = {}; let pairs = 0, worst = 0;
+    m.lines.forEach((l, i) => { if (!/long_stiff_side/.test(l.role)) return; [[l.a, 0], [l.b, 1]].forEach(([n, e]) => { if (Math.abs(Math.hypot(m.X[3 * n], m.X[3 * n + 1]) - rc) < 1e-6) (at[n] = at[n] || []).push(i + ':' + e); }); });
+    Object.values(at).forEach((E) => { if (E.length !== 2) return; pairs++; const [pa, pb] = E.map((k) => [...pts[k]]);
+      pa.forEach((a) => { let best = Infinity; pb.forEach((b) => { if (Math.abs(S.wz[a] - S.wz[b]) < 1e-9 && Math.abs(S.wy[a]) === Math.abs(S.wy[b])) best = Math.min(best, Math.hypot(S.V[3 * a] - S.V[3 * b], S.V[3 * a + 1] - S.V[3 * b + 1], S.V[3 * a + 2] - S.V[3 * b + 2])); }); worst = Math.max(worst, best); }); });
+    ok(pairs === [6, 9, 24][lv] && worst < 1e-6, tag + 'the side stiffeners of two pontoons meet in a mitre at each corner of the hub, drawn with no gap', pairs + ' pairs, ' + worst);
+    const runOn = m.lines.filter((l) => l.draw).map((l) => [].concat(l.draw.ma || [], l.draw.mb || [], l.draw.na || [], l.draw.nb || []).length).reduce((a, b) => a + b, 0);
+    ok(runOn > 0 && m.lines.filter((l) => l.kind === 'beam').every((l) => !l.draw || ['a', 'b', 'va', 'vb'].every((k) => !(k in l.draw))), tag + 'bars are drawn on to where they meet, by planes alone', runOn);
+  }
   if (lv === 2 && !process.env.FINE) return;
   // the push on the centre column: the balance of a body on springs
   const r = X.run(ex, cfg);
