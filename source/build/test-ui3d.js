@@ -33,7 +33,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#b3Solve'); t.ui().anim = 1; t.frame();
   ok('A solve gives a result', t.ui().mode === 'result' && !!t.ui().result && !t.hidden('o3Result'));
   ok('A bending only is on with water springs', t.ui().elastic === true && /Bending up to [\d.]+ mm/.test(t.text('res3Max')), t.text('res3Max'));
-  ok('A water springs sit under the columns', t.S().supports.filter((q) => q.type === 'water').every((q) => /^c\d:0$/.test(q.key)));
+  ok('A water springs sit half way up the pontoons', t.S().supports.filter((q) => q.type === 'water').every((q) => /^c\d:1$/.test(q.key)));
   near('A columns and pontoons bend about 32 mm', t.ui().maxHull * 1e3, 32.21, 0.01);
   near('A the most on screen, on a strut, is about 33 mm', t.ui().maxShown * 1e3, 33.36, 0.01);
   ok('A the strut figure is the largest on screen', Math.abs(t.ui().maxStrut - t.ui().maxShown) < 1e-12 && t.ui().maxStrut > t.ui().maxHull);
@@ -111,7 +111,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.tapNode('c1:0'); ok('C a double tap does not undo the first tap', t.S().supports.length === 1);
   t.ui().lastAdd.t -= 2000; t.tapNode('c1:0'); ok('C a later second tap removes it', t.S().supports.length === 0);
   t.click('[data-s3="water"]'); t.tapNode('p0:1'); ok('C water spring refused on a pontoon', t.S().supports.length === 0 && /column/.test(t.text('toast3')));
-  t.tapNode('c2:1'); ok('C water spring goes under that column', t.S().supports.length === 1 && t.S().supports[0].key === 'c2:0' && t.S().supports[0].type === 'water' && /under the column/.test(t.text('toast3')), t.text('toast3'));
+  t.tapNode('c2:3'); ok('C water spring goes on that column half way up the pontoons', t.S().supports.length === 1 && t.S().supports[0].key === 'c2:1' && t.S().supports[0].type === 'water' && /pontoon level\.$/.test(t.text('toast3')), t.text('toast3'));
   t.tapNode('c0:0'); t.tapNode('c1:6'); t.tapNode('c3:3');
   ok('C four water springs', t.S().supports.filter((q) => q.type === 'water').length === 4);
   t.click('#tools3 [data-m3="load"]'); t.setInput('load3Val', 3); t.click('[data-d3="2-"]'); t.tapNode('c0:6');
@@ -361,7 +361,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
 
   t = open(O({ storage: { 'femmobile3d.v1': '{"v":1,"open":true,"opts":{"E":200,"G":10},"supports":[{"key":"c2:4","type":"water"},{"key":"p0:1","type":"water"},{"key":"toString","type":"pin"},{"key":"c1:0","type":"constructor"},{"key":"c1:0","type":"toString"}],"loads":[{"key":"constructor","kind":"F","axis":0,"val":1}]}' } }));
   await t.wait(120);
-  ok('I old or odd saved entries are tidied', t.S().supports.length === 1 && t.S().supports[0].key === 'c2:0' && t.S().loads.length === 0 && t.S().opts.g.cc.G === 79.3 && t.S().opts.g.cc.mat === 'steel' && t.errors.length === 0, JSON.stringify(t.S().supports) + JSON.stringify(t.S().loads) + JSON.stringify(t.S().opts) + t.errors);
+  ok('I old or odd saved entries are tidied', t.S().supports.length === 1 && t.S().supports[0].key === 'c2:1' && t.S().loads.length === 0 && t.S().opts.g.cc.G === 79.3 && t.S().opts.g.cc.mat === 'steel' && t.errors.length === 0, JSON.stringify(t.S().supports) + JSON.stringify(t.S().loads) + JSON.stringify(t.S().opts) + t.errors);
   t.close();
 
   t = open(O({ w: 1600, h: 900, dpr: 1, hash: '#floater', calm: true })); await t.wait(120);
@@ -374,7 +374,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t = open(O({ hash: '#floater' })); await t.wait(120);
   t.click('#b3Solve'); t.click('#b3Details');
   const cells = Array.from(t.doc.querySelectorAll('#det3Body td, #det3Body th')).map((c) => c.textContent);
-  ok('I the result tables hold no power-of-ten leftovers', cells.length > 40 && !cells.some((c) => /\de[-+]\d/.test(c)) && cells.indexOf('5.29') >= 0, cells.filter((c) => /\de[-+]\d/.test(c)).join(' '));
+  ok('I the result tables hold no power-of-ten leftovers', cells.length > 40 && !cells.some((c) => /\de[-+]\d/.test(c)) && cells.indexOf('-5.29') >= 0 && cells.indexOf('-0.0091') >= 0, cells.filter((c) => /\de[-+]\d/.test(c)).join(' '));
   t.close();
 
   // J: the 2D app beside the 3D screen
@@ -717,7 +717,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
     t.click('[data-m3="support"]'); t.click('[data-s3="water"]');
     ok('X Support offers to put it on the selected points', !t.hidden('b3SupSel') && t.text('b3SupSel') === 'Put on the 4 selected points');
     t.S().supports = []; t.click('#b3SupSel');
-    ok('X water springs go on the three column feet; the tower top is on the centre column, so under it', t.S().supports.filter((q) => q.type === 'water').map((q) => q.key).sort().join() === 'c0:0,c1:0,c2:0,c3:0', JSON.stringify(t.S().supports) + t.text('toast3'));
+    ok('X water springs go on the columns half way up the pontoons; the tower top is on the centre column, so on it', t.S().supports.filter((q) => q.type === 'water').map((q) => q.key).sort().join() === 'c0:1,c1:1,c2:1,c3:1', JSON.stringify(t.S().supports) + t.text('toast3'));
     t.click('[data-m3="select"]'); t.click('.chip#b3SelClr'); t.tapNode('c1:2'); t.click('[data-m3="support"]'); t.click('[data-s3="hold"]'); t.click('#b3SupSel');
     ok('X a sideways hold on the selected point', t.S().supports.some((q) => q.key === 'c1:2' && q.type === 'hold'));
     /* a force on selected points */
@@ -776,7 +776,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
     /* a tap puts pressure on one face; Erase takes it off */
     t.click('[data-m3="load"]'); t.click('[data-k3="p"]'); t.click('[data-pw="0"]'); t.setInput('load3Val', '5'); t.frame();
     const c2 = SK().faces.findIndex((f) => f.kind === 'wall' && M().members[f.member].key === 'col2' && t.S().floads.every((q) => q.f !== f.key) && (() => { const m = mid(f); return api.FEM3 && m[0] > 0; })());
-    let tapped = null; for (let i = 0; i < SK().faces.length && !tapped; i++) { const f = SK().faces[i]; if (f.kind !== 'wall' || t.S().floads.some((q) => q.f === f.key)) continue; const n0 = t.S().floads.length, m = mid(f); t.tapScreen(m[0], m[1]); if (t.S().floads.length > n0) { tapped = t.S().floads[t.S().floads.length - 1]; tapped.at = m; } }
+    let tapped = null; for (let i = 0; i < SK().faces.length && !tapped; i++) { const f = SK().faces[i]; if (f.kind !== 'wall' || t.S().floads.some((q) => q.f === f.key)) continue; const n0 = t.S().floads.length, m = mid(f); if (!t.S().supports.every((q) => { const p = t.nodeXY(q.key); return !p || Math.hypot(p[0] - m[0], p[1] - m[1]) > 40; })) continue; /* away from a support, which Erase would take first */ t.tapScreen(m[0], m[1]); if (t.S().floads.length > n0) { tapped = t.S().floads[t.S().floads.length - 1]; tapped.at = m; } }
     ok('X in Load a tap on a face puts 5 kPa on it', !!tapped && tapped.val === 5 && !tapped.d && /^Pressure 5 kPa on a face of/.test(t.text('toast3')), t.text('toast3'));
     const tm = tapped.at; delete tapped.at;
     t.click('[data-m3="erase"]'); t.frame(); t.tapScreen(tm[0], tm[1]);
@@ -817,7 +817,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
       const axl = SK().axes.filter((a) => a.member === pm.id), ap = api.screen(axl[axl.length >> 1].v[1]); t.tapScreen(ap[0], ap[1]);
       t.click('[data-m3="load"]'); t.click('[data-k3="q"]'); t.setInput('load3Val', '20'); t.click('[data-d3="2-"]'); t.click('#b3Apply');
       const memKey = t.ui().sel3.L.m[0];
-      if (!t.S().supports.length) { ['c1:0', 'c2:0', 'c3:0'].forEach((k) => t.S().supports.push({ key: k, type: 'water' })); t.S().supports.push({ key: 'c1:2', type: 'hold' }); }
+      if (!t.S().supports.length) { ['c1:1', 'c2:1', 'c3:1'].forEach((k) => t.S().supports.push({ key: k, type: 'water' })); t.S().supports.push({ key: 'c1:2', type: 'hold' }); }
       if (!t.S().loads.length) { t.S().loads.push({ key: 'c1:6', kind: 'F', axis: 0, val: 1 }); }
       t.click('[data-m3="view"]'); t.click('[data-m3="erase"]'); t.frame();
       const s0 = snap(t), ns = t.S().supports.length, nl = t.S().loads.length + t.S().dloads.length + t.S().floads.length;

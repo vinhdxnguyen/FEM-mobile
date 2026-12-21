@@ -229,7 +229,7 @@ const modes = {}, drops = {};
 [['hull', { hull: 'plates' }], ['hull', { hull: 'beam' }], ['hull', { hull: 'solid' }], ['turbine', { floater: 'plates' }], ['turbine', { floater: 'solid' }], ['turbine', { floater: 'beam' }]].forEach(([id, opt]) => {
   const ex = X.build(id, 0, opt), m = ex.model, P = m.X, at = ex.hull.at, tag = id + ', ' + Object.values(opt)[0] + ': ', S = F.partSkin(m, 1);
   const sp = m.points.filter((p) => p.k), water = sp.filter((p) => p.sign === 'water'), moor = sp.filter((p) => p.sign === 'moor');
-  ok(sp.length === 7 && sp.every((p) => p.inside) && water.length === 4 && moor.length === 3 && water.every((p, c) => p.n === at['c' + c + ':4'] && !p.at) && S.kind.every((k) => k !== 4),
+  ok(sp.length === 7 && sp.every((p) => p.inside) && water.length === 4 && moor.length === 3 && water.every((p, c) => p.n === at['c' + c + ':1'] && !p.at) && S.kind.every((k) => k !== 4),
     tag + 'its four water springs and three mooring springs are marked as signs, and no leg is drawn for them', sp.length + ' ' + water.length + ' ' + moor.length);
   ok(moor.every((p, i) => { const n = p.n, x = P[3 * n], y = P[3 * n + 1], r = Math.hypot(x, y); return n === at['c' + (i + 1) + ':2'] && Math.abs(Math.hypot(p.at[0] - x, p.at[1] - y) - B3.GEO.ro) < 1e-9 && p.at[2] === P[3 * n + 2] && Math.abs(p.out[0] - x / r) < 1e-12 && Math.abs(p.out[1] - y / r) < 1e-12 && p.out[2] === 0 && p.at[0] * x + p.at[1] * y > r * r; }),
     tag + 'each mooring sign starts on the wall of its outer column at the fairlead and points away from the centre');

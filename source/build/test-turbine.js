@@ -127,7 +127,7 @@ const B3 = require('../src/core3d.js'), RHOW = 1025, MOOR = 25e3;
   ok(!ex.regions.some((r) => r.name === 'Tower foot') && Object.keys(cfg.sup).length === 0 && ex.regions.filter((r) => /column|Pontoon/.test(r.name)).length === 7, tag + 'nothing is held fast, and columns and pontoons can be loaded');
   const springs = m.points.filter((p) => p.k), water = springs.filter((p) => p.k[2] > 0), moor = springs.filter((p) => p.k[0] > 0);
   let kz = 0; water.forEach((p) => { kz += p.k[2]; });
-  ok(water.length === 4 && moor.length === 3 && moor.every((p) => p.k[0] === MOOR && p.k[1] === MOOR && Math.abs(m.X[3 * p.n + 2] + 14) < 1e-9) && water.every((p) => Math.abs(m.X[3 * p.n + 2]) < 1e-9), tag + 'a water spring at the waterline of each column, a sideways hold at three fairleads');
+  ok(water.length === 4 && moor.length === 3 && moor.every((p) => p.k[0] === MOOR && p.k[1] === MOOR && Math.abs(m.X[3 * p.n + 2] + 14) < 1e-9) && water.every((p) => Math.abs(m.X[3 * p.n + 2] + 16.5) < 1e-9), tag + 'a water spring on each column half way up the pontoons, a sideways hold at three fairleads');
   near(kz, RHOW * 9.81 * Math.PI * (25 + 3 * 6.25 * 6.25), 1e-12, tag + 'the water springs are the waterline areas times the weight of sea water');
   // it floats: the ballast makes the whole weigh what the hull pushes away
   const wv = new Float64Array(m.X.length * 2); F.weight(m, [0, 0, -1], wv); let mass = 0; for (let i = 2; i < wv.length; i += 6) mass -= wv[i];

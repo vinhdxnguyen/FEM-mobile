@@ -791,7 +791,7 @@
     }
   }
   /* The springs that hold a floater, with the symbols of the other screens (FEMSym): a water spring as a spring on two waves under its
-     point at the waterline, a mooring spring as a spring from the wall of its column outward to a hatched mark of the sea bed.
+     point half way up the pontoons, a mooring spring as a spring from the wall of its column outward to a hatched mark of the sea bed.
      They sit inside the walls, so their symbols are drawn on top. */
   function drawSprings(B) {
     if (!window.FEMSym) return;

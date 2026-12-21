@@ -8,7 +8,7 @@
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   function trim(v, d) { return (+v.toFixed(d)).toString(); }
   function z3(v) { return Math.abs(v) < 5e-4 ? '0' : f3(v); }   // for the result tables: below half a thousandth of the unit is shown as 0
-  function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : v.toExponential(1); }
+  function f3(v) { var a = Math.abs(v); if (a < 1e-9) return '0'; return a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : a >= 0.01 ? v.toFixed(3) : a >= 0.001 ? v.toFixed(4) : v.toExponential(1); }
   function grp(v) { return Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 
@@ -24,8 +24,11 @@
   var TOPSIDE = 2254, DRAFT0 = 20;   // tower and turbine 1,263 t + 991 t (published); design draft 20 m
   var TOWER = 'c0:6', THRUST = 2.5, ARM = 135, MOOR = 25e3;   // a mooring spring holds its point sideways with 25 kN/m, as on the floater of plates and cells
   var NAME3 = '3D Floater [beam]';   // its name in every menu: the same floater as the plates and cells one, as beams
+  /* where a water spring sits on its column: the node half way up the pontoons, where they join the column, the same on every floater.
+     Its height changes nothing in how the floater bobs or tilts, only where its force goes into the hull. */
+  var WATERAT = ':1';
   var CASES = {
-    thrust: { name: 'Thrust, afloat', supports: [['c0:0', 'water'], ['c1:0', 'water'], ['c2:0', 'water'], ['c3:0', 'water'], ['c1:2', 'moor'], ['c2:2', 'moor'], ['c3:2', 'moor']],
+    thrust: { name: 'Thrust, afloat', supports: [['c0:1', 'water'], ['c1:1', 'water'], ['c2:1', 'water'], ['c3:1', 'water'], ['c1:2', 'moor'], ['c2:2', 'moor'], ['c3:2', 'moor']],
       loads: [{ key: TOWER, kind: 'F', axis: 0, val: THRUST }, { key: TOWER, kind: 'M', axis: 1, val: Math.round(THRUST * ARM) }], gravity: false },
     blocks: { name: 'Dry, on keel blocks', supports: [['c1:0', 'roller'], ['c2:0', 'roller'], ['c3:0', 'roller'], ['c1:0', 'hold']], loads: [], gravity: true },
     waves: { name: 'Afloat in waves', supports: [], loads: [], gravity: true, water: true, wave: true },
@@ -116,7 +119,7 @@
       S.opts = cleanOpts(d.opts);
       var c = d.clip || {};
       S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, pos: num(c.pos, -200, 200, 0), sgn: c.sgn === -1 ? -1 : 1 };
-      if (Array.isArray(d.supports)) S.supports = d.supports.filter(function (q) { return q && typeof q.key === 'string' && typeof q.type === 'string' && has(SUP, q.type) && (q.type !== 'water' || q.key.charAt(0) === 'c'); }).map(function (q) { return { key: q.type === 'water' ? q.key.split(':')[0] + ':0' : q.key, type: q.type }; });
+      if (Array.isArray(d.supports)) S.supports = d.supports.filter(function (q) { return q && typeof q.key === 'string' && typeof q.type === 'string' && has(SUP, q.type) && (q.type !== 'water' || q.key.charAt(0) === 'c'); }).map(function (q) { return { key: q.type === 'water' ? q.key.split(':')[0] + WATERAT : q.key, type: q.type }; });
       if (Array.isArray(d.loads)) S.loads = d.loads.filter(function (q) { return q && typeof q.key === 'string' && (q.kind === 'F' || q.kind === 'M') && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return withVec({ key: q.key, kind: q.kind, axis: q.axis | 0, val: +q.val }, q.d); });
       if (Array.isArray(d.dloads)) S.dloads = d.dloads.filter(function (q) { return q && typeof q.member === 'string' && q.axis >= 0 && q.axis <= 2 && isFinite(+q.val) && Math.abs(+q.val) <= 1e6; }).map(function (q) { return withVec({ member: q.member, axis: q.axis | 0, val: +q.val }, q.d); });
       if (Array.isArray(d.floads)) S.floads = d.floads.filter(function (q) { return q && typeof q.f === 'string' && isFinite(+q.val) && +q.val > 0 && +q.val <= 1e6 && (q.d === undefined || vecOk(q.d)); }).map(function (q) { var o = { f: q.f, val: +q.val }; if (q.d !== undefined) o.d = [+q.d[0], +q.d[1], +q.d[2]]; return o; });
@@ -924,7 +927,7 @@
     var L = selList('p'), n = 0, skip = 0;
     if (!L.length) { toast('Select points first, in Select.'); return; }
     L.forEach(function (key) {
-      if (ui.sup === 'water') { if (key.charAt(0) !== 'c') { skip++; return; } key = key.split(':')[0] + ':0'; }
+      if (ui.sup === 'water') { if (key.charAt(0) !== 'c') { skip++; return; } key = key.split(':')[0] + WATERAT; }
       if (S.supports.some(function (q) { return q.key === key && q.type === ui.sup; })) return;
       S.supports.push({ key: key, type: ui.sup }); n++;
     });
@@ -948,13 +951,13 @@
       key = M.nodes[n].key;
       if (ui.sup === 'water') {
         if (key.charAt(0) !== 'c') { toast('A water spring goes on a column. Tap one of the four columns.', 'warn'); return; }
-        key = key.split(':')[0] + ':0';   // the water pushes on the bottom of the column
+        key = key.split(':')[0] + WATERAT;   // on the column's middle, half way up the pontoons, where they join it
       }
       var ix = -1, la = ui.lastAdd; S.supports.forEach(function (q, k) { if (q.key === key && q.type === ui.sup) ix = k; });
       if (ix >= 0) {
         if (la && la.key === key && la.type === ui.sup && Date.now() - la.t < 700) return;   // a double tap does not undo what the first tap did
         S.supports.splice(ix, 1); ui.lastAdd = null; toast(SUP[ui.sup].name + ' removed from ' + lower(M.nodes[keyIx[key]].name) + '.');
-      } else { S.supports.push({ key: key, type: ui.sup }); ui.lastAdd = { key: key, type: ui.sup, t: Date.now() }; toast(SUP[ui.sup].name + ' on ' + lower(M.nodes[keyIx[key]].name) + (ui.sup === 'water' ? ', under the column.' : '.')); }
+      } else { S.supports.push({ key: key, type: ui.sup }); ui.lastAdd = { key: key, type: ui.sup, t: Date.now() }; toast(SUP[ui.sup].name + ' on ' + lower(M.nodes[keyIx[key]].name) + '.'); }
       changed(); return;
     }
     if (ui.mode === 'load') {
@@ -1276,7 +1279,7 @@
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
       '<h3>Beams</h3><div class="btnrow" id="ex3List"><button class="btn cur" aria-current="true" data-x3>' + NAME3 + '</button>' + ex2Html() + '</div>' +
       '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
-      '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a mooring spring of 25 kN/m sideways at the fairlead of each outer column, as on 3D Floater [cell/plate]. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
+      '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring on each column half way up the pontoons and a mooring spring of 25 kN/m sideways at the fairlead of each outer column, as on 3D Floater [cell/plate]. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
       '<h3>Members and what is inside them</h3>' +
       '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<label class="field" id="f3Strut"><span class="name3">Struts work as</span><select id="sel3Strut"><option value="beam">Beams</option><option value="bar">Bars</option><option value="off">Left out</option></select></label>' +
@@ -1305,7 +1308,7 @@
       '<li>Aluminium 5083' + A + ': E 70 GPa, G 26.3 GPa, 2,660 kg/m&sup3; and yield 215 MPa are typical handbook values for H116 or H321 plate away from welds. Beside a weld, or in the soft O temper, the yield is about 125 MPa. Steel S355 has a nominal yield of 355 MPa up to 16 mm plate, falling to 335 MPa for plate 40 to 63 mm thick, such as the 50 mm wall. Set your own yield under Own values if it matters. The yield only sets when a stress gets a warning.</li>' +
       '<li>Steel E 200 GPa, G 79.3 GPa, 7,850 kg/m&sup3;' + A + ': the report gives these for the tower steel; the hull steel is taken as the same.</li>' +
       '<li>Thrust 2.5 MN' + A + ': worked out from the published thrust coefficient 0.804 at 10.59 m/s on the 240 m rotor, with air at 1.225 kg/m&sup3;. Its moment is that force 135 m above the tower base (hub height 150 m' + P + ').</li>' +
-      '<li>Water springs' + A + ': each column is held up by the weight of sea water (1,025 kg/m&sup3;) on its waterline area: 0.79 MN/m for the centre column and 1.23 MN/m for an outer one, acting on the bottom of the column. That is only part of a floater’s real stability, so the tilt is rough.</li>' +
+      '<li>Water springs' + A + ': each column is held up by the weight of sea water (1,025 kg/m&sup3;) on its waterline area: 0.79 MN/m for the centre column and 1.23 MN/m for an outer one, acting on the column’s middle half way up the pontoons, where they join it. That is only part of a floater’s real stability, so the tilt is rough.</li>' +
       '<li>Tower and turbine weigh 22.1 MN' + P + ' (1,263 t and 991 t). Add it as a force along &minus;Z on the top of the centre column if you want it.</li></ul>' +
       '<h3>What the model assumes</h3><p>Each member is one line of beam elements with bending, shear, axial and twisting stiffness (Timoshenko beams), small movements, elastic material. Members join rigidly. Inside a column the pontoon and strut ends are tied to the column axis by rigid links, which you can switch off. Struts set to Bars have pinned ends and carry force along their length only. Lengths in metres, forces in MN, line loads in kN/m, movements in mm. Z points up, X from column 1 towards the centre.</p>' +
       LIMITS + '</div>' +
