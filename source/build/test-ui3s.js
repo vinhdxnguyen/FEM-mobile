@@ -346,13 +346,15 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t.click('[data-lv="2"]'); ok(await solved(t) && t.S().level === 2 && t.ex().model.X.length / 3 > 289, 'a finer mesh (' + t.ex().model.X.length / 3 + ' nodes)');
   near(centreU(t), base, 0.01, 'the same sag again');
   t.click('#modelS [data-xs]'); t.click('#bSMenu'); t.click('#menu [data-exo="hole"]'); ok(t.S().id === 'hole' && t.hidden('menu') && t.hidden('modelS') && t.hidden('backdrop') && t.ui().result === null && t.ui().mode === 'view', 'another example can be picked from the menu');
-  ok(t.doc.querySelector('#top .brand').textContent === 'Plate with a hole' && t.S().level === 2, 'its title shows, the mesh choice is kept');
+  ok(t.doc.querySelector('#top .brand').textContent === 'Plate with a hole' && t.S().level === 1, 'its title shows, and it opens at the Normal mesh');
   t.click('#bSMenu'); t.click('#menu [data-exo="plate"]'); ok(t.S().id === 'plate' && t.cfg().mats[0].t === 0.02, 'back to the plate');
   /* each example keeps its own settings */
   t.cfg().sup['Left edge'] = 'fix'; t.api().changed(2); t.api().pick('roof'); t.api().pick('plate'); ok(t.cfg().sup['Left edge'] === 'fix', 'an example keeps its settings while another is looked at');
+  t.api().level(2);
   const saved = t.win.localStorage.getItem(KEY); t.close();
   t = H.open({ storage: { [KEY]: saved } }); await t.wait(10);
   ok(t.ui().on && t.S().id === 'plate' && t.S().level === 2 && t.cfg().sup['Left edge'] === 'fix', 'and after closing and opening the app');
+  t.api().close(); t.api().open('roof'); ok(t.ui().on && t.S().id === 'roof' && t.S().level === 1, 'another example opened from outside starts at the Normal mesh');
   t.close();
 
   /* ---------- I. beside the floater and the 2D sketch ---------- */

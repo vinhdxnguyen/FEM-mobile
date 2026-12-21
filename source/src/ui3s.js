@@ -1808,6 +1808,7 @@
     if (id === 'floater') { close(); if (window.FEMSketch3D) { window.FEMSketch3D.open(); if (window.FEMSketch3D.askCase) window.FEMSketch3D.askCase(); } return; }
     if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
+    if (id !== S.id) S.level = 1;   // every example opens at the Normal mesh
     S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
     ui.dropped = 0; clearSel(); remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
@@ -2038,7 +2039,7 @@
   }
   function open(id) {
     if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
-    if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; EX = null; camSaved = false; }
+    if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; S.level = 1; EX = null; camSaved = false; }
     if (ui.on) return;
     if (!EX) { ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.mode = 'view'; remodel(); if (!camSaved) homeView(); camSaved = true; cam.fitted = false; }
     ui.on = true; $('app').classList.add('m3s');
