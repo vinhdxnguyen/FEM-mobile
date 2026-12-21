@@ -404,7 +404,7 @@ var FEMS = (function () {
   /* ---------- how the parts look ----------
      A beam drawn as a line says nothing about its size, and beside a meshed wall it misleads. So every part gets a surface of
      its own, made of four-cornered faces on points that ride on the part's nodes: a beam or a rod as the tube or box of its
-     section, a link or a spring as a thin stick, a mass as a small block, a spring to the ground as a short leg under its node.
+     section, a link or a spring as a thin stick, a mass as a small block, a spring to the ground as a short leg under its node; a mass or a spring marked `inside` a part is not drawn.
      Gives { nv, V (the points, 3 each), node (the node each point rides on), quad (4 points each, anticlockwise from outside),
      ql (the line part of each face, or -1 - point number), kind (0 beam or rod, 1 link, 2 spring, 3 mass, 4 leg, per face),
      end (0 or 1: which end of its part a point sits on), wy, wz (where on the section's wall a beam's point sits) }.
@@ -445,7 +445,7 @@ var FEMS = (function () {
     for (i = 0; i < nPoints(model); i++) {
       var p = model.points[i]; if (pointFault(model, p)) continue;
       if (p.m > 0 && !p.inside) block(p.n, [0, 0, 0], [5 * thin, 5 * thin, 5 * thin], -1 - i, 3);   // a mass inside a part, such as ballast, is not drawn
-      if (pointSpring(p, nd)) { block(p.n, [0, 0, -6 * thin], [1.2 * thin, 1.2 * thin, 6 * thin], -1 - i, 4); block(p.n, [0, 0, -12.6 * thin], [6 * thin, 6 * thin, 0.6 * thin], -1 - i, 4); }
+      if (pointSpring(p, nd) && !p.inside) { block(p.n, [0, 0, -6 * thin], [1.2 * thin, 1.2 * thin, 6 * thin], -1 - i, 4); block(p.n, [0, 0, -12.6 * thin], [6 * thin, 6 * thin, 0.6 * thin], -1 - i, 4); }
     }
     /* bricks beside the shells: their outside faces (a face that only one brick has), on the nodes themselves; kind 5 */
     var edge = [], nb = nSolids(model);

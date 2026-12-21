@@ -24,7 +24,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A 3D screen is open', t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools3') && t.shown('#opts3') && t.shown('#cv3'));
   ok('A 2D controls are hidden', !t.shown('#tools') && !t.shown('#opts') && !t.shown('#bUndo') && !t.shown('#b3Open'));
   ok('A title says 3D floater', t.doc.querySelector('#top .brand').textContent === '3D Floater [beam]');
-  ok('A thrust case is loaded', t.S().supports.length === 5 && t.S().loads.length === 2 && !t.S().gravity);
+  ok('A thrust case is loaded, held by water springs and three mooring springs', t.S().supports.length === 7 && t.S().supports.filter((q) => q.type === 'moor').map((q) => q.key).join() === 'c1:2,c2:2,c3:2' && t.S().loads.length === 2 && !t.S().gravity);
   const M = t.api().model();
   ok('A model has ten members', M.members.length === 10 && M.nodes.length === 49 && M.elems.length === 51);
   t.frame();
@@ -34,14 +34,15 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   ok('A solve gives a result', t.ui().mode === 'result' && !!t.ui().result && !t.hidden('o3Result'));
   ok('A bending only is on with water springs', t.ui().elastic === true && /Bending up to [\d.]+ mm/.test(t.text('res3Max')), t.text('res3Max'));
   ok('A water springs sit under the columns', t.S().supports.filter((q) => q.type === 'water').every((q) => /^c\d:0$/.test(q.key)));
-  near('A columns and pontoons bend about 31 mm', t.ui().maxHull * 1e3, 31.09, 0.01);
-  near('A the most on screen, on a strut, is about 32 mm', t.ui().maxShown * 1e3, 32.34, 0.01);
+  near('A columns and pontoons bend about 32 mm', t.ui().maxHull * 1e3, 32.21, 0.01);
+  near('A the most on screen, on a strut, is about 33 mm', t.ui().maxShown * 1e3, 33.36, 0.01);
   ok('A the strut figure is the largest on screen', Math.abs(t.ui().maxStrut - t.ui().maxShown) < 1e-12 && t.ui().maxStrut > t.ui().maxHull);
-  near('A largest on the beam axes 31.8 mm', t.ui().maxNodeDisp * 1e3, 31.76, 0.01);
+  near('A largest on the beam axes 32.8 mm', t.ui().maxNodeDisp * 1e3, 32.78, 0.01);
   ok('A scale shown ×200', t.text('res3Scale') === 'shown ×200', t.text('res3Scale'));
   const mf = t.ui().result.memberForces, strut = M.members.filter((m) => m.type === 'strut').map((m) => mf[m.id].N / 1e6);
-  near('A strut 1 tension 5.0 MN', strut[0], 5.01, 0.01); near('A strut 2 compression', strut[1], -2.43, 0.02); near('A strut 3 the same', strut[2], strut[1], 1e-6);
+  near('A strut 1 tension 4.9 MN', strut[0], 4.93, 0.01); near('A strut 2 compression', strut[1], -2.43, 0.02); near('A strut 3 the same', strut[2], strut[1], 1e-6);
   near('A horizontal reaction equals the thrust', t.ui().result.sums.r[0], -2.5e6, 1e-6);
+  ok('A each mooring spring takes a third of it', t.ui().result.reactions.filter((q) => Math.abs(q.r[0]) > 1).length === 3 && t.ui().result.reactions.every((q) => Math.abs(q.r[0]) < 1 || Math.abs(q.r[0] / 1e6 + 0.8333) < 1e-3));
   near('A centre column carries no axial force from the tilt', mf[M.members[0].id].N / 1e6, 0, 0.01);
   ok('A nothing near yield, no warning', mf[M.members.find((m) => m.key === 'strut0').id].sig < 150e6 && t.doc.getElementById('toast3').hidden);
   t.click('#b3ScaleUp'); ok('A scale steps up', t.ui().scale === 500 && t.text('res3Scale') === 'shown ×500');
@@ -50,12 +51,12 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   const det = t.doc.getElementById('det3Body').textContent;
   ok('A details sheet opens', !t.hidden('details3') && !t.hidden('backdrop'));
   ok('A details list members, struts and reactions', /Pontoon/.test(det) && /Euler buckling load/.test(det) && /Sum of reactions/.test(det) && /cannot show/.test(det));
-  ok('A details give the float motion at the tower base', /tilts 4\.\d+°, and the tower base moves 2\.\d+ m sideways and stays at its height/.test(det) && !/e-\d/.test(det.slice(0, 900)), det.slice(0, 600));
+  ok('A details give the float motion at the tower base', /tilts 4\.\d+°, and the tower base moves 35\.\d+ m sideways and stays at its height/.test(det) && !/e-\d/.test(det.slice(0, 900)), det.slice(0, 600));
   ok('A details say what the bending is measured from and that the tilt is rough', /one rigid body/.test(det) && /Take the tilt as rough/.test(det) && /likely larger/.test(det));
   ok('A no fixing moment table without a clamp', !/Fixing moment/.test(det));
   t.click('#details3 [data-x3]'); ok('A details close', t.hidden('details3') && t.hidden('backdrop'));
   t.click('#t3Elastic'); t.ui().anim = 1; t.frame();
-  ok('A with the float motion', t.ui().elastic === false && /Largest movement \d+ mm/.test(t.text('res3Max')) && t.ui().maxShown > 4, t.text('res3Max'));
+  ok('A with the float motion', t.ui().elastic === false && /Largest movement [\d,]+ mm/.test(t.text('res3Max')) && t.ui().maxShown > 4, t.text('res3Max'));
   ok('A scale drops to life size', t.ui().scale === 1);
   t.click('#b3Replay'); await t.wait(60); ok('A replay runs', t.ui().anim > 0);
   // the result picker: movement or the stress in the member walls
@@ -85,7 +86,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#t3Elastic'); t.frame(); ok('A2 bending only keeps the stress pick', t.ui().field === 'p3' && /σ3/.test(t.text('res3Max')));
   t.click('#t3Elastic');
   t.setInput('res3Field', 'u', 'change'); t.frame();
-  ok('A2 back to movement', t.ui().field === 'u' && !t.ui().ss && /Largest movement \d+ mm/.test(t.text('res3Max')), t.text('res3Max'));
+  ok('A2 back to movement', t.ui().field === 'u' && !t.ui().ss && /Largest movement [\d,]+ mm/.test(t.text('res3Max')), t.text('res3Max'));
   ok('A no errors', t.errors.length === 0, t.errors);
 
   // ---------- B. turning, zooming, picking ----------
@@ -240,7 +241,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#cases3 [data-c3="empty"]'); if (!t.hidden('cases3')) t.click('#cases3 [data-c3="empty"]');   // a set-up of its own asks for a second tap
   ok('G a tap on No supports or loads starts with none and closes the question', t.hidden('cases3') && t.hidden('backdrop') && t.S().supports.length === 0 && t.S().loads.length === 0);
   t.win.FEMSketch3D.askCase(); t.click('#cases3 [data-c3="thrust"]');
-  ok('G and a tap on Thrust, afloat sets that case up', t.hidden('cases3') && t.S().supports.length === 5 && t.S().loads.length === 2);
+  ok('G and a tap on Thrust, afloat sets that case up', t.hidden('cases3') && t.S().supports.length === 7 && t.S().loads.length === 2);
   ok('G no errors after reopening', t.errors.length === 0, t.errors);
   t.close();
 
@@ -250,7 +251,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.close();
 
   t = open(O({ storage: { 'femmobile3d.v1': 'not json' }, hash: '#floater', dark: true })); await t.wait(120);
-  ok('G link ending in #floater opens the 3D screen', t.doc.getElementById('app').classList.contains('m3d') && t.S().supports.length === 5);
+  ok('G link ending in #floater opens the 3D screen', t.doc.getElementById('app').classList.contains('m3d') && t.S().supports.length === 7);
   t.frame(); ok('G drawn in dark mode', painted(t) > 0.12 && t.errors.length === 0, t.errors);
   t.close();
 
@@ -470,7 +471,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t = open(O({ hash: '#floater' })); await t.wait(120);
   const FEM3 = () => t.api().FEM3, massT = () => FEM3().steelMass(t.api().model()) / 1000, shownT = () => +(/with these values: ([\d,.]+) t/.exec(t.text('m3Mass')) || [0, 'NaN'])[1].replace(/,/g, '');
   t.click('#b3Solve');
-  near('L the thrust case is as before the member settings', t.ui().maxHull * 1e3, 31.0894, 3e-5);
+  near('L the thrust case is as before the member settings', t.ui().maxHull * 1e3, 32.2135, 3e-5);
   const hull0 = t.ui().maxHull, fit0 = t.ui().fit;
   const by0 = t.ui().result.memberForces, tw0 = t.ui().result.U[6 * t.api().model().nodes.findIndex((n) => n.key === 'c0:6')], pon0 = by0[t.api().model().members.find((m) => m.key === 'pon0').id].M, col1 = by0[t.api().model().members.find((m) => m.key === 'col1').id].M;
   const sig0 = t.api().model().members.map((m) => t.ui().result.memberForces[m.id].sig / 1e6), strut0 = t.api().model().members.findIndex((m) => m.key === 'strut0');

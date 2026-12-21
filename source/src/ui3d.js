@@ -17,14 +17,15 @@
     clamp: { name: 'Clamp', fix: [1, 1, 1, 1, 1, 1] },
     roller: { name: 'Roller', fix: [0, 0, 1, 0, 0, 0] },
     hold: { name: 'Sideways hold', fix: [1, 1, 0, 0, 0, 1] },
-    water: { name: 'Water spring' }
+    water: { name: 'Water spring' },
+    moor: { name: 'Mooring spring' }
   };
   var AX = ['X', 'Y', 'Z'], UNIT = { F: 'MN', M: 'MN·m', q: 'kN/m', p: 'kPa' }, KIND = { F: 'Force', M: 'Moment', q: 'Line load', p: 'Pressure' }, RHO_AIR = 1.225;
   var TOPSIDE = 2254, DRAFT0 = 20;   // tower and turbine 1,263 t + 991 t (published); design draft 20 m
-  var TOWER = 'c0:6', THRUST = 2.5, ARM = 135;
+  var TOWER = 'c0:6', THRUST = 2.5, ARM = 135, MOOR = 25e3;   // a mooring spring holds its point sideways with 25 kN/m, as on the floater of plates and cells
   var NAME3 = '3D Floater [beam]';   // its name in every menu: the same floater as the plates and cells one, as beams
   var CASES = {
-    thrust: { name: 'Thrust, afloat', supports: [['c0:0', 'water'], ['c1:0', 'water'], ['c2:0', 'water'], ['c3:0', 'water'], ['c1:2', 'hold']],
+    thrust: { name: 'Thrust, afloat', supports: [['c0:0', 'water'], ['c1:0', 'water'], ['c2:0', 'water'], ['c3:0', 'water'], ['c1:2', 'moor'], ['c2:2', 'moor'], ['c3:2', 'moor']],
       loads: [{ key: TOWER, kind: 'F', axis: 0, val: THRUST }, { key: TOWER, kind: 'M', axis: 1, val: Math.round(THRUST * ARM) }], gravity: false },
     blocks: { name: 'Dry, on keel blocks', supports: [['c1:0', 'roller'], ['c2:0', 'roller'], ['c3:0', 'roller'], ['c1:0', 'hold']], loads: [], gravity: true },
     waves: { name: 'Afloat in waves', supports: [], loads: [], gravity: true, water: true, wave: true },
@@ -182,6 +183,7 @@
     M.supports = S.supports.map(function (q) {
       var n = keyIx[q.key];
       if (q.type === 'water') return { n: n, type: 'water', k: [0, 0, FEM3.waterSpring(+q.key.charAt(1)), 0, 0, 0] };
+      if (q.type === 'moor') return { n: n, type: 'moor', k: [MOOR, MOOR, 0, 0, 0, 0] };
       return { n: n, type: q.type, fix: SUP[q.type].fix };
     });
     M.loads = S.loads.map(function (q) { var f = [0, 0, 0, 0, 0, 0], e = ldir(q), o = q.kind === 'M' ? 3 : 0; for (var a = 0; a < 3; a++) f[o + a] = Math.abs(q.val) * e[a] * 1e6; return { n: keyIx[q.key], f: f }; });
@@ -398,6 +400,23 @@
     else if (type === 'hold') both(function () { ctx.beginPath(); ctx.moveTo(x - 15, y); ctx.lineTo(x + 15, y); ctx.moveTo(x - 10, y - 5); ctx.lineTo(x - 15, y); ctx.lineTo(x - 10, y + 5); ctx.moveTo(x + 10, y - 5); ctx.lineTo(x + 15, y); ctx.lineTo(x + 10, y + 5); }, false);
     else if (type === 'water') both(function () { ctx.beginPath(); for (var k = 0; k < 2; k++) { var yy = y + 6 + 6 * k; ctx.moveTo(x - 11, yy); ctx.quadraticCurveTo(x - 7, yy - 5, x - 3.5, yy); ctx.quadraticCurveTo(x, yy + 5, x + 3.5, yy); ctx.quadraticCurveTo(x + 7, yy - 5, x + 11, yy); } }, false);
   }
+  /* a mooring spring: a coil from the wall of its column, at the height of its point, outward from the middle of the floater to a mark of
+     the sea bed, as on the floater of plates and cells */
+  function moorSign(B, q, x0, y0) {
+    var nd = M.nodes[keyIx[q.key]], r = Math.hypot(nd.x, nd.y), u = r > 1e-6 ? [nd.x / r, nd.y / r, 0] : [1, 0, 0], col = q.key.charAt(0) === 'c' ? (q.key.charAt(1) === '0' ? GEO.rc : GEO.ro) : 0;
+    var o = sdirV(B, u), d = Math.hypot(o[0], o[1]), x = x0 + cam.s * col * o[0], y = y0 + cam.s * col * o[1];
+    if (d < 0.25) { o = [1, 0]; d = 1; }   // seen end on, it points to the right
+    var ux = o[0] / d, uy = o[1] / d, vx = -uy, vy = ux, c = glyphCol || pal.sup, at = function (t, w) { return [x + ux * t + vx * w, y + uy * t + vy * w]; };
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    function path() {
+      var p = at(5, 0), k; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(p[0], p[1]);
+      for (k = 0; k < 4; k++) { p = at(8 + 6 * k, k % 2 ? -5 : 5); ctx.lineTo(p[0], p[1]); }
+      p = at(29, 0); ctx.lineTo(p[0], p[1]); p = at(34, 0); ctx.lineTo(p[0], p[1]);
+      p = at(34, -8); ctx.moveTo(p[0], p[1]); p = at(34, 8); ctx.lineTo(p[0], p[1]);
+      for (k = -1; k <= 1; k++) { p = at(34, 6 * k); ctx.moveTo(p[0], p[1]); p = at(39, 6 * k - 4); ctx.lineTo(p[0], p[1]); }
+    }
+    ctx.strokeStyle = pal.halo; ctx.lineWidth = 4.6; path(); ctx.stroke(); ctx.strokeStyle = c; ctx.lineWidth = 2.2; path(); ctx.stroke();
+  }
   /* true for a node on the side of the section plane that is taken away; its symbols are drawn faint */
   function cutNode(n) { var c = S.clip, q = M.nodes[n]; return CL && !!q && c.sgn * ((c.axis === 0 ? q.x : c.axis === 1 ? q.y : q.z) - c.pos) > 0.01; }
   function overlays(B, def) {
@@ -421,7 +440,7 @@
     }
     if (!modes) {
       /* supports */
-      S.supports.forEach(function (q) { var v = SK.nodeV[keyIx[q.key]]; ctx.globalAlpha = cutNode(keyIx[q.key]) ? FAINT : 1; glyph(q.type, sx(v), sy(v)); });
+      S.supports.forEach(function (q) { var v = SK.nodeV[keyIx[q.key]]; ctx.globalAlpha = cutNode(keyIx[q.key]) ? FAINT : 1; if (q.type === 'moor') moorSign(B, q, sx(v), sy(v)); else glyph(q.type, sx(v), sy(v)); });
       ctx.globalAlpha = 1;
       /* line loads */
       S.dloads.forEach(function (q) {
@@ -606,7 +625,7 @@
     setWet();
     if (!r.ok) {
       var msg = r.msg;
-      if (r.error === 'unstable' && hasWater()) msg = 'Water springs only hold it up. Add a Sideways hold on one point so it cannot drift or turn.';
+      if (r.error === 'unstable' && hasWater()) msg = 'Water springs only hold it up. Add mooring springs at the fairleads of the three outer columns, or a Sideways hold on one point, so it cannot drift or turn.';
       toast(msg, 'warn', 6000); return false;
     }
     ui.result = r;
@@ -1240,7 +1259,7 @@
       '<span class="hint" id="h3Clip" hidden>The hull is empty inside. Add stiffeners and bulkheads in Cases and values.</span></div>' +
       '<div id="o3Select" class="orow" hidden><div class="seg" role="group" aria-label="What to select"><button data-f3="p">Point</button><button data-f3="m">Member</button><button data-f3="f">Hull face</button></div>' +
       '<div class="seg" role="group" aria-label="How to select"><button data-w3="tap">Tap</button><button data-w3="box">Box</button></div><span class="hint" id="sel3Txt"></span><button id="b3SelClr" class="chip">Clear selection</button></div>' +
-      '<div id="o3Support" class="orow" hidden><button class="chip" data-s3="pin">Fixed (pin)</button><button class="chip" data-s3="clamp">Clamp</button><button class="chip" data-s3="roller">Roller</button><button class="chip" data-s3="hold">Sideways hold</button><button class="chip" data-s3="water">Water spring</button><button id="b3SupSel" class="chip" hidden></button></div>' +
+      '<div id="o3Support" class="orow" hidden><button class="chip" data-s3="pin">Fixed (pin)</button><button class="chip" data-s3="clamp">Clamp</button><button class="chip" data-s3="roller">Roller</button><button class="chip" data-s3="hold">Sideways hold</button><button class="chip" data-s3="water">Water spring</button><button class="chip" data-s3="moor">Mooring spring</button><button id="b3SupSel" class="chip" hidden></button></div>' +
       '<div id="o3Load" class="orow" hidden><div class="seg"><button data-k3="F">Force</button><button data-k3="M">Moment</button><button data-k3="q">Line</button><button data-k3="p">Pressure</button><button data-k3="w">Water</button></div>' +
       '<label class="val" id="l3Val"><input id="load3Val" type="number" inputmode="decimal" step="any" min="0" aria-label="Load value"><span id="load3Unit">MN</span></label>' +
       '<div class="dirs" id="dirs3">' + dirs + '<button class="chip" id="t3Vec" aria-label="Along a direction vector of your own">Vector</button></div>' +
@@ -1268,7 +1287,7 @@
       '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
       '<h3>Beams</h3><div class="btnrow" id="ex3List"><button class="btn cur" aria-current="true" data-x3>' + NAME3 + '</button>' + ex2Html() + '</div>' +
       '<h3 id="h3Cases">Ready-made cases</h3><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
-      '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a sideways hold at the fairlead level of column 1. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
+      '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring under each column and a mooring spring of 25 kN/m sideways at the fairlead of each outer column, as on 3D Floater [cell/plate]. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
       '<h3>Members and what is inside them</h3>' +
       '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<label class="field" id="f3Strut"><span class="name3">Struts work as</span><select id="sel3Strut"><option value="beam">Beams</option><option value="bar">Bars</option><option value="off">Left out</option></select></label>' +

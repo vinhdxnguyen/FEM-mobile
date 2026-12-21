@@ -225,6 +225,16 @@ const modes = {}, drops = {};
   ok(fol.length === (under ? 3 : 4) && tops.slice(1).every((n) => fol.includes(n)) && fol.includes(tops[0]) === !under && m.lines.every((l) => !fol.includes(l.a) && !fol.includes(l.b)) && ex.hull.joints.some((j) => j.centre === tops[0]) === under,
     tag + 'the deck of each outer column is held by its own plates, with no ring tied to the frame there' + (under ? ', and the centre column keeps its ring under the tower' : ', and so is the centre column\'s'), fol.length);
 });
+// ---------- 3h. the springs that hold the floater are drawn as signs, not as legs hidden in the columns ----------
+[['hull', { hull: 'plates' }], ['hull', { hull: 'beam' }], ['hull', { hull: 'solid' }], ['turbine', { floater: 'plates' }], ['turbine', { floater: 'solid' }], ['turbine', { floater: 'beam' }]].forEach(([id, opt]) => {
+  const ex = X.build(id, 0, opt), m = ex.model, P = m.X, at = ex.hull.at, tag = id + ', ' + Object.values(opt)[0] + ': ', S = F.partSkin(m, 1);
+  const sp = m.points.filter((p) => p.k), water = sp.filter((p) => p.sign === 'water'), moor = sp.filter((p) => p.sign === 'moor');
+  ok(sp.length === 7 && sp.every((p) => p.inside) && water.length === 4 && moor.length === 3 && water.every((p, c) => p.n === at['c' + c + ':4'] && !p.at) && S.kind.every((k) => k !== 4),
+    tag + 'its four water springs and three mooring springs are marked as signs, and no leg is drawn for them', sp.length + ' ' + water.length + ' ' + moor.length);
+  ok(moor.every((p, i) => { const n = p.n, x = P[3 * n], y = P[3 * n + 1], r = Math.hypot(x, y); return n === at['c' + (i + 1) + ':2'] && Math.abs(Math.hypot(p.at[0] - x, p.at[1] - y) - B3.GEO.ro) < 1e-9 && p.at[2] === P[3 * n + 2] && Math.abs(p.out[0] - x / r) < 1e-12 && Math.abs(p.out[1] - y / r) < 1e-12 && p.out[2] === 0 && p.at[0] * x + p.at[1] * y > r * r; }),
+    tag + 'each mooring sign starts on the wall of its outer column at the fairlead and points away from the centre');
+});
+
 {
   // a load or a support on the frame node at the deck of a column of cells goes to the deck ring, and the node itself is held still
   const ex = X.build('hull', 0, { hull: 'solid' }), c = X.defaults(ex); c.g = 0; c.sup['Outer column 1'] = 'fix'; c.loads = [{ r: 'Outer column 1', k: 'f', v: 1e6, d: [0, 0, -1] }];
