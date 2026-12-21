@@ -853,6 +853,18 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
       t.close();
     }
   }
+  // ---------- the draft of a floater, in its Parameters ----------
+  {
+    let u = H.open({ hash: '#hull' }); await u.wait(300); u.click('#bSParams');
+    ok(!u.hidden('waterS') && u.doc.getElementById('inSDraft').value === '20' && /float at this draft: [\d,]+ t/.test(u.text('waterSLine')), 'the floater\'s Parameters has its draft, 20 m, and the ballast for it: ' + u.text('waterSLine'));
+    const b20 = u.text('waterSLine');
+    u.setInput('#inSDraft', '30', 'change'); ok(u.cfg().draft === 30 && u.text('waterSLine') !== b20 && !u.doc.getElementById('bSReset').disabled, 'a new draft is taken, with its ballast');
+    u.setInput('#inSDraft', '40', 'change'); ok(u.cfg().draft === 30 && u.doc.getElementById('inSDraft').value === '30' && /waterline stays on the columns/.test(toast(u)), 'a draft above the columns is refused');
+    u.click('#bSReset'); ok(u.cfg().draft === 20, 'the starting set-up brings 20 m back');
+    u.setInput('#inSDraft', '25', 'change'); const saved = u.win.localStorage.getItem(KEY); u.close();
+    u = H.open({ storage: { [KEY]: saved } }); await u.wait(300); ok(u.cfg().draft === 25, 'the draft is kept with the example'); u.close();
+    u = H.open({ hash: '#plate' }); await u.wait(100); u.click('#bSParams'); ok(u.hidden('waterS') && u.cfg().draft === undefined, 'a plate has no water'); u.close();
+  }
   // ---------- the textbook symbols of supports, shared with the other screens ----------
   {
     const spy = (t) => { const Y = t.win.FEMSym, d0 = Y.draw, seen = []; Y.draw = function (c, k, x, y, o) { seen.push({ k, dir: o.dir }); return d0.apply(this, arguments); }; t.win.FEMSketchS.draw(); Y.draw = d0; return seen; };

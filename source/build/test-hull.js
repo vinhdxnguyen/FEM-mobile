@@ -291,6 +291,25 @@ const modes = {}, drops = {};
   ok(t.ex().id === 'turbine' && t.ex().opt.floater === 'beam' && t.errors.length === 0, 'the wind turbine keeps its own choices beside it', t.errors.join('|'));
   t.close();
 
+  // ---------- the draft, set in Parameters ----------
+  {
+    const ex = X.build('hull', 0, { hull: 'plates' }), V = (d) => B3.hullVolume(d);
+    ok(X.defaults(ex).draft === 20 && ex.water && ex.water.range.join() === '7.5,34.5', 'the floater starts at its drawn draft of 20 m, and the draft keeps the waterline on the columns');
+    near(V(20), B3.hullVolume(), 1e-12, 'the hull volume at 20 m is the drawn one');
+    near(V(30) - V(20), 10 * Math.PI * (B3.GEO.rc ** 2 + 3 * B3.GEO.ro ** 2), 1e-9, 'ten metres deeper adds ten metres of the four columns');
+    near(ex.water.ballastAt(30) - ex.water.ballastAt(20), RHOW * (V(30) - V(20)), 1e-9, 'and that much more water as ballast');
+    const run = (d, g) => { const c = X.defaults(ex); c.draft = d; if (g) { c.g = 1; c.loads.forEach((l) => { l.v = 0; }); } return X.run(ex, c); };
+    for (const d of [12, 20, 30]) {
+      const r = run(d, 1); let net = 0; for (let i = 2; i < r.F.length; i += 6) net += r.F[i];
+      ok(r.ok && Math.abs(net) < 1e-6 * RHOW * 9.81 * V(d), 'at ' + d + ' m the own weight and the push of the water balance', net);
+    }
+    const a = run(20), b = run(30);
+    near(b.maxU, a.maxU, 1e-9, 'the draft does not change how it drifts and tilts under the push');
+    const m = (d) => { const c = X.defaults(ex); c.draft = d; return X.runModes(ex, c, 8).modes; }, m20 = m(20), m30 = m(30);
+    ok(m30[3].f < m20[3].f && m30[0].f < m20[0].f, 'with more ballast at 30 m it bobs and drifts more slowly', m20[3].f + ' ' + m30[3].f);
+    near(m30[3].f / m20[3].f, Math.sqrt(V(20) / V(30)), 0.01, 'on the same water springs, bobbing goes with one over the root of the mass, which is the water it pushes away');
+  }
+
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL the test stopped: ' + (e && e.stack || e)); process.exit(1); });

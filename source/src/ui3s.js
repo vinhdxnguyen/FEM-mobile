@@ -113,6 +113,7 @@
         });
       }
       c.g = q.g ? 1 : 0;
+      if (ex.water) c.draft = num(q.draft, ex.water.range[0], ex.water.range[1], ex.water.draft0);
       if (q.heat && typeof q.heat === 'object' && !Array.isArray(q.heat)) c.heat = cleanHeat(ex, q.heat);
       c.pts = []; var keys = {};
       if (Array.isArray(q.pts)) q.pts.forEach(function (p) {
@@ -182,7 +183,7 @@
   function heatText(name) { var b = heatOn(name); return !b ? '' : b.k === 'T' ? 'held at ' + trim(b.v, 2) + ' \u00b0C' : b.k === 'q' ? (b.v < 0 ? 'heat out ' : 'heat in ') + FEMRange.num(Math.abs(b.v)) + ' W' : 'fluid at ' + trim(b.ta, 2) + ' \u00b0C'; }
   function sameAsStart() {
     var d = FEMSX.defaults(EX);
-    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0]); }
+    function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0, c.draft]); }
     return key(d) === key(CFG);
   }
 
@@ -1597,6 +1598,7 @@
       });
     }
     $('partsS').innerHTML = h; $('partsS').hidden = !h;
+    syncWaterS();
     h = '';
     CFG.mats.forEach(function (m, i) { if (m.t !== undefined && !m.fixed) h += '<label class="field"><span>' + esc(m.name) + ' thickness</span><input data-mat="t' + i + '" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m.t * 1e3).toPrecision(6)) + '"><span class="u">mm</span></label>'; });
     var m0 = CFG.mats[0];
@@ -1607,6 +1609,21 @@
     $('bSReset').disabled = sameAsStart();
   }
   function syncInfo() { $('meshSInfo').textContent = countLine() + '.'; $('bSReset').disabled = sameAsStart(); }
+  /* the water of a floater: its draft, keel to waterline, and the ballast that lets it float there */
+  function syncWaterS() {
+    var W = EX.water; $('waterS').hidden = !W; if (!W) return;
+    var d = CFG.draft, b = W.ballastAt(d);
+    $('inSDraft').value = +d.toPrecision(6);
+    $('waterSLine').textContent = 'The ballast that lets it float at this draft: ' + grp(Math.round(b / 1000)) + ' t. The draft goes from ' + trim(W.range[0], 2) + ' to ' + trim(W.range[1], 2) + ' m, so that the waterline stays on the columns and their water springs keep their stiffness. The draft changes the ballast, so the own weight, the push of the water and the vibration modes, but not the bobbing and tilting under a load.';
+  }
+  function setDraft(val, box) {
+    var W = EX.water, v = parseFloat(val);
+    if (!W) return;
+    if (!isFinite(v) || v < W.range[0] || v > W.range[1]) { toast('The draft goes from ' + trim(W.range[0], 2) + ' to ' + trim(W.range[1], 2) + ' m, so that the waterline stays on the columns.', 'warn', 5000); if (box) box.value = +CFG.draft.toPrecision(6); return; }
+    CFG.draft = v;
+    var was = ui.mode === 'result' && !!ui.result, hot = was && !!ui.result.heat;
+    changed(2); syncInfo(); syncWaterS(); if (was) solve(hot ? { heat: 1 } : undefined);
+  }
   function setMat(key, val, box) {
     var v = parseFloat(val), ok = false, m0 = CFG.mats[0], cur, msg = 'That value is outside what this model can use.';
     if (key.charAt(0) === 't') {
@@ -1769,6 +1786,7 @@
     add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Parameters</h2><button class="btn" data-xs>Done</button></div>' +
       '<h3 id="exSName"></h3><p id="exSSub"></p>' +
       '<div id="partsS" hidden></div>' +
+      '<div id="waterS" hidden><h3>Water</h3><label class="field"><span>Draft, keel to waterline</span><input id="inSDraft" type="number" inputmode="decimal" step="any"><span class="u">m</span></label><p id="waterSLine"></p></div>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
@@ -1987,6 +2005,8 @@
     });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
     on('partsS', 'click', function (e) { var b = e.target.closest && e.target.closest('[data-po]'); if (b) { var q = b.getAttribute('data-po').split(':'); setOption(q[0], q[1]); } });
+    on('inSDraft', 'change', function (e) { setDraft(e.target.value, e.target); });
+    on('inSDraft', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });
     on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('bSReset', 'click', function () {

@@ -464,11 +464,12 @@ var FEM3 = (function () {
       supports: [], loads: [], dloads: [], gravity: 0, inner: any ? inner : null, opts: { tHull: tH, tStrut: tS, rigid: rigid, struts: struts, strut: kind } };
   }
   function steelMass(model) { var m = 0; prep(model).forEach(function (p) { m += rhoOf(model, p) * p.sec.A * p.L; }); return m; }
-  /* Volume of the outer shape below the waterline: columns plus the Y of pontoons outside the column footprints. */
-  function hullVolume() {
-    var draft = -GEO.zk, cols = PI * GEO.rc * GEO.rc * draft + 3 * PI * GEO.ro * GEO.ro * draft, w = GEO.pb, hub = sqrt(3) / 4 * w * w, s0 = w / (2 * sqrt(3));
+  /* Volume of the outer shape below the waterline at a draft d (keel to waterline, m; the drawn 20 m if left out): the columns, plus
+     the Y of pontoons outside the column footprints, up to the waterline or their deck. */
+  function hullVolume(d) {
+    var draft = typeof d === 'number' ? d : -GEO.zk, cols = PI * GEO.rc * GEO.rc * draft + 3 * PI * GEO.ro * GEO.ro * draft, w = GEO.pb, hub = sqrt(3) / 4 * w * w, s0 = w / (2 * sqrt(3));
     var plan = hub + 3 * w * (GEO.R - s0) - PI * GEO.rc * GEO.rc - 3 * PI * GEO.ro * GEO.ro / 2;
-    return cols + plan * GEO.ph;
+    return cols + plan * Math.min(GEO.ph, draft);
   }
   function waterSpring(c, rhoW, g) { var r = c ? GEO.ro : GEO.rc; return (rhoW || 1025) * (g || 9.81) * PI * r * r; }   // N/m per column
 
