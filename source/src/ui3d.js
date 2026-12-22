@@ -1056,8 +1056,9 @@
     var v = ui.val[ui.kind] > 0 ? ui.val[ui.kind] : 0, q = { val: v || 1, d: ui.vec, axis: 0 };
     c.textContent = v ? '= ' + compText(q, UNIT[ui.kind]) : 'Enter a value to see its X, Y and Z parts.';
   }
+  function syncEls() { $('m3Els').innerHTML = FEMRef.lines(elements3()); }
   function syncWater() {
-    var W = S.water;
+    var W = S.water; syncEls();
     $('sw3Water').checked = W.on; $('sw3Wave').checked = W.wave;
     $('w3Main').hidden = !W.on; $('w3WaveF').hidden = !W.wave; $('w3More').hidden = !ui.wMore;
     $('b3WMore').textContent = ui.wMore ? 'Fewer settings' : 'More settings'; $('b3WMore').setAttribute('aria-expanded', ui.wMore ? 'true' : 'false');
@@ -1093,7 +1094,16 @@
     $('in3T').value = a.t; $('sel3Mat').value = a.mat; $('own3').hidden = a.mat !== 'own';
     $('in3E').value = a.E; $('in3G').value = a.G; $('in3Rho').value = a.rho; $('in3Fy').value = a.fy;
     $('in3NS').value = a.nS; $('in3AS').value = a.aS; $('in3NB').value = a.nB; $('in3TB').value = a.tB;
-    $('sw3Rigid').checked = o.rigid; massLine();
+    $('sw3Rigid').checked = o.rigid; massLine(); syncEls();
+  }
+  /* what the parts are worked out in as the floater stands, with the way to the theory in the Reference */
+  function elements3() {
+    var o = S.opts, beam = 'beam elements with two nodes, that stretch, bend, shear and twist', out = [{ part: 'Columns and pontoons', kind: beam, refs: ['tim'] }];
+    out.push({ part: 'Struts', kind: o.strut === 'beam' ? beam : o.strut === 'bar' ? 'bars with pinned ends, that carry force along their length only' : 'left out', refs: o.strut === 'beam' ? ['tim'] : o.strut === 'bar' ? ['bar'] : [] });
+    if (o.rigid) out.push({ part: 'Inside the columns', kind: 'rigid arms from the axis of a column to the ends of its pontoons and struts', refs: ['link'] });
+    if (S.water.on) out.push({ part: 'Water', kind: 'pressure on the hull' + (S.water.wave ? ' with the wave in it' + (o.strut === 'off' ? '' : ', and wave loads on the struts') : ''), refs: S.water.wave ? ['fk', 'airy'].concat(o.strut === 'off' ? [] : ['morison']) : ['fk'] });
+    if (hasWater()) out.push({ part: 'Water and mooring', kind: 'springs to the ground', refs: ['float'] });
+    return out;
   }
   /* the walls, materials and inside parts in one line, for the result sheets */
   function modelLine() {
@@ -1165,7 +1175,7 @@
       mom.forEach(function (q) { h += '<tr><td>' + who(q) + '</td><td>' + z3(q.r[3] / 1e6) + '</td><td>' + z3(q.r[4] / 1e6) + '</td><td>' + z3(q.r[5] / 1e6) + '</td></tr>'; });
       h += '</table>';
     }
-    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes, ' + r.nElems + ' elements, ' + r.nFree + ' unknowns. ' + modelLine() + '</p>';
+    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes, ' + r.nElems + ' elements, ' + r.nFree + ' unknowns. ' + modelLine() + '</p>' + FEMRef.lines(elements3());
     h += LIMITS;
     $('det3Body').innerHTML = h; $('det3Title').textContent = 'Results';
   }
@@ -1210,7 +1220,7 @@
     var app = $('app'), top = $('top');
     stage = $('stage');
     add(top, '<button id="b3Open" class="chip c3" aria-label="Open 3D Floater [beam]">3D</button><button id="b3Back" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
-      '<button id="b3Fit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="b3Menu" class="ib" aria-label="Examples and how to use">' + ICON.menu + '</button>', $('bUndo'));
+      '<button id="b3Fit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="b3Menu" class="ib" aria-label="How to use, examples and reference">' + ICON.menu + '</button>', $('bUndo'));
     add(stage, '<canvas id="cv3" role="img" aria-label="3D view of the floater. Drag to turn, two fingers to move and zoom, tap a point to pick it."></canvas><canvas id="ov3" aria-hidden="true"></canvas>', $('toast'));
     add(document.body, '<div id="toast3" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-d3="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-d3="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
@@ -1248,7 +1258,7 @@
     var P = ' <span class="tag3">published</span>', A = ' <span class="tag3 a">assumed</span>';
     /* Parameters: the cases and values of the floater. The examples are in the menu (☰), the same list on every screen. */
     add(document.body, '<div id="model3" class="sheet" hidden><div class="head"><h2>Parameters</h2><button class="btn" data-x3>Done</button></div>' +
-      '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p>' +
+      '<p>A coarse beam model of the UMaine VolturnUS-S floater for the IEA 15 MW turbine: four columns, three pontoons and three struts, drawn as solids.</p><div id="m3Els"></div>' +
       '<h3 id="h3Cases">Ready-made cases</h3><p id="m3Ask" hidden>Start with one of these cases, or with none and add your own. Done keeps the case it has now.</p><div class="btnrow"><button class="btn" data-c3="thrust">Thrust, afloat</button><button class="btn" data-c3="blocks">Dry, on keel blocks</button><button class="btn" data-c3="waves">Afloat in waves</button><button class="btn" data-c3="empty">No supports or loads</button></div>' +
       '<p><b>Thrust, afloat</b>: rotor thrust ' + THRUST + ' MN and its moment ' + Math.round(THRUST * ARM) + ' MN·m at the tower base, a water spring on each column half way up the pontoons and a mooring spring of 25 kN/m sideways at the fairlead of each outer column, as on 3D Floater [cell/plate]. Only the thrust is applied: the weight and the buoyancy that balance in still water are left out, and the tilt it gives is rough. <b>Dry, on keel blocks</b>: the weight of the steel on three blocks under the outer columns, a what-if case, not a design case. <b>Afloat in waves</b>: the floater free in the water at its 20 m draft, with the weight of the steel, ' + grp(TOPSIDE) + ' t of tower and turbine on the centre column and the ballast that balances them, and a 6 m, 10 s wave head-on along +X with its crest at the centre. Nothing holds it, so inertia relief balances the wave load.</p>' +
       '<h3 id="h3Water">Water and waves</h3>' +
@@ -1328,7 +1338,7 @@
   /* a value of the model changed: rebuild it, say what went with it, and solve again if a result was on screen */
   function rebuilt() {
     var was = ui.mode === 'result' && !!ui.result, hadModes = ui.mode === 'modes' && !!ui.modes, lost = remodel(), msg = [];
-    massLine(); changed();   // changed() also brings the section controls up to date
+    massLine(); syncEls(); changed();   // changed() also brings the section controls up to date
     if (was) solve();         // after the solve, so its own notice does not hide the one below
     if (lost > 0) msg.push(lost + (lost === 1 ? ' support or load on the struts was' : ' supports or loads on the struts were') + (S.opts.strut === 'bar' ? ' removed: a bar has no points along it.' : ' removed with them.'));
     if (hadModes) msg.push('The modes were for the old values, so they are closed. Open Modes again to work them out.');

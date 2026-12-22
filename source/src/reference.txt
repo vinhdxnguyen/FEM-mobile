@@ -1,0 +1,448 @@
+% The Reference part of the menu: the theories and formulas that the app uses, as the code has them.
+% build/reference.js turns this file into reference.html. The marks:
+%   # group      ## id | name | what it is, in a few words
+%   use: where in the app      out: what it assumes and leaves out      src: a published source (several lines are allowed)
+%   $$ a formula on a line of its own      $ a formula in a sentence $      - a point of a list      **bold**      [words](#id) a link to another entry
+% Formulas are written in a small part of TeX: \frac \sqrt _ ^ \mat{a & b \\ c & d} \m{K} (a matrix or a vector) \text{} \dot \ddot \bar, Greek letters and the usual signs.
+
+# Elements
+
+## eb | Euler-Bernoulli beam | The members of the 2D sketch
+use: The 2D sketch and its examples Cantilever, Portal frame, Ring and Pile in waves.
+A straight element with two nodes. Each node has three unknowns: $u$ along the member, $v$ across it and the turn $θ$. A cross-section stays plane and at right angles to the axis, so $θ = dv/dx$ and shear does not deform the member.
+$$ EA \frac{d^2u}{dx^2} = −p , \quad EI \frac{d^4v}{dx^4} = q
+The movement across the member follows the cubic Hermite shapes, with $ξ = x/L$. The last term is the sag of a clamped piece under its own even load $q$, so the curve drawn is exact between the nodes too:
+$$ v = (1 − 3ξ^2 + 2ξ^3) v_1 + L(ξ − 2ξ^2 + ξ^3) θ_1 
+$$ \quad + (3ξ^2 − 2ξ^3) v_2 + L(ξ^3 − ξ^2) θ_2 + \frac{qL^4}{24EI} ξ^2(1 − ξ)^2
+$$ u = (1 − ξ) u_1 + ξ u_2 + \frac{pL^2}{2EA} ξ(1 − ξ)
+Stiffness for $(v_1, θ_1, v_2, θ_2)$, and $EA/L$ along the member:
+$$ \m{k}_b = \frac{EI}{L^3} \mat{12 & 6L & −12 & 6L \\ 6L & 4L^2 & −6L & 2L^2 \\ −12 & −6L & 12 & −6L \\ 6L & 2L^2 & −6L & 4L^2} , \quad k_a = \frac{EA}{L} \mat{1 & −1 \\ −1 & 1}
+Even loads per metre become end loads, $q$ across and $p$ along:
+$$ V_1 = V_2 = \frac{qL}{2} , \quad M_1 = −M_2 = \frac{qL^2}{12} , \quad N_1 = N_2 = \frac{pL}{2}
+The forces inside a member come from its end forces $\m{f} = \m{k} \m{u} − \m{f}_q$ and the load along it, so for these elements $N$, $V$ and $M$ are exact.
+A change of temperature $ΔT$ puts $EAαΔT$ on both ends, pushing outward when the member warms, and the same is taken off the axial force afterwards.
+where: $E$ elastic modulus, $A$ area, $I$ second moment of area, $L$ length, $α$ thermal expansion.
+out: Slender members, small movements, elastic material, rigid joints. No shear deformation. Circles and arcs are made of short straight pieces. The temperature is the same through the depth, so it does not bend a member by itself.
+src: J. S. Przemieniecki, Theory of Matrix Structural Analysis, McGraw-Hill, 1968.
+
+## tim | Timoshenko beam | Every beam of the 3D screens
+use: The columns, pontoons and struts of 3D Floater [beam]; the beams of 3D Floater [cell/plate], of 3D floater w/ internal (stiffeners, face plates, struts), of the tower and of the wind turbine (shaft, tower as beams, platform beams).
+A straight element with two nodes and six unknowns a node: three movements and three turns. A cross-section stays plane but need not stay at right angles to the axis: the shear angle is $γ = dv/dx − θ$.
+$$ M = EI \frac{dθ}{dx} , \quad V = GA_s \left(\frac{dv}{dx} − θ\right) , \quad N = EA \frac{du}{dx} , \quad T = GJ \frac{dθ_x}{dx}
+Shear enters through one number for each plane of bending:
+$$ φ = \frac{12EI}{GA_sL^2}
+$$ \m{k}_b = \frac{EI}{L^3(1 + φ)} \mat{12 & 6L & −12 & 6L \\ 6L & (4 + φ)L^2 & −6L & (2 − φ)L^2 \\ −12 & −6L & 12 & −6L \\ 6L & (2 − φ)L^2 & −6L & (4 + φ)L^2}
+$$ k_a = \frac{EA}{L} , \quad k_t = \frac{GJ}{L}
+With $φ = 0$ this is the [Euler-Bernoulli beam](#eb). The shapes between the nodes, used for the picture and the mass, are exact for a beam loaded at its ends and carry $φ$ too, with $ξ = x/L$:
+$$ N_1 = \frac{1 − 3ξ^2 + 2ξ^3 + φ(1 − ξ)}{1 + φ}
+$$ N_2 = L \frac{ξ − 2ξ^2 + ξ^3 + φ(ξ − ξ^2)/2}{1 + φ}
+$$ N_3 = \frac{3ξ^2 − 2ξ^3 + φξ}{1 + φ} , \quad N_4 = L \frac{ξ^3 − ξ^2 − φ(ξ − ξ^2)/2}{1 + φ}
+An even load $w$ per metre becomes $wL/2$ and $±wL^2/12$ at the ends.
+An end may sit off its node by a rigid arm $\m{r}$ (a pontoon that starts at the wall of a column, a stiffener that stands on a plate). The end then moves as $\m{u} + \m{θ} × \m{r}$, which gives $\m{K} = \m{B}^T \m{k} \m{B}$.
+where: $A_s$ shear area, $J$ torsion constant, $G$ shear modulus. The values of each section are under [Section constants](#sect). In plates and solids $G = E/(2(1 + ν))$; 3D Floater [beam] has its own $G$ in Parameters.
+out: Straight, uniform pieces, small movements, elastic material. A section keeps its shape and does not warp. Stiffeners inside the walls of 3D Floater [beam] add to $A$ and $I$ only, not to $J$ or $A_s$.
+src: S. P. Timoshenko, On the correction for shear of the differential equation for transverse vibrations of prismatic bars, Philosophical Magazine 41 (245), 744-746, 1921. | 10.1080/14786442108636264
+src: Z. Friedman, J. B. Kosmatka, An improved two-node Timoshenko beam finite element, Computers & Structures 47 (3), 473-481, 1993. | 10.1016/0045-7949(93)90243-7
+src: J. S. Przemieniecki, Theory of Matrix Structural Analysis, McGraw-Hill, 1968.
+
+## bar | Bars, springs and point masses | Parts with one stiffness or one mass
+use: The struts of 3D Floater [beam] when they work as Bars; the water and mooring springs of the floaters; the nacelle, the spinner and the ballast as masses.
+A bar carries force along its length only. Its ends are pinned, so it has no bending, shear or twisting stiffness:
+$$ N = \frac{EA}{L} (u_2 − u_1)
+A load across a bar, such as its own weight, goes to its two ends, and the bar is then stressed as a beam on two pins, with $M = wL^2/8$ at the middle.
+A spring to the ground adds $k$ to the unknown it holds. A point mass adds $m$ to the three movements of its node, and its weight $mg$ where the own weight is on.
+out: A bar does not buckle by itself. For a strut in compression Details compares its force with the [Euler load](#euler).
+src: J. S. Przemieniecki, Theory of Matrix Structural Analysis, McGraw-Hill, 1968.
+
+## shell | Flat shell: Reissner-Mindlin plate, MITC4 | Every plate and shell of one material
+use: Square plate, ML Plate, Stiffened panel, Barrel roof, Water tank, Box girder; the blades without internal; the platforms of the tower, the hull as plates, and every plate, frame and bulkhead of 3D floater w/ internal.
+A flat element with four nodes and six unknowns a node. It adds up a membrane that stretches, a plate that bends and shears, and a small stiffness for the turn about its normal. All parts use 2 × 2 Gauss points.
+**Bending and shear (Reissner-Mindlin).** The normal of the plate stays straight but may lean, by the turns $θ_x$ and $θ_y$ of the nodes:
+$$ κ_x = \frac{∂θ_y}{∂x} , \quad κ_y = −\frac{∂θ_x}{∂y} , \quad κ_{xy} = \frac{∂θ_y}{∂y} − \frac{∂θ_x}{∂x}
+$$ γ_{xz} = \frac{∂w}{∂x} + θ_y , \quad γ_{yz} = \frac{∂w}{∂y} − θ_x
+$$ \m{M} = \frac{Et^3}{12(1 − ν^2)} \mat{1 & ν & 0 \\ ν & 1 & 0 \\ 0 & 0 & (1 − ν)/2} \m{κ} , \quad \m{Q} = \frac{5}{6} Gt \m{γ}
+**Shear without locking (MITC4).** The shear strains along the element's own directions are taken at the middles of its sides only and run straight between them:
+$$ γ_ξ = \frac{1 + η}{2} γ_ξ(0, 1) + \frac{1 − η}{2} γ_ξ(0, −1)
+$$ γ_η = \frac{1 + ξ}{2} γ_η(1, 0) + \frac{1 − ξ}{2} γ_η(−1, 0)
+**Membrane.** Plane stress with the four-node shapes plus two extra bending shapes for each of $u$ and $v$, which let the element bend in its own plane. They belong to the element alone and are condensed out before the assembly:
+$$ \m{N} = \frac{Et}{1 − ν^2} \mat{1 & ν & 0 \\ ν & 1 & 0 \\ 0 & 0 & (1 − ν)/2} \m{ε}
+$$ u = ∑ N_i u_i + (1 − ξ^2) a_1 + (1 − η^2) a_2
+Their slopes use the Jacobian of the element's centre, times $j_0/j$, so that a mesh of any shape passes the patch test.
+$$ \m{K} = \m{K}_{uu} − \m{K}_{ua} \m{K}_{aa}^{−1} \m{K}_{au}
+**Turn about the normal (drilling).** A penalty ties it to the turn of the material in the plane, with $k_d = 0.02$. The results move by less than 1 % for $k_d$ between 0.002 and 0.2.
+$$ U_d = \frac{1}{2} ∫ k_d Gt \left(θ_z − \frac{1}{2} \left(\frac{∂v}{∂x} − \frac{∂u}{∂y}\right)\right)^2 dA
+**Curved and warped surfaces.** A curved shell is a set of flat elements. Four corners that are not in one plane are worked out on the mean plane, and each real corner carries its flat one on a rigid arm along the normal.
+where: $t$ thickness, $ν$ Poisson ratio, $κ$ curvatures, $w$ movement along the normal, $j$ determinant of the Jacobian, $j_0$ at the centre.
+out: Small movements, elastic material, no stress across the thickness. A plate that sags more than its thickness is stiffer in reality. The arms of warped corners are this app's own rule, checked by turning and moving elements as a whole.
+src: E. Reissner, The effect of transverse shear deformation on the bending of elastic plates, Journal of Applied Mechanics 12, A69-A77, 1945. | 10.1115/1.4009435
+src: R. D. Mindlin, Influence of rotatory inertia and shear on flexural motions of isotropic, elastic plates, Journal of Applied Mechanics 18, 31-38, 1951. | 10.1115/1.4010217
+src: E. N. Dvorkin, K. J. Bathe, A continuum mechanics based four-node shell element for general non-linear analysis, Engineering Computations 1 (1), 77-88, 1984. | 10.1108/eb023562
+src: K. J. Bathe, E. N. Dvorkin, A four-node plate bending element based on Mindlin/Reissner plate theory and a mixed interpolation, International Journal for Numerical Methods in Engineering 21 (2), 367-383, 1985. | 10.1002/nme.1620210213
+src: R. L. Taylor, P. J. Beresford, E. L. Wilson, A non-conforming element for stress analysis, International Journal for Numerical Methods in Engineering 10 (6), 1211-1219, 1976. | 10.1002/nme.1620100602
+src: T. J. R. Hughes, F. Brezzi, On drilling degrees of freedom, Computer Methods in Applied Mechanics and Engineering 72 (1), 105-121, 1989. | 10.1016/0045-7825(89)90124-2
+
+## lam | Layered shell: classical lamination theory | The blades with their layers
+use: The blades w/ internal of Turbine blade, Turbine rotor and Wind turbine.
+The [flat shell](#shell) with the stiffness of a stack of layers in place of one material. Each layer is in plane stress, with its strong direction (1) along the blade, and all layers share one straight normal, so the strain at the height $z$ is $\m{ε} = \m{ε}_0 + z\m{κ}$. For each layer:
+$$ Q_{11} = \frac{E_1}{1 − ν_{12}ν_{21}} , \quad Q_{22} = \frac{E_2}{1 − ν_{12}ν_{21}} , \quad Q_{12} = \frac{ν_{12}E_2}{1 − ν_{12}ν_{21}}
+$$ Q_{66} = G_{12} , \quad ν_{21} = ν_{12}E_2/E_1
+Summed over the layers, from the bottom $z_{k−1}$ to the top $z_k$ of each:
+$$ \mat{\m{N} \\ \m{M}} = \mat{\m{A} & \m{B} \\ \m{B} & \m{D}} \mat{\m{ε}_0 \\ \m{κ}}
+$$ A_{ij} = ∑ Q_{ij}(z_k − z_{k−1}) , \quad B_{ij} = \frac{1}{2} ∑ Q_{ij}(z_k^2 − z_{k−1}^2)
+$$ D_{ij} = \frac{1}{3} ∑ Q_{ij}(z_k^3 − z_{k−1}^3)
+The height $z$ is measured from the plane of the nodes. That is the outside of the blade for its skins, so stretching and bending are coupled ($\m{B} ≠ 0$), and the middle of the wall for the webs.
+**Shear across the thickness.** The stiffness has the same energy as the shear stress that goes with bending, summed over the layers, so a soft foam core counts as it should. For bending along 1, with $z_n = B_{11}/A_{11}$:
+$$ g(z) = −∫ Q_{11}(z' − z_n) dz' , \quad S_{13} = \frac{(D_{11} − B_{11}^2/A_{11})^2}{∫ g^2/G_{13} dz}
+$$ S_{23}: \text{the same with } Q_{22} \text{ and } G_{23}
+For one material this gives $(5/6)Gt$, the value of the plain shell.
+**Stresses.** From the forces and moments at the centre of an element back to three layers: the top of the outer skin, the middle of the layer between, and the bottom of the inner skin. The von Mises stress shown is the largest of the three.
+$$ \mat{\m{ε}_0 \\ \m{κ}} = \mat{\m{A} & \m{B} \\ \m{B} & \m{D}}^{−1} \mat{\m{N} \\ \m{M}} , \quad \m{σ} = \m{Q}(\m{ε}_0 + z\m{κ})
+The turn about the normal has the stiffness $k_d A_{66}$ with $k_d = 0.02$.
+out: Layers glued without slip and without stress across the wall. All layers lie along or across the blade, so $A_{16} = A_{26} = 0$. The von Mises stress is a measure to compare places by, not the strength of a laminate.
+src: R. M. Jones, Mechanics of Composite Materials, 2nd edition, Taylor & Francis, 1999.
+src: J. M. Whitney, Shear correction factors for orthotropic laminates under static load, Journal of Applied Mechanics 40 (1), 302-304, 1973. | 10.1115/1.3422950
+
+## hex8 | Solid cell: eight-node brick | Every solid part
+use: Solid cantilever, Plate with a hole, Thick pipe; the hub and the tower of the turbine as solid cells; the hull of 3D Floater [cell/plate] as solid cells.
+An element with eight nodes and three movements a node, for elasticity in three dimensions (Hooke's law), with 2 × 2 × 2 Gauss points:
+$$ \m{K} = ∫ \m{B}^T \m{D} \m{B} dV , \quad \m{ε} = \m{B}\m{u}
+$$ σ_{ij} = λ ε_{kk} δ_{ij} + 2μ ε_{ij}
+$$ λ = \frac{Eν}{(1 + ν)(1 − 2ν)} , \quad μ = G = \frac{E}{2(1 + ν)}
+$$ N_i = \frac{1}{8}(1 + ξ_iξ)(1 + η_iη)(1 + ζ_iζ)
+Three extra shapes for each direction, nine in all, let one layer of bricks bend without locking. They belong to the element alone and are condensed out before the assembly:
+$$ u = ∑ N_i u_i + (1 − ξ^2) a_1 + (1 − η^2) a_2 + (1 − ζ^2) a_3
+$$ \m{K} = \m{K}_{uu} − \m{K}_{ua} \m{K}_{aa}^{−1} \m{K}_{au}
+Their slopes use the Jacobian of the centre, times $j_0/j$, as in the [flat shell](#shell).
+out: Small movements, elastic material, the same in every direction. A thin wall that is curved needs more cells round it than plates do.
+src: R. L. Taylor, P. J. Beresford, E. L. Wilson, A non-conforming element for stress analysis, International Journal for Numerical Methods in Engineering 10 (6), 1211-1219, 1976. | 10.1002/nme.1620100602
+src: K. J. Bathe, Finite Element Procedures, Prentice Hall, 1996.
+
+## link | Stiff links, joints and seams | How different elements are held together
+use: The rigid joint between the meshed tube and the beam of the tower; the ends of struts and shafts on walls; the rim of a blade on a hub of cells; the walls of the hull as plates or cells; the tower's masses on their flange.
+**Rigid arms** are exact: they put an end of a beam off its node, as described under [Timoshenko beam](#tim).
+**A stiff link** ties two nodes by a very stiff beam, so that they move and turn as one rigid piece. This is a penalty: the link gives a little, about a thousandth of what the wall beside it gives.
+$$ k = 1000 × (Et)_{\text{stiffest neighbour}}
+$$ \frac{EA}{L} = \frac{12EI}{L^3} = k
+**A joint** is one node tied by such links to a ring or a patch of nodes, as a flange would.
+**A seam** ties each node at the edge of a plate to the nodes of the solid cells under its thickness. A solid cell moves its nodes and does not turn them, so without the links the plate would hinge there.
+out: A tied ring keeps its shape, where a real one can become slightly oval.
+src: K. J. Bathe, Finite Element Procedures, Prentice Hall, 1996 (constraints by the penalty method).
+
+# Sections and stresses
+
+## sect | Section constants | Area, second moment, torsion and shear area
+use: Every Timoshenko beam. The 2D sketch takes $A$, $I$ and $h$ as typed in Parameters.
+**Tube**, outer radius $r_o$, inner radius $r_i$:
+$$ A = π(r_o^2 − r_i^2) , \quad I = \frac{π}{4}(r_o^4 − r_i^4) , \quad J = 2I , \quad A_s = \frac{A}{2}
+**Box**, $b$ wide, $h$ high, wall $t$, with $b_m = b − t$ and $h_m = h − t$ (Bredt's formula for a closed thin wall):
+$$ A = bh − (b − 2t)(h − 2t) , \quad I_y = \frac{bh^3 − (b − 2t)(h − 2t)^3}{12}
+$$ J = \frac{4A_m^2}{∮ ds/t} = \frac{2t b_m^2 h_m^2}{b_m + h_m} , \quad A_{sy} = 2b_mt , \quad A_{sz} = 2h_mt
+**T stiffener**, web $h_w × t_w$, flange $b_f × t_f$, about its own centre:
+$$ J = \frac{h_wt_w^3 + b_ft_f^3}{3} , \quad A_{sy} = \frac{5}{6} b_ft_f , \quad A_{sz} = h_wt_w
+**Flat bar**, $b$ wide and $t$ thick:
+$$ J = bt^3 \left(\frac{1}{3} − 0.21 \frac{t}{b} \left(1 − \frac{t^4}{12b^4}\right)\right) , \quad A_s = \frac{5}{6} bt
+Stiffeners inside a tube or a box of 3D Floater [beam] are spread evenly round the wall. For a tube with $n$ stiffeners of area $A_1$, their centres at the radius $r = r_i − 0.2$ m:
+$$ ΔA = nA_1 , \quad ΔI = \frac{nA_1r^2}{2}
+out: Thin walls for the shear areas and for the torsion of a box. Warping of the section is left out.
+src: R. Bredt, Kritische Bemerkungen zur Drehungselastizität, Zeitschrift des Vereines Deutscher Ingenieure 40, 1896.
+src: W. C. Young, R. G. Budynas, Roark's Formulas for Stress and Strain, McGraw-Hill (torsion of a solid rectangle).
+
+## bstress | Stresses in a beam | From N, V, M and T to the wall
+use: The stresses of the 2D sketch, and the colours on every beam of the 3D screens.
+**2D sketch**, with $c = h/2$:
+$$ σ_{xx} = \frac{N}{A} ± \frac{Mc}{I} , \quad τ_{xy} = \frac{V}{A}
+$$ σ_{vM} = \sqrt{\left(\frac{|N|}{A} + \frac{|M|c}{I}\right)^2 + 3τ_{xy}^2}
+The shear is an average over the whole area, and the von Mises stress puts the two largest values together, although they sit at different heights. It is therefore on the high side. The principal stresses are the largest and the smallest of $σ_{xx}$ and 0 at the two outer fibres, and of
+$$ \frac{N}{2A} ± \sqrt{\left(\frac{N}{2A}\right)^2 + τ_{xy}^2}
+at the centre line.
+**3D beams**, at each point of the wall:
+$$ σ_x = \frac{N}{A} − \frac{M_zy}{I_z} + \frac{M_yz}{I_y}
+$$ τ_{\text{tube}} = \frac{V_z \text{cos} θ − V_y \text{sin} θ}{πrt} + \frac{T}{2πr^2t}
+$$ τ_{\text{box}} = \frac{V}{A_s} ± \frac{T}{2b_mh_mt}
+$$ σ_{vM} = \sqrt{σ_x^2 + 3τ^2} , \quad σ_{1,3} = \frac{σ_x}{2} ± \sqrt{\frac{σ_x^2}{4} + τ^2}
+Here $r$ is the mean radius and $t$ the wall. In a tube the shear is largest at the sides, $2V/A$. In a box it is spread evenly over the two plates that carry it. A T has $V/A_s + Tt/J$ in its web and in its flange, a flat bar $1.5V/A + Tt/J$.
+out: Nominal stresses. The peaks at joints, holes and load points and the local bending of plates are not in them. A flat bar counts the shear along its width only.
+src: J. S. Przemieniecki, Theory of Matrix Structural Analysis, McGraw-Hill, 1968.
+src: R. Bredt, Kritische Bemerkungen zur Drehungselastizität, Zeitschrift des Vereines Deutscher Ingenieure 40, 1896.
+
+## vm | Von Mises and principal stresses | One number from six
+use: The colours of plates, shells and solids, and the readout at a tapped point.
+A shell has its largest stresses at its two faces. They come from the membrane forces and the moments at the centre of the element:
+$$ σ = \frac{N}{t} ± \frac{6M}{t^2}
+The von Mises stress of a shell (plane stress) is the larger of the two faces:
+$$ σ_{vM} = \sqrt{σ_x^2 − σ_xσ_y + σ_y^2 + 3τ_{xy}^2}
+and of a solid:
+$$ σ_{vM}^2 = \frac{(σ_x − σ_y)^2 + (σ_y − σ_z)^2 + (σ_z − σ_x)^2}{2} \quad + 3(τ_{xy}^2 + τ_{yz}^2 + τ_{zx}^2)
+Principal stresses in the surface of a shell:
+$$ σ_{1,3} = \frac{σ_x + σ_y}{2} ± \sqrt{\left(\frac{σ_x − σ_y}{2}\right)^2 + τ_{xy}^2}
+and of a solid, in closed form, with $q = \text{tr}(\m{σ})/3$, $\m{S} = \m{σ} − q\m{I}$ and $p^2 = \m{S}:\m{S}/6$:
+$$ φ = \frac{1}{3} \text{arccos} \frac{\text{det} \m{S}}{2p^3} , \quad σ_1 = q + 2p \text{cos} φ , \quad σ_3 = q + 2p \text{cos}\left(φ + \frac{2π}{3}\right)
+out: The shear across the thickness of a plate, $Q$, is not in its stresses.
+src: R. von Mises, Mechanik der festen Körper im plastisch-deformablen Zustand, Nachrichten der Gesellschaft der Wissenschaften zu Göttingen, 1913.
+src: O. K. Smith, Eigenvalues of a symmetric 3 × 3 matrix, Communications of the ACM 4 (4), 168, 1961.
+
+## nodal | Stresses at the nodes | From the element centres to the picture
+use: Every picture and value of stress on plates, shells and solids.
+The stresses are worked out at the centre of each element, where these elements are most accurate, and brought to the nodes along the rows of the mesh, one direction after the other:
+- between two elements, on the straight line through their two centre values;
+- at an edge, on the parabola through the three nearest centres (a straight line where there are only two).
+Parts of a solid that meet are averaged at their common nodes. Plates that meet at an edge are not, since each has its own plane.
+In the detailed hull (3D floater w/ internal) the plates are in no regular rows, so each one shows the value of its own centre.
+out: A sharp peak is rounded off, and the stress at a built-in edge or a sharp corner keeps rising as the mesh gets finer.
+src: J. Barlow, Optimal stress locations in finite element models, International Journal for Numerical Methods in Engineering 10 (2), 243-251, 1976. | 10.1002/nme.1620100202
+
+# Solving
+
+## static | Solve: K U = F | Equilibrium of the whole model
+use: Every Solve.
+The elements are added up by the principle of virtual work, and the unknowns that a support holds are taken out:
+$$ \m{K}\m{U} = \m{F} , \quad \m{K} = ∑ \m{k}_e , \quad \m{R} = \m{K}\m{U} − \m{F}
+$\m{R}$ is the force of the supports. **Details** compares its sum with the sum of the loads.
+How the equations are solved depends on the size of the model. All ways give the same answer:
+- a 2D sketch, 3D Floater [beam] and small models: Cholesky or $\m{L}\m{D}\m{L}^T$ on the band, the full table or the profile of $\m{K}$;
+- larger plates, shells and joined models: sparse Cholesky $\m{K} = \m{L}\m{L}^T$, with the nodes in an order that keeps $\m{L}$ small (minimum degree or nested dissection);
+- larger solids: conjugate gradients, sped up by multigrid with smoothed aggregation;
+- very large shells: a sparse factor in single precision, brought to full precision by conjugate gradients.
+A direct solution is refined with $\m{K} Δ\m{U} = \m{F} − \m{K}\m{U}$ where the residual asks for it. An answer with a residual that stays above a hundred-thousandth of the load is refused.
+out: Linear statics: small movements, elastic material, loads that do not follow the movement. No buckling, yielding or contact.
+src: K. J. Bathe, Finite Element Procedures, Prentice Hall, 1996.
+src: P. R. Amestoy, T. A. Davis, I. S. Duff, An approximate minimum degree ordering algorithm, SIAM Journal on Matrix Analysis and Applications 17 (4), 886-905, 1996.
+src: A. George, Nested dissection of a regular finite element mesh, SIAM Journal on Numerical Analysis 10 (2), 345-363, 1973.
+src: M. R. Hestenes, E. Stiefel, Methods of conjugate gradients for solving linear systems, Journal of Research of the National Bureau of Standards 49 (6), 409-436, 1952.
+src: P. Vaněk, J. Mandel, M. Brezina, Algebraic multigrid by smoothed aggregation for second and fourth order elliptic problems, Computing 56, 179-196, 1996. | 10.1007/BF02238511
+
+## mass | Mass of the elements | For Modes and for a run in time
+use: Modes on every screen, In time, and inertia relief.
+**Consistent mass**: the mass is spread with the same shapes as the movement.
+$$ \m{m} = ∫ ρ \m{N}^T \m{N} dV
+**2D sketch, across the member** (Euler-Bernoulli shapes), for $(v_1, θ_1, v_2, θ_2)$:
+$$ \m{m} = \frac{(ρA + m_a)L}{420} \mat{156 & 22L & 54 & −13L \\ 22L & 4L^2 & 13L & −3L^2 \\ 54 & 13L & 156 & −22L \\ −13L & −3L^2 & −22L & 4L^2}
+$m_a$ is the water that moves with the member, for a run in time (see [Morison](#morison)); it is 0 in Modes.
+**2D sketch, along the member**: the mean of the consistent and the lumped mass. Its error in a wave along the member falls with the fourth power of the element length, where either one alone falls with the second.
+$$ \m{m}_a = \frac{ρAL}{12} \mat{5 & 1 \\ 1 & 5}
+**3D beams**: the Timoshenko shapes, with the turning of the cross-sections counted (rotary inertia):
+$$ \m{m} = ∫_0^L (ρA \m{N}^T\m{N} + ρI \m{N}_θ^T\m{N}_θ) dx
+where $\m{N}_θ$ is the turn of the section in these shapes, $θ = \frac{dv}{dx} + \frac{φL^2}{12} \frac{d^3v}{dx^3}$. Along the beam it is $ρAL/6$ and about its axis $ρ(I_y + I_z)L/6$, each times the table 2, 1, 1, 2.
+**Shells**: $ρt$ on the movements and $ρt^3/12$ on the two turns of the normal, both with $∫N_iN_j dA$; nothing on the turn about the normal. A layered shell takes the sums of its layers. **Solids**: $ρ∫N_iN_j dV$.
+out: The 2D sketch counts neither rotary inertia nor shear, so short, deep members and high modes come out too high. The list of modes marks them with a star.
+src: J. S. Archer, Consistent mass matrix for distributed mass systems, Journal of the Structural Division ASCE 89 (4), 161-178, 1963. | 10.1061/jsdeag.0000939
+
+## modes | Vibration modes | Natural frequencies and shapes
+use: Modes on every screen.
+The structure swings freely, without load and without damping:
+$$ (\m{K} − ω^2\m{M}) \m{φ} = 0 , \quad f = \frac{ω}{2π}
+The lowest modes come from subspace iteration: a few more vectors than modes are asked for are solved for again and again, and mixed so that they fit best (Rayleigh-Ritz):
+$$ (\m{K} + s\m{M}) \m{X}_{k+1} = \m{M}\m{X}_k
+$$ \m{X}^T\m{K}\m{X} \m{q} = ω^2 \m{X}^T\m{M}\m{X} \m{q}
+On the 3D screens a small shift $s$ lets a model that is not held be solved too. On the 2D sketch $s = 0$, and the motions of the free body are taken out exactly. Motions without bending, at 0 Hz, are counted and left out of the list.
+Each shape is scaled to a modal mass of one. **Peak** is then its largest movement, and **Modal mass** is
+$$ \m{φ}^T\m{M}\m{φ} = 1 , \quad m = \frac{1}{\text{peak}^2}
+The star in the list of the 2D sketch marks a mode that slender-beam theory puts too high. The estimate lowers $ω^2$ by the share $r$ of the kinetic energy that the turning of the sections would have:
+$$ \frac{ω_{\text{sketch}}}{ω_{\text{true}}} ≈ \sqrt{1 + r\left(1 + \frac{E}{κG}\right)}
+out: The modes are dry: no water moves with the structure, so in water the frequencies are lower. High modes bend in short waves and need a fine mesh.
+src: K. J. Bathe, E. L. Wilson, Large eigenvalue problems in dynamic analysis, Journal of the Engineering Mechanics Division ASCE 98 (6), 1471-1485, 1972. | 10.1061/JMCEA3.0001693
+
+## newmark | Response in time | Newmark's method and Rayleigh damping
+use: In time, on the 2D sketch and on plates, shells and solids of one kind of element.
+$$ \m{M}\m{\ddot{u}} + \m{C}\m{\dot{u}} + \m{K}\m{u} = \m{F}(t)
+**Newmark's average acceleration**, $γ = 1/2$ and $β = 1/4$. It is stable for any step $Δt$ and adds no damping of its own:
+$$ u_{n+1} = u_n + Δt \dot{u}_n + \frac{Δt^2}{4} (\ddot{u}_n + \ddot{u}_{n+1})
+$$ \dot{u}_{n+1} = \dot{u}_n + \frac{Δt}{2} (\ddot{u}_n + \ddot{u}_{n+1})
+**Rayleigh damping**, with the share $ζ$ of critical (2 % to start with) at the first own frequency $ω_1$ and at $ω_2 = 5ω_1$:
+$$ \m{C} = a\m{M} + b\m{K} , \quad a = \frac{2ζω_1ω_2}{ω_1 + ω_2} , \quad b = \frac{2ζ}{ω_1 + ω_2}
+On plates, shells and solids $ω_1$ is estimated from the resting answer $\m{U}$ under the same load. It sets only the step and the damping. The 2D sketch works it out.
+$$ ω_1^2 ≈ \frac{\m{U}^T\m{F}}{\m{U}^T\m{M}\m{U}}
+**The step** is a twentieth of the first own period, or of half the shortest period in the load where that is shorter. **The load** follows the resting one times
+- sudden: 1; ramp: $t/t_p$ up to 1;
+- pulse: $\text{sin}(πt/t_p)$ for $t < t_p$, then 0; to and fro: $\text{sin}(2πt/t_p)$.
+A wave on the 2D sketch is followed through its period as a mean and six harmonics, eased in over the first period by $(1 − \text{cos}(πt/T))/2$.
+out: Linear. A temperature load is left out. Not offered for models with beams, links or masses beside their plates.
+src: N. M. Newmark, A method of computation for structural dynamics, Journal of the Engineering Mechanics Division ASCE 85 (3), 67-94, 1959. | 10.1061/JMCEA3.0000098
+src: A. K. Chopra, Dynamics of Structures: Theory and Applications to Earthquake Engineering, Pearson.
+
+## relief | Inertia relief | A floater that nothing holds
+use: 3D Floater [beam] with no supports, as in the case Afloat in waves.
+The loads that do not balance speed the whole body up. That acceleration, times the mass of each part, is put back as a load, so the body is in balance and its bending can be solved:
+$$ (\m{Φ}^T\m{M}\m{Φ}) \m{a} = \m{Φ}^T\m{F} , \quad \m{K}\m{U} = \m{F} − \m{M}\m{Φ}\m{a}
+The six columns of $\m{Φ}$ are the motions of a rigid body. Of the many answers that differ by such a motion, the one with $\m{Φ}^T\m{M}\m{U} = 0$ is shown: the movements are measured from where the body is on average.
+out: One instant, with the loads held still. Drift and slow swinging are not followed.
+src: Ansys Mechanical APDL Theory Reference, section Inertia Relief.
+
+# Loads, water and wind
+
+## loads | Pressure, wind and own weight | How a load reaches the nodes
+use: Every load on faces, edges and members.
+A pressure is shared by the nodes with the shapes of the element (2 × 2 points), and a load along an edge half to each end:
+$$ F_i = ∫ N_i p \m{n} dA
+**Tank**: the pressure of the water below the level $z_w$, $p = ρg(z_w − z)$ with $ρ = 1025$ kg/m³.
+**Wind on a face**, blowing along $\m{d}$, on the faces that look into it only, with $\m{n}$ pointing outward:
+$$ p = \frac{1}{2} · 1.225 V^2 , \quad p_n = p · \text{max}(0, −\m{n} · \m{d})
+**Own weight**: $ρg$ on every volume, with $g = 9.81$ m/s².
+out: The wind has no suction on the side away from it and no shape factor.
+src: K. J. Bathe, Finite Element Procedures, Prentice Hall, 1996.
+
+## airy | Airy wave | A regular wave of small height
+use: Pile in waves and Water and waves on the 2D sketch; the wave of 3D Floater [beam].
+$$ η = \frac{H}{2} \text{cos} θ , \quad θ = kx − ωt , \quad ω^2 = gk \text{tanh}(kh)
+The wave number $k$ is found by Newton's method. The water moves with
+$$ u = \frac{Hω}{2} \frac{\text{cosh} k(z + h)}{\text{sinh} kh} \text{cos} θ , \quad w = \frac{Hω}{2} \frac{\text{sinh} k(z + h)}{\text{sinh} kh} \text{sin} θ
+$$ \dot{u} = \frac{Hω^2}{2} \frac{\text{cosh} k(z + h)}{\text{sinh} kh} \text{sin} θ , \quad \dot{w} = −\frac{Hω^2}{2} \frac{\text{sinh} k(z + h)}{\text{sinh} kh} \text{cos} θ
+and carries the pressure
+$$ p = ρg \frac{H}{2} \frac{\text{cosh} k(z + h)}{\text{cosh} kh} \text{cos} θ
+A steady current is added to $u$, the same at every depth.
+**Wheeler stretching** (2D sketch, a switch in Parameters) carries the motion up to the moving surface $η$ by using the height
+$$ z' = (z − η) \frac{h}{h + η}
+On the floater the wave acts up to the still waterline.
+where: $H$ wave height, $h$ water depth, $z$ height from the still water level, $ω = 2π/T$. $g$ is 9.80665 m/s² on the 2D sketch and 9.81 m/s² on the floater.
+out: A linear wave. Parameters warns where the wave would break.
+src: R. G. Dean, R. A. Dalrymple, Water Wave Mechanics for Engineers and Scientists, World Scientific, 1991. | 10.1142/1232
+src: J. D. Wheeler, Method for calculating forces produced by irregular waves, Journal of Petroleum Technology 22 (3), 359-367, 1970. | 10.2118/2712-PA
+
+## morison | Morison's equation | Waves and current on slender members
+use: Pile in waves and every wet member of the 2D sketch; the struts of 3D Floater [beam].
+The force on a metre of a round member, from the water speed $u_n$ and acceleration $\dot{u}_n$ at right angles to it:
+$$ f = ρC_M \frac{πD^2}{4} \dot{u}_n + \frac{1}{2} ρC_DD |u_n| u_n
+On the 2D sketch it is worked out at four points of the wet part of each element and put on as an even load with the same total. Growth is added to the diameter on both sides. **Solve** takes the instant of the wave with the largest sideways push.
+In a run in time the water that moves with a wet member is added to its mass, for each metre:
+$$ m_a = ρ(C_M − 1) \frac{πD^2}{4}
+The starting values are $C_D = 0.65$ and $C_M = 1.6$ on the 2D sketch, and $C_D = 1$ and $C_M = 2$ on the struts of the floater. $ρ$ is 1025 kg/m³.
+out: The member's own movement is left out of the drag, and so are forces along it and on its ends, slamming, and the effect of one member on another. The 2D sketch leaves out buoyancy.
+src: J. R. Morison, M. P. O'Brien, J. W. Johnson, S. A. Schaaf, The force exerted by surface waves on piles, Journal of Petroleum Technology 2 (5), 149-154, 1950. | 10.2118/950149-G
+src: DNV-RP-C205, Environmental conditions and environmental loads, DNV.
+
+## fk | Water pressure on the hull | Buoyancy and the Froude-Krylov force
+use: 3D Floater [beam] in the water.
+The pressure of the still water and of the undisturbed [Airy wave](#airy) is added up over the wet surface of columns and pontoons, up to the still waterline $z_w$:
+$$ p = ρg(z_w − z) + p_{\text{wave}} , \quad \m{F} = −∫ p \m{n} dA
+$$ ρg V_{\text{under water}} = (m_{\text{steel}} + m_{\text{topside}} + m_{\text{ballast}}) g
+With **Set the draft** the second line gives the ballast, with **Set the ballast** it gives the waterline.
+out: The hull does not change the wave (no diffraction and no radiation), no drag on columns and pontoons, and no water that moves with the hull. A first look, not a design load.
+src: O. M. Faltinsen, Sea Loads on Ships and Offshore Structures, Cambridge University Press, 1990.
+
+## float | Water and mooring springs | How a floater stands on the water
+use: Thrust, afloat on 3D Floater [beam]; 3D Floater [cell/plate], 3D floater w/ internal and the wind turbine afloat.
+A column that sinks by $w$ pushes away its waterline area times $w$. That is a spring under each column:
+$$ k_z = ρgπr^2
+With $ρ = 1025$ kg/m³ this is 0.79 MN/m for the centre column and 1.23 MN/m for an outer one. The mooring is a spring of 25 kN/m along x and along y at the fairlead of each outer column, 75 kN/m in all.
+The checks in Details are the balance of a rigid body on these springs, for a push $F$ at the height $e$ above the fairleads:
+$$ \text{drift} = \frac{F}{∑k_x} , \quad \text{tilt} = \frac{Fe}{∑k_zy^2}
+The ballast is the water pushed away less all that stands on it. With the own weight on, the push of the water is a load too, under the columns and the pontoons.
+out: Only the part of the stability that comes from the waterline area. Where the weight sits (the metacentric height), the water that moves with the hull and the stiffness of real mooring lines are left out, so take the tilt and the slow modes as rough.
+src: O. M. Faltinsen, Sea Loads on Ships and Offshore Structures, Cambridge University Press, 1990.
+src: C. Allen et al., Definition of the UMaine VolturnUS-S Reference Platform Developed for the IEA Wind 15-Megawatt Offshore Reference Wind Turbine, NREL/TP-5000-76773, 2020.
+
+# Heat
+
+## heat | Heat conduction | Temperatures at rest
+use: Heat, Solve heat, on plates, shells and solids.
+Fourier's law, heat made inside, and Newton's law of cooling on a face or an edge:
+$$ \m{q} = −k∇T , \quad k∇^2T + Q = 0 , \quad q_n = h(T − T_f)
+$$ \m{K} = ∫ k ∇\m{N}^T ∇\m{N} dV , \quad \m{K}\m{T} = \m{Q}
+The mesh is the one of the stresses, with one unknown a node and without the extra shapes. The film $h$ is gathered at the nodes, $hA_i$ on the diagonal, so that no temperature leaves the range between the fluid and the held values. A shell conducts in its surface, with $k t$.
+out: Conductivity and film do not change with temperature. No radiation. A shell has one temperature through its thickness.
+src: F. P. Incropera, D. P. DeWitt, Fundamentals of Heat and Mass Transfer, Wiley.
+src: K. J. Bathe, Finite Element Procedures, Prentice Hall, 1996.
+
+## heatt | Heat in time | Warming up and cooling down
+use: Heat, In time.
+$$ \m{C}\m{\dot{T}} + \m{K}\m{T} = \m{Q}
+$$ \left(\frac{\m{C}}{Δt} + θ\m{K}\right) \m{T}_{n+1} = \left(\frac{\m{C}}{Δt} − (1 − θ)\m{K}\right) \m{T}_n + \m{Q}
+$θ = 1$ is backward Euler, the starting choice, which never ripples. $θ = 1/2$ is the trapezoidal rule (Crank-Nicolson), which is finer. The heat capacity $ρc$ is gathered at the nodes, so $\m{C}$ is diagonal.
+The length proposed is five settling times $τ$. With $\m{K}\m{ψ} = \m{c}$, where $\m{c}$ is the diagonal of $\m{C}$:
+$$ τ = \frac{∑c_iψ_i^2}{∑c_iψ_i}
+Where no part and no fluid holds the temperature, the time for heat to spread stands in for it, $τ = L^2ρc/(π^2k)$ with $L$ the diagonal of the box round the model.
+out: Heating and cooling stay constant during a run.
+src: J. Crank, P. Nicolson, A practical method for numerical evaluation of solutions of partial differential equations of the heat-conduction type, Mathematical Proceedings of the Cambridge Philosophical Society 43 (1), 50-67, 1947. | 10.1017/S0305004100023197
+
+## thermal | Stresses from temperature | Growth that is held back
+use: Stress from this and Use in Solve, under Heat. The temperature of a member in the 2D sketch is under [Euler-Bernoulli beam](#eb).
+A free material grows by the strain $ε_0 = α(T − T_{ref})$ in every direction. Only what is held back is stress:
+$$ \m{σ} = \m{D}(\m{ε} − \m{ε}_0) , \quad \m{F}_T = ∫ \m{B}^T\m{D}\m{ε}_0 dV
+For a solid $\m{D}\m{ε}_0$ is $\frac{E}{1 − 2ν}αΔT$ in the three normal directions, for a shell $\frac{Et}{1 − ν}αΔT$ in its surface. The same is taken off the stresses afterwards. The extra shapes of the elements take part.
+out: One temperature through the thickness of a shell, so a hot face and a cold face do not bend it.
+src: B. A. Boley, J. H. Weiner, Theory of Thermal Stresses, Wiley, 1960.
+src: S. P. Timoshenko, J. N. Goodier, Theory of Elasticity, McGraw-Hill, 1970.
+
+# Machine learning
+
+## ml | ML Plate: a trained model | A prediction beside the solver
+use: ML Plate.
+The model answers for a [plate of flat shells](#shell) with a pressure on a rectangle. It works in numbers without units:
+$$ w = w^* \frac{Pb^2}{D} , \quad D = \frac{Et^3}{12(1 − ν^2)}
+$$ r = \frac{b}{a} , \quad τ = \frac{t}{b} \sqrt{\frac{0.7}{1 − ν}}
+$P$ is the whole load, $a$ the longer and $b$ the shorter side. The shape is a sum of products of the vibration shapes $φ_m$ and $ψ_n$ of beams held as the sides are, 14 across and 20 along, and of 6 × 6 plain sines for what shear adds. The two turns have sums of the same kind, with the slopes of these shapes and numbers of their own:
+$$ w^* = ∑_m ∑_n c_{mn} φ_m ψ_n + ∑_i ∑_j d_{ij} \text{sin}(iπη) \text{sin}(jπξ)
+**First guess.** Ritz's method with each product by itself, from the energy of a thin plate. $l_{mn}$ is the load on the product, $a_m = ∫φ_m''^2$ and $b_m = ∫φ_m'^2$:
+$$ h_{mn} = \frac{r l_{mn}}{r^4a_n + 2r^2b_mb_n + a_m}
+**What was learned.** A correction of all these numbers $\m{c}$, made of 128 products; $\m{h}$ is zero for the sines. $\m{g}$ is a small network of two layers of 32 that sees $r$, $τ$ and how the sides are held; $\m{s}$, $\m{e}$, $\m{L}$ and $\m{W}$ are fixed after the training:
+$$ \m{c} = \m{h} + \m{s} · \m{W}^T\left(\m{g}(r, τ, \text{sides}) · \m{L}^T(\m{h}/\m{e})\right)
+It is exactly in proportion to the load, as the solver is. It was trained with Adam on 12,000 plates worked out by the app's own solver, on the Normal mesh. The stresses follow from the predicted movements as after a Solve.
+out: A prediction, not a solution. It answers only inside what it has seen: $r$ from 1/3 to 1, $τ$ up to 0.1, a patch no smaller than a tenth of each side, each side fixed or simply held. The solver's answer stands beside it. The way the network is put together is this app's own.
+src: D. Young, Vibration of rectangular plates by the Ritz method, Journal of Applied Mechanics 17 (4), 448-453, 1950.
+src: D. P. Kingma, J. Ba, Adam: a method for stochastic optimization, International Conference on Learning Representations, 2015 (arXiv 1412.6980).
+
+# Checks against theory
+
+## kplate | Thin plates (Kirchhoff) | Square plate and ML Plate
+use: The theory column in Details of Square plate and ML Plate.
+$$ D∇^4w = p , \quad D = \frac{Et^3}{12(1 − ν^2)}
+Square plate with side $a$ under an even pressure, for $ν = 0.3$:
+$$ w = 0.00406 \frac{pa^4}{D} \text{ (simply held)} , \quad 0.00127 \frac{pa^4}{D} \text{ (fixed)}
+$$ M = 0.0479 pa^2 \text{ (middle, simply held)} , \quad 0.0513 pa^2 \text{ (edge, fixed)}
+A pressure $p$ on a rectangle $l_x × l_y$ about $(x_0, y_0)$, on a plate simply held all round (Navier's double sine series):
+$$ w = \frac{16p}{π^6D} ∑_m ∑_n \frac{S_m S_n}{mn\left(\frac{m^2}{a^2} + \frac{n^2}{b^2}\right)^2} \quad \text{sin}\frac{mπx}{a} \text{sin}\frac{nπy}{b}
+$$ S_m = \text{sin}\frac{mπx_0}{a} \text{sin}\frac{mπl_x}{2a} , \quad S_n = \text{sin}\frac{nπy_0}{b} \text{sin}\frac{nπl_y}{2b}
+Vibration of the same plate, simply held:
+$$ ω_{mn} = π^2 \left(\frac{m^2}{a^2} + \frac{n^2}{b^2}\right) \sqrt{\frac{D}{ρt}}
+out: No shear deformation, so the shell element moves slightly more than this.
+src: S. P. Timoshenko, S. Woinowsky-Krieger, Theory of Plates and Shells, 2nd edition, McGraw-Hill, 1959.
+
+## kshell | Thin shells | Water tank and Barrel roof
+use: The theory column in Details of Water tank and Barrel roof.
+**Tank wall** of radius $a$ and thickness $h$, full to the depth $d$ and built in at its foot. The wall works as rings, and as a beam on them near the foot:
+$$ N = p a , \quad β^4 = \frac{3(1 − ν^2)}{a^2h^2}
+$$ w = \frac{γa^2}{Eh} (d − x − e^{−βx} g)
+$$ g = d \text{cos} βx + \left(d − \frac{1}{β}\right) \text{sin} βx
+$$ M_0 = \frac{γadh}{\sqrt{12(1 − ν^2)}} \left(1 − \frac{1}{βd}\right)
+**Barrel roof** of Scordelis and Lo, under its own weight: the middle of a free side drops 0.3024 ft (92.2 mm), the value that finite elements settle on.
+where: $x$ height above the foot, $γ = ρg$ of the water.
+src: S. P. Timoshenko, S. Woinowsky-Krieger, Theory of Plates and Shells, 2nd edition, McGraw-Hill, 1959.
+src: A. C. Scordelis, K. S. Lo, Computer analysis of cylindrical shells, Journal of the American Concrete Institute 61 (5), 539-561, 1964. | 10.14359/7796
+src: R. H. MacNeal, R. L. Harder, A proposed standard set of problems to test finite element accuracy, Finite Elements in Analysis and Design 1, 3-20, 1985.
+
+## kbeam | Beam theory for whole parts | Panel, box girder, blades, tower, solid cantilever
+use: The theory column in Details of these examples.
+A part held at one end, with a force $F$ on the other, bends and shears:
+$$ δ = ∫_0^L \frac{M(x) (L − x)}{EI(x)} dx + ∫_0^L \frac{V}{GA_s} dx
+For a uniform bar this is $FL^3/(3EI) + FL/(κGA)$. The blades and the tower take $EI(x)$ from the walls and layers of each section. The blades are taken without the shear, and with $I_z − I_{yz}^2/I_y$ for a section that is not symmetric.
+- **Solid cantilever**: $κ = 10(1 + ν)/(12 + 11ν)$ (Cowper).
+- **Box girder**: shear in the two side walls, and $φ = TL/(GJ)$ for a twist, with $J$ of [Bredt](#sect).
+- **Stiffened panel**: one stiffener with its strip of plate as a beam, plus the dish of the plate between two stiffeners, $qs^4/(384D)$.
+- **Plain tower, first mode**: the tube as a spring under the top mass $M$, with a share of its own mass $m$: $ω^2 = 3EI/(H^3(M + 33m/140))$. The full-size blade and tower are compared with a model of 40 [Euler-Bernoulli elements](#eb) with the same sections.
+src: G. R. Cowper, The shear coefficient in Timoshenko's beam theory, Journal of Applied Mechanics 33 (2), 335-340, 1966. | 10.1115/1.3625046
+src: S. P. Timoshenko, S. Woinowsky-Krieger, Theory of Plates and Shells, 2nd edition, McGraw-Hill, 1959.
+
+## ksolid | Hole in a strip and thick pipe | Plate with a hole and Thick pipe
+use: The theory column in Details of these two examples.
+**Hole** of diameter $d$ in a strip of width $w$ (Howland's solution as a polynomial, from the handbook of stress concentrations), with $s = 1 − d/w$:
+$$ σ_{\text{max}} = K \frac{F}{(w − d)t} , \quad K = 2 + 0.284s − 0.6s^2 + 1.32s^3
+**Thick pipe**, inner radius $a$, outer radius $b$, pressure $p$ inside, open ends (Lamé):
+$$ σ_r = \frac{pa^2}{b^2 − a^2} \left(1 − \frac{b^2}{r^2}\right) , \quad σ_θ = \frac{pa^2}{b^2 − a^2} \left(1 + \frac{b^2}{r^2}\right)
+$$ u_a = \frac{pa}{E} \left(\frac{b^2 + a^2}{b^2 − a^2} + ν\right)
+src: W. D. Pilkey, Peterson's Stress Concentration Factors, 2nd edition, Wiley, 1997.
+src: S. P. Timoshenko, J. N. Goodier, Theory of Elasticity, McGraw-Hill, 1970.
+
+## euler | Euler load of a strut | When a strut would buckle
+use: Struts in compression, in Details of 3D Floater [beam].
+$$ P_E = \frac{π^2EI}{L^2}
+The strut is taken with pinned ends over its free length $L$, from wall to wall (from axis to axis where Rigid joints is off). The app compares the force with this load. It does not work out buckling.
+src: S. P. Timoshenko, J. M. Gere, Theory of Elastic Stability, 2nd edition, McGraw-Hill, 1961.
+
+## flange | Ring flanges of the tower | How their size was chosen
+use: The flanges of the tower w/ internal, a design made for this model. It sets their shape and takes no part in Solve.
+The force of the wall on one bolt, over the bolt spacing $c$, from the bending moment $M_d$ and the weight $G$ above:
+$$ Z = c\left(\frac{4M_d}{πD^2} − \frac{0.9G}{πD}\right)
+The flange is thick enough for a plastic hinge in the wall and one beside the bolt (Petersen's and Seidel's failure modes for an L-flange), with the arm $b$ from the wall to the bolt, the hole $d'$ and the yield stress $f_y$:
+$$ Zb = M_{\text{wall}} + \frac{(c − d')h^2}{4} f_y , \quad M_{\text{wall}} = \frac{ct^2}{4} f_y \left(1 − \frac{Z^2}{N_{pl}^2}\right)
+The moment is the published thrust at rated wind times its height above the flange, times 1.35 and 1.5; $f_y$ is 315/1.1 MPa. $t$ is the wall, $h$ the height of one flange, never less than 1.5 bolts, and $N_{pl} = ctf_y$.
+src: C. Petersen, Stahlbau: Grundlagen der Berechnung und baulichen Ausbildung von Stahlbauten, Springer Vieweg, 2013.

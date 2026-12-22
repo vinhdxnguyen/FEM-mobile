@@ -24,7 +24,7 @@
     <button id="bUndo" class="ib" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button id="bRedo" class="ib" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     <button id="bFit" class="ib" aria-label="Fit drawing to screen"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>
-    <button id="bMenu" class="ib" aria-label="Examples and how to use"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <button id="bMenu" class="ib" aria-label="How to use, examples and reference"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </header>
   <main id="stage">
     <canvas id="cv"></canvas>
@@ -111,7 +111,7 @@
 <div id="backdrop" hidden></div>
 <div id="menu" class="sheet" hidden>
   <div class="head"><h2>FEM Sketch</h2><button class="btn" data-close>Done</button></div>
-  <div class="seg" id="menuTabs" role="group" aria-label="What the menu shows"><button data-tab="how" aria-pressed="false">How to use</button><button data-tab="ex" aria-pressed="false">Add examples</button></div>
+  <div class="seg" id="menuTabs" role="group" aria-label="What the menu shows"><button data-tab="how" aria-pressed="false">How to use</button><button data-tab="ex" aria-pressed="false">Add examples</button><button data-tab="ref" aria-pressed="false">Reference</button></div>
   <div id="menuHow" data-pane="how" hidden>
   <div data-how="2d">
   <h3>How to use</h3>
@@ -146,9 +146,15 @@
     <button class="btn" data-ex="pile">Pile in waves</button>
   </div>
   </div>
+  <div id="menuRef" data-pane="ref" hidden>
+  <p>The theories and formulas behind the numbers, as this app works them out. Tap one to open it. Every example says under Parameters which of them its elements follow.</p>
+  <p id="refNote" role="status" hidden></p>
+  <div id="refList"></div>
+  </div>
 </div>
 <div id="params2" class="sheet" hidden>
   <div class="head"><h2>Parameters</h2><button class="btn" data-close>Done</button></div>
+  <div id="ex2"></div>
   <h3>Material and section (all members)</h3>
   <label class="field"><span>Preset</span><select id="preset"></select></label>
   <label class="field"><span>Elastic modulus E</span><input id="inE" type="number" inputmode="decimal" step="any" min="0"><span class="u">GPa</span></label>

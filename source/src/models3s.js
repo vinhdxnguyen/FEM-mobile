@@ -1347,7 +1347,7 @@ var FEMSX = (function (F, H) {
     var topOfHole = nearest(model, 0, a, 0), area = 2 * c * th;
     return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, skin: skin,
       def: { sup: { 'Left end': 'fix' }, loads: [{ r: 'Right end', k: 'f', v: 1e6, d: [1, 0, 0] }], g: 0 },
-      text: 'Stress concentration at a round hole in a strip of finite width (Peterson; fit by Heywood). The pull of 1000 kN is 100 MPa on the full section.',
+      text: 'Stress concentration at a round hole in a strip of finite width (Howland\u2019s solution, from Peterson\u2019s handbook). The pull of 1000 kN is 100 MPa on the full section.',
       checks: function (cfg, res, pick) {
         var out = [], f = load(cfg, 'Right end', 'f');
         if (!f || !onlyLoads(cfg, ['Right end:f']) || (cfg.sup['Left end'] || 'free') !== 'fix' || cfg.sup['Right end'] || abs(f.d[0]) !== 1) return out;
@@ -1382,6 +1382,58 @@ var FEMSX = (function (F, H) {
         return out;
       } };
   });
+
+  /* ---------- what an example is worked out in ----------
+     The parts of the example `ex` as it stands, with the choices under Parts: [{ part, kind, refs }, ...]. kind: the element in a few words, refs: the entries
+     of the Reference (reference.txt) that hold its theory. The screen lists them under the example's text. test-reference.js holds them against the model itself. */
+  var AS = {
+    shell: ['flat shell elements with four nodes, that stretch, bend and shear', 'shell'], lam: ['flat shell elements with four nodes, with the stiffness of every layer', 'lam', 'shell'],
+    cell: ['solid cells with eight nodes', 'hex8'], beam: ['beam elements with two nodes, that stretch, bend, shear and twist', 'tim'], off: ['beam elements with two nodes, set off from the plate they stand on', 'tim'],
+    link: ['stiff links, that hold their two ends as one rigid piece', 'link'], mass: ['a mass on one node', 'bar'], masses: ['masses on single nodes', 'bar'], spring: ['springs to the ground', 'float']
+  };
+  function elements(ex) {
+    var o = ex.opt || {}, id = ex.id, out = [];
+    function add(part, as) { out.push({ part: part, kind: AS[as][0], refs: AS[as].slice(1) }); }
+    /* a hull of the 3D floater: h 'inside', 'beam', 'plates' or 'solid' */
+    function hull(h) {
+      if (h === 'inside') { add('Plates, frames and bulkheads of the floater', 'shell'); add('Its stiffeners and face plates', 'off'); }
+      else add('Columns and pontoons of the floater', h === 'beam' ? 'beam' : h === 'solid' ? 'cell' : 'shell');
+      add('Its struts', 'beam');
+    }
+    if (id === 'plate') add('The plate', 'shell');
+    if (id === 'mlplate') { add('The plate, for the solver', 'shell'); out.push({ part: 'The prediction', kind: 'a trained model that corrects a first guess by Ritz\u2019s method', refs: ['ml'] }); }
+    if (id === 'panel') add('Plate and stiffeners', 'shell');
+    if (id === 'roof') add('The roof', 'shell');
+    if (id === 'tank') add('The wall', 'shell');
+    if (id === 'box') add('All walls and the end plate', 'shell');
+    if (id === 'blade') { if (o.blade === 'inside') add('Skins, spar caps and webs', 'lam'); else add('Skin and web', 'shell'); }
+    if (id === 'tower') {
+      if (o.tower === 'inside') { add('Wall and flanges', 'cell'); add('Platforms', 'shell'); add('Beams under the platforms', 'off'); add('Nacelle and rotor', 'mass'); add('Where the mass sits on the top flange', 'link'); }
+      else { add('Lower 12 m of the tube', 'shell'); add('Upper 28 m of the tube', 'beam'); add('The joint between them', 'link'); add('The nacelle', 'mass'); }
+    }
+    if (id === 'rotor') {
+      if (o.rotor === 'inside') { add('Blades', 'lam'); add('Hub and pitch bearings', 'cell'); } else { add('Blades and root fittings', 'shell'); add('Hub', 'cell'); }
+      add('Where a blade meets the hub', 'link');
+    }
+    if (id === 'turbine') {
+      add(o.blades !== 'inside' && o.hub !== 'inside' ? 'Blades and root fittings' : 'Blades', o.blades === 'inside' ? 'lam' : 'shell');
+      if (o.blades === 'inside' && o.hub !== 'inside') add('Root fittings', 'shell');
+      add(o.hub === 'inside' ? 'Hub and pitch bearings' : 'Hub', 'cell');
+      if (o.tower === 'inside') { add('Wall and flanges of the tower', 'cell'); add('Its platforms', 'shell'); add('Beams under the platforms', 'off'); } else add('Tower', o.tower === 'solid' ? 'cell' : 'beam');
+      add('Shaft', 'beam');
+      if (o.floater !== 'none') hull(o.floater);
+      add('Where these parts meet', 'link'); add(o.floater === 'none' ? 'The nacelle' : 'Nacelle and ballast', o.floater === 'none' && o.hub !== 'inside' ? 'mass' : 'masses');
+      if (o.floater !== 'none') add('Water and mooring', 'spring');
+    }
+    if (id === 'hull') { hull(o.hull); add('Where these parts meet', 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); }
+    if (id === 'inside') { hull('inside'); add('Where a strut meets a wall', 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); }
+    if (id === 'beam') add('The bar', 'cell');
+    if (id === 'hole') add('The strip', 'cell');
+    if (id === 'pipe') add('The wall of the pipe', 'cell');
+    return out;
+  }
+  /* the entry with the textbook theory that Details compares an example with */
+  var AGAINST = { plate: 'kplate', mlplate: 'kplate', panel: 'kbeam', roof: 'kshell', tank: 'kshell', box: 'kbeam', blade: 'kbeam', tower: 'kbeam', rotor: 'kbeam', turbine: 'kbeam', hull: 'float', inside: 'float', beam: 'kbeam', hole: 'ksolid', pipe: 'ksolid' };
 
   /* ---------- running an example ---------- */
   function build(id, level, want) {
@@ -1979,6 +2031,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

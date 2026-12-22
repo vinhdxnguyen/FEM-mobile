@@ -1586,7 +1586,7 @@
   function syncSheet() {
     var h = '';
     $('exSName').textContent = (FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0] || {}).title || '';
-    $('exSSub').textContent = EX.sub + '. ' + EX.text;
+    $('exSSub').textContent = EX.sub + '. ' + EX.text; $('exSEls').innerHTML = FEMRef.lines(FEMSX.elements(EX));
     each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
     $('meshSInfo').textContent = countLine() + '.';
     /* the parts of an example that is made of several, each with the kind of element it is worked out in; a part with a choice shows it as buttons */
@@ -1715,13 +1715,13 @@
     }
     if (r.th) h += '<h3>Temperatures as a load</h3><p>' + (r.th.given ? 'The temperatures of one instant of the run in time, ' + f3(r.th.lo) + ' to ' + f3(r.th.hi) + ' \u00b0C,' : r.th.even ? 'One temperature everywhere, ' + f3(r.th.lo) + ' \u00b0C,' : 'The temperatures at rest, ' + f3(r.th.lo) + ' to ' + f3(r.th.hi) + ' \u00b0C,') +
       ' act as a load beside the loads you set. Every part tries to grow by its expansion per degree times its temperature above ' + f3(r.th.t0) + ' \u00b0C, at which the structure is free of stress. Where the supports or the material beside it stop that growth, stress arises. The stresses shown are those: the free growth itself is taken off.' +
-      (SHELL ? ' A plate or shell has one temperature through its thickness here, so it stretches and does not bend from a hot face and a cold one.' : '') + (r.th.given ? '' : ' Heat, in the View row, turns the temperatures off as a load.') + '</p>';
-    if (r.timeNote) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + '<p>This is one instant of a run in time. The check against theory and the balance of loads and supports belong to the resting answer: close the run to see them.</p>' + LIMITS; return; }
+      (SHELL ? ' A plate or shell has one temperature through its thickness here, so it stretches and does not bend from a hot face and a cold one.' : '') + (r.th.given ? '' : ' Heat, in the View row, turns the temperatures off as a load.') + ' The formulas: ' + FEMRef.link('thermal') + '.</p>';
+    if (r.timeNote) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + '<p>This is one instant of a run in time. The check against theory and the balance of loads and supports belong to the resting answer: close the run to see them.</p>' + FEMRef.lines(FEMSX.elements(EX).concat({ part: 'The run in time', kind: 'Newmark\u2019s method with Rayleigh damping', refs: ['newmark'] })) + LIMITS; return; }
     h += '<h3>Check against theory</h3>';
     if (c.length) {
       h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
       c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' || q.unit === 'kNm' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit === 'kNm' ? 'kN·m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
-      h += '</table><p>' + esc(EX.text) + '</p>';
+      h += '</table><p>' + esc(EX.text) + '</p>' + (FEMSX.AGAINST[EX.id] ? '<p>The formulas of this check: ' + FEMRef.link(FEMSX.AGAINST[EX.id]) + '</p>' : '');
     } else if (r.th) h += '<p>The temperatures are part of the load, so there is no textbook value to compare with here.</p>';
     else h += '<p>The set-up differs from the starting one (supports, loads, weight, thickness or material), so there is no textbook value to compare with. Back to the starting set-up in Parameters brings it back.</p>';
     if (SK && r.parts) h += partsDetails(r);
@@ -1740,7 +1740,7 @@
       h += '</table><p>Moments are taken about the origin of the axes.</p>';
     }
     if (CFG.g) h += '<p>Own weight is a load here: density × thickness or volume × 9.81 m/s².</p>';
-    h += '<h3>The calculation</h3><p>' + countLine() + ', solved in ' + grp(r.ms) + ' ms on this device. ' + (SHELL ? 'Each node moves three ways and turns three ways. The element bends, shears and stretches (MITC4 with extra in-plane shapes).' : 'Each node moves three ways. The element has extra bending shapes inside, so one layer of bricks can bend without locking.') + '</p>';
+    h += '<h3>The calculation</h3><p>' + countLine() + ', solved in ' + grp(r.ms) + ' ms on this device. ' + (SHELL ? 'Each node moves three ways and turns three ways. The element bends, shears and stretches (MITC4 with extra in-plane shapes).' : 'Each node moves three ways. The element has extra bending shapes inside, so one layer of bricks can bend without locking.') + '</p>' + FEMRef.lines(FEMSX.elements(EX));
     $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + LIMITS;
   }
   function modeDetails() {
@@ -1752,7 +1752,7 @@
       h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mode="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td>' + (refs ? '<td>' + (refs[i] ? f3(refs[i]) : '') + '</td><td>' + (refs[i] ? (d >= 0 ? '+' : '&minus;') + Math.abs(d * 100).toFixed(1) + '%' : '') + '</td>' : '') + '<td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mgen / m.mass) + ' %</td></tr>';
     });
     h += '</table><p><b>Peak</b> is the largest movement of the mode shape once it is scaled to unit modal mass (&phi;&#7488;M&phi; = 1), the scaling FE programs usually report. The color bar runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the total mass. A mode has no size of its own, so neither value is a deflection.</p><p>Tap a row to see that mode. Total mass ' + grp(m.mass) + ' kg, from the density and the ' + (SHELL ? 'thickness' : 'volume') + '. The modes are dry: water in or around the structure is not counted, and it would lower the frequencies.</p>';
-    h += '<p>The higher the mode, the shorter the waves it bends in and the finer the mesh it needs. Compare the last ones with those of the Fine mesh.</p>';
+    h += '<p>The higher the mode, the shorter the waves it bends in and the finer the mesh it needs. Compare the last ones with those of the Fine mesh.</p>' + FEMRef.lines([{ part: 'The modes', kind: 'consistent mass and subspace iteration', refs: ['modes', 'mass'] }]);
     $('detSTitle').textContent = 'Vibration modes'; $('detSBody').innerHTML = h + LIMITS;
   }
 
@@ -1781,7 +1781,7 @@
     var app = $('app'), top = $('top');
     stage = $('stage');
     add(top, '<button id="bSBack" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
-      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="Examples and how to use">' + ICON.menu + '</button>', $('bUndo'));
+      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="How to use, examples and reference">' + ICON.menu + '</button>', $('bUndo'));
     add(stage, '<canvas id="cvS" role="img" aria-label="3D view of the example. Drag to turn, two fingers to move and zoom, tap a named edge or face to pick it."></canvas><canvas id="ovS" aria-hidden="true"></canvas>', $('toast'));
     add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
@@ -1817,7 +1817,7 @@
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
     /* Parameters: the values of the example on the screen. The examples themselves are in the menu (☰), the same list on every screen. */
     add(document.body, '<div id="modelS" class="sheet" hidden><div class="head"><h2>Parameters</h2><button class="btn" data-xs>Done</button></div>' +
-      '<h3 id="exSName"></h3><p id="exSSub"></p>' +
+      '<h3 id="exSName"></h3><p id="exSSub"></p><div id="exSEls"></div>' +
       '<div id="partsS" hidden></div>' +
       '<div id="waterS" hidden><h3>Water</h3><label class="field"><span>Draft, keel to waterline</span><input id="inSDraft" type="number" inputmode="decimal" step="any"><span class="u">m</span></label><p id="waterSLine"></p></div>' +
       '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' + FEMCount.field('s') +

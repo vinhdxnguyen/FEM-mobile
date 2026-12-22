@@ -301,7 +301,7 @@ var FEMHeatUI = (function () {
     if (!(loAt >= 0) || !(hiAt >= 0)) { loAt = 0; hiAt = 0; for (i = 1; i < Tn.length; i++) { if (Tn[i] < Tn[loAt]) loAt = i; if (Tn[i] > Tn[hiAt]) hiAt = i; } }
     h += '<p>Highest temperature</p><div class="big">' + num(r.hi) + DEG + '</div><p>at ' + X().where(hiAt) + '.</p>';
     h += '<p>Lowest temperature</p><div class="big">' + num(r.lo) + DEG + '</div><p>at ' + X().where(loAt) + '. Tap a point of the picture to read its temperature.</p>';
-    if (r.timeNote) return h + LIMITS;
+    if (r.timeNote) return h + theory('heatt') + LIMITS;
     h += '<h3>Where the heat goes</h3><table><tr><th></th><th>Heat W</th></tr>';
     function row(a, v) { h += '<tr><td>' + a + '</td><td>' + num(v) + '</td></tr>'; }
     if (r.nT) { row('In through the parts held at a temperature', r.qin); row('Out through the parts held at a temperature', r.qout); }
@@ -310,9 +310,11 @@ var FEMHeatUI = (function () {
     if (r.nH) row('Passed to the fluids (minus: taken from them)', r.film);
     h += '</table><p>At rest the heat that comes in goes out again, so the lines balance. The largest heat flow in the material is ' + num(r.maxFlux) + ' W/m².</p>';
     h += '<h3>The calculation</h3><p>' + grp(r.n) + ' unknown temperatures, one for every node that is not held, solved in ' + grp(r.ms) + ' ms on this device' + (r.solver ? ' (' + ({ sparse: 'factored, sparse', cg: 'conjugate gradients, ' + grp(r.iterations) + ' rounds' }[r.solver] || r.solver) + ')' : '') + '. Conductivity ' + num(hc.k) + ' W/m·K.' +
-      (X().shell() ? ' A plate or shell has one temperature through its thickness, and a fluid touches one of its faces.' : '') + '</p>';
+      (X().shell() ? ' A plate or shell has one temperature through its thickness, and a fluid touches one of its faces.' : '') + '</p>' + theory();
     return h + LIMITS;
   }
+  /* the lines that lead to the Reference */
+  function theory(more) { return FEMRef.lines([{ part: 'Heat', kind: 'conduction through the same elements, with one temperature at each node', refs: ['heat'].concat(more || []) }]); }
   var LIMITS = '<h3>What this can and cannot show</h3><p>It shows how heat spreads by conduction through the material, with parts held at a temperature, heat flows and heat passed to a fluid by a film coefficient. It does not show radiation, flow of the fluid itself, melting, or heat values that change with temperature. The colours are the temperatures at the nodes. Use it to learn and to compare, not to approve a design.</p>';
 
   /* ---------- the rows, as the screen stands ---------- */

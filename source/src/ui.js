@@ -1239,6 +1239,7 @@ var FEMCount = (function () {
     $('inE').value = cfg.E; $('inA').value = cfg.A; $('inI').value = cfg.I; $('inRho').value = cfg.rho; $('inH').value = cfg.h; $('inAl').value = cfg.al;
     var pi = -1; PRESETS.forEach(function (p, i) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I && p[4] === cfg.rho && p[6] === cfg.h && p[7] === cfg.al) pi = i; });
     $('preset').value = String(pi);
+    if (!$('params2').hidden) syncEx();
   }
   function vecLine() {
     var v = ui.kind === 'point' ? ui.pVal : ui.qVal, u = ui.kind === 'point' ? 'kN' : 'kN/m';
@@ -1388,7 +1389,7 @@ var FEMCount = (function () {
     if (!r.converged) h += '<p class="warn">' + (r.cut ? SLOW : ROUGH + ' Very short pieces next to long ones, or a very thin section, cause this.') + '</p>';
     if (r.nrig) h += '<p>This sketch is not fully held, so it can also move without bending. ' + freeText(r.nrig) + ' left out of the list.</p>';
     h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, density ' + trim(r.rho, 1) + ' kg/m&sup3; for every member. Total mass ' + f4(r.mass) + ' kg.</p>';
-    h += '<p>Only the members\' own mass is counted, and loads play no part. Modes are in the plane of the sketch. Slender-beam theory is used (no shear deformation or rotary inertia), so short, deep members and the higher modes come out too high. Four figures of that model are shown, and the last one can be off by a unit or two.</p>';
+    h += '<p>Only the members\' own mass is counted, and loads play no part. Modes are in the plane of the sketch. Slender-beam theory is used (no shear deformation or rotary inertia), so short, deep members and the higher modes come out too high. Four figures of that model are shown, and the last one can be off by a unit or two.</p>' + FEMRef.lines(elements2().slice(0, 1).concat({ part: 'The modes', kind: 'consistent mass and subspace iteration', refs: ['modes', 'mass'] }));
     $('detTitle').textContent = 'Vibration modes'; $('detBody').innerHTML = h;
   }
   function details(r) {
@@ -1416,18 +1417,19 @@ var FEMCount = (function () {
       '<b>Von Mises</b> is &radic;(&sigma;xx&sup2; + 3&tau;xy&sup2;) with the larger outer-fibre &sigma;xx and that shear. In a real section the two peak at different heights, so it errs on the high side. ' +
       '<b>Principal stresses</b> &sigma;1 and &sigma;3 are the largest and smallest of &sigma;xx and 0 at the outer fibres, where the shear is zero, and of the axial stress with the shear at the centre line. ' +
       '&sigma;yy, &sigma;zz, &tau;yz and &tau;zx are zero in a 2D frame: beam fibres act only along the member, and nothing twists it or loads it out of its plane. Peaks at joints, holes and load points are not shown.</p>';
-    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, depth h = ' + trim(r.h, 3) + ' cm for every member.</p>';
+    h += '<h3>Model</h3><p>' + r.nNodes + ' nodes and ' + r.nElems + ' beam elements. E = ' + trim(r.E, 3) + ' GPa, A = ' + trim(r.A, 3) + ' cm&sup2;, I = ' + trim(r.I, 3) + ' cm&#8308;, depth h = ' + trim(r.h, 3) + ' cm for every member.</p>' + FEMRef.lines(elements2().concat(r.timeNote ? { part: 'The run in time', kind: 'Newmark\u2019s method with Rayleigh damping', refs: ['newmark'] } : []));
     if (r.nTemp && !r.timeNote) h += '<h3>Temperature</h3><p>' + (r.nTemp === 1 ? '1 member has' : r.nTemp + ' members have') + ' a change of temperature. A member grows by ' + trim(r.al, 2) + ' millionths of its length for every degree it warms, and shrinks as much when it cools. ' +
       'Where supports or other members stop that, it is squeezed or pulled, by up to E &times; expansion &times; change = ' + FEMRange.num(r.E * r.al * 1e-3) + ' MPa for every degree when it cannot move at all. A member that is free to grow moves and carries no stress from it. ' +
       'The change is the same through the depth of the member, so it does not bend it by itself. A run in time leaves it out.</p>';
     $('detBody').innerHTML = h;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
-  /* The menu has two parts, How to use and Add examples. It opens on its two buttons alone. A tap on one shows that part, and closing the menu folds both away again. */
+  /* The menu has three parts, How to use, Add examples and Reference. It opens on its three buttons alone. A tap on one shows that part, and closing the menu folds all away again. */
   function menuTab(tab) {
     each('#menuTabs button', function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     each('#menu [data-pane]', function (d) { d.hidden = d.getAttribute('data-pane') !== tab; });
     $('menu').scrollTop = 0;
+    if (tab === 'ref') FEMRef.read(); else if (!tab) FEMRef.closed();
   }
   function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; menuTab(''); $('params2').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; runModes(); }
   var ringPts = FEM.circlePts([0, 0], 1.5, 64, -PI / 2); ringPts[0] = [0, -1.5]; ringPts[32] = [0, 1.5];
@@ -1442,6 +1444,25 @@ var FEMCount = (function () {
     pile: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [0, 30]], closed: false }], supports: [{ id: 2, x: 0, y: 0, type: 'clamp' }], ploads: [], dloads: [], nextId: 3,
       cfg: { E: 210, A: 765.8, I: 910600, rho: 7850, h: 100, al: 12 }, sea: { on: true, swl: 20, bed: 0, H: 4, T: 8, cur: 0.5, dir: 1, D: 1, mg: 0, CD: 0.65, CM: 1.6, stretch: true } }
   };
+  /* what each example is, for Parameters */
+  var EXTEXT = {
+    cantilever: ['Cantilever', 'A beam of 4 m, clamped at its left end, with 10 kN down on its tip.'],
+    portal: ['Portal frame', 'Two columns of 3 m and a beam of 5 m between them, joined rigidly, on two pins. 10 kN pushes the top left corner to the side and 5 kN/m presses on the beam.'],
+    ring: ['Ring', 'A ring 3 m across, clamped at its lowest point, with 20 kN down on its top. The circle is worked out as 64 straight pieces.'],
+    pile: ['Pile in waves', 'A steel tube 1 m across with a 25 mm wall, clamped in the sea bed. It stands in 20 m of water and 10 m out of it, in a wave of 4 m and 8 s with a current of 0.5 m/s.']
+  };
+  /* the example on the sheet, as long as its members, supports, loads and water are as they came, or '' */
+  function exampleNow() {
+    function key(q, w) { return JSON.stringify([q.prims, q.supports, q.ploads, q.dloads, w && w.on ? [w.swl, w.bed, w.H, w.T, w.cur, w.D] : 0]); }
+    var k = key(S, cfg.sea); return S.prims.length ? Object.keys(EX).filter(function (n) { return key(EX[n], EX[n].sea) === k; })[0] || '' : '';
+  }
+  /* what the members are worked out in, with the way to the theory in the Reference */
+  function elements2() {
+    var out = [{ part: exampleNow() === 'pile' ? 'The pile' : exampleNow() ? 'Every member' : 'Every line, arc and circle', kind: 'beam elements with two nodes, that stretch and bend, without shear deformation', refs: ['eb'] }];
+    if (cfg.sea && cfg.sea.on) out.push({ part: 'Waves and current', kind: 'loads on the wet part, from the speed and the acceleration of the water', refs: ['morison', 'airy'] });
+    return out;
+  }
+  function syncEx() { var n = exampleNow(); $('ex2').innerHTML = (n ? '<h3>' + EXTEXT[n][0] + '</h3><p>' + EXTEXT[n][1] + '</p>' : '') + FEMRef.lines(elements2()); }
   function loadExample(name) {
     var ex = EX[name]; if (!ex) return;
     ui.pending = null; hideFit(); ui.ranges = {}; clearSel();
@@ -1479,7 +1500,7 @@ var FEMCount = (function () {
     /* the menu holds the examples, the same on every screen, and how to use the screen it is opened from; the values are in Parameters */
     $('bMenu').addEventListener('click', function () { each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== '2d'; }); each('#menu .btn.cur', function (b) { b.classList.remove('cur'); b.removeAttribute('aria-current'); }); openSheet('menu'); });
     each('#menuTabs button', function (b) { b.addEventListener('click', function () { menuTab(b.getAttribute('data-tab')); }); });
-    each('#bParams, #oResult [data-par], #oModes [data-par]', function (b) { b.addEventListener('click', function () { syncAll(); openSheet('params2'); }); });   // in the rows of Draw, Solve and Modes
+    each('#bParams, #oResult [data-par], #oModes [data-par]', function (b) { b.addEventListener('click', function () { syncAll(); syncEx(); openSheet('params2'); }); });   // in the rows of Draw, Solve and Modes
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });
     function setSnap(v) { cfg.gridSnap = v; save(); syncAll(); }
@@ -1594,7 +1615,7 @@ var FEMCount = (function () {
   }
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { showError(err && err.message); }
-  window.FEMSketch = { state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS, draw: draw,
+  window.FEMSketch = { menuTab: menuTab, elements: elements2, state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS, draw: draw,
     x: { model: modelNow, show: showState, addStress: addStress, live: function () { return LIVE.map(function (f) { return f.id; }); }, toast: toast, hideToast: hideToast, fmtU: fmtU, fmtF: function (v, id) { return fmtF(v, fieldOf(id)); }, solve: doSolve, sync: syncAll,
          scaleTo: function (top, diag) { if (top > 0) { ui.scale = niceNear(Math.max(1e-6, 0.13 * Math.max(diag, 1e-9) / top)); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); } } } };
   if (window.__PWA__) {

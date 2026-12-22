@@ -1,0 +1,48 @@
+/* The Reference part of the menu, its formulas, and the lines of an example that lead to it. */
+.rl{display:inline;min-height:0;margin:0;padding:3px 0;border:0;background:none;color:var(--accent);font:inherit;text-align:left;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}
+.els{margin:6px 0;padding:0;list-style:none;font-size:14px;color:var(--muted)}
+.els li{margin:0;padding:6px 0;border-bottom:1px solid var(--line)}
+.els b{color:var(--text);font-weight:600}
+.els .rl{display:inline-block;margin-right:12px;padding:4px 0}
+.ref{border-bottom:1px solid var(--line);scroll-margin-top:4px}
+.ref summary{padding:10px 0;cursor:pointer;list-style-position:outside;margin-left:18px}
+.ref summary b{display:block;font-weight:600;font-size:15px;color:var(--text)}
+.ref summary span{display:block;font-size:13px;color:var(--muted)}
+.ref[open] summary b{color:var(--accent)}
+.ref>div{padding:0 0 12px}
+#menu .ref p,#menu .ref li{color:var(--text);font-size:14.5px;line-height:1.5}
+#menu .ref ul{margin:6px 0;padding-left:20px}
+#menu .ref .us{color:var(--muted);font-size:13.5px}
+#menu .ref .so{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.ref .so a{color:var(--accent)}
+.ref .eq{margin:8px 0;padding:8px 10px;overflow-x:auto;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;background:var(--bg);border:1px solid var(--line);border-radius:10px;-webkit-user-select:text;user-select:text}
+.ref .eq>div{padding:2px 0;font-size:16px;line-height:1.35}
+.ref .eq>div>span{display:inline-block;white-space:nowrap;vertical-align:middle;padding:2px 22px 2px 0}
+.ref .eq>div>.in{padding-left:22px}
+.ref .eq>div>span:last-child{padding-right:0}
+.eq>div,.fx{font-family:"STIX Two Math","STIX Two Text","Cambria Math",Cambria,Georgia,"Times New Roman",serif}
+.fx{white-space:nowrap;font-size:1.05em}
+.eq i,.fx i{padding-right:.04em}
+.eq sub,.eq sup,.fx sub,.fx sup{font-size:.72em;line-height:0}
+.eq .tx,.fx .tx{font-family:inherit}
+.fr{display:inline-block;vertical-align:middle;text-align:center;margin:0 .12em}
+.fr>span{display:block;padding:0 .2em}
+.fr>span:first-child{border-bottom:1px solid currentColor;padding-bottom:.1em}
+.fr>span:last-child{padding-top:.1em}
+sub .fr,sup .fr{font-size:1em}
+.sq{display:inline-block;vertical-align:middle;white-space:nowrap}
+.sq>span{display:inline-block;vertical-align:middle}
+.sq>span:first-child{margin-right:-.02em}
+.sq>span:last-child{border-top:1px solid currentColor;padding:.12em .1em 0 .12em}
+.sq.ta>span:first-child{font-size:2em;line-height:1.1;margin-right:-.04em}
+.bg{display:inline-block;vertical-align:middle;white-space:nowrap}
+.bg>span{display:inline-block;vertical-align:middle}
+.bg>span:first-child,.bg>span:last-child{font-size:1.9em;line-height:1.15;font-weight:300}
+.eq .bg+sup,.fx .bg+sup{position:relative;top:-.9em}
+.mx{display:inline-block;vertical-align:middle;margin:0 .15em;padding:0 .15em;border:solid currentColor;border-width:0 1px;border-radius:.5em}
+.mx>span{display:inline-table;border-collapse:collapse}
+.mx>span>span{display:table-row}
+.mx>span>span>span{display:table-cell;padding:.12em .35em;text-align:center}
+.ss{display:inline-block;vertical-align:middle;font-size:.72em;line-height:1.2;text-align:left}
+.eq .ss sup,.eq .ss sub,.fx .ss sup,.fx .ss sub{display:block;font-size:1em;line-height:1.2;vertical-align:baseline;position:static}
+#refBack{margin:0 0 8px}
