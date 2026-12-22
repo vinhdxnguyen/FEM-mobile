@@ -1,7 +1,9 @@
 // Keeps a copy of the app on the device so it opens with no connection.
 // With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
-const CACHE = 'fem-mobile-2584f46379';
+const CACHE = 'fem-mobile-e68e5661a5';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png'];
+// A browser without vector instructions also needs the core that works without them (see femcore-pick.js in the sources).
+if (typeof WebAssembly === 'object' && !WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]))) FILES.push('femcore-basic.js');
 const WAIT = 3000;
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

@@ -8,13 +8,14 @@ It is one web page with no server behind it. Sketches are kept on the device tha
 
 - `index.html`: the whole app.
 - `sw.js`, `manifest.webmanifest`, `fem-sketch-180.png`, `fem-sketch-192.png`, `fem-sketch-512.png`, `fem-sketch-icon.svg`, `fem-sketch-32.png`: let a phone save the app and open it with no connection.
+- `femcore-basic.js`: the calculation core for older browsers, which load it by themselves.
 
-Keep all six files together at the top level of the repository.
+Keep all these files together at the top level of the repository.
 
 ## Put it on GitHub Pages
 
 1. On GitHub, create a new repository. On a free account it has to be **Public** for GitHub Pages to work.
-2. On the repository page, choose **Add file**, then **Upload files**. Add the six files above (and this README if you like) and commit them to the main branch.
+2. On the repository page, choose **Add file**, then **Upload files**. Add the files above (and this README if you like) and commit them to the main branch.
 3. Open **Settings**, then **Pages**. Under **Build and deployment**, set **Source** to **Deploy from a branch**, pick the **main** branch and the **/ (root)** folder, and press **Save**.
 4. GitHub says publishing can take up to 10 minutes. The app is then at:
 
