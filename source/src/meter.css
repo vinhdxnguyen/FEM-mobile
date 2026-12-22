@@ -1,0 +1,20 @@
+/* The status box under the picture, and the small button that brings it back (meter.js). */
+#meter{position:relative;z-index:1;flex:0 0 auto;width:100%;min-width:0}
+#mLine{display:block;width:100%;margin:0;padding:5px 12px 4px;padding-left:calc(12px + env(safe-area-inset-left,0px));padding-right:calc(12px + env(safe-area-inset-right,0px));border:0;border-top:1px solid var(--line);border-radius:0;background:var(--panel);color:var(--text);font-size:12.5px;line-height:17px;text-align:left;white-space:nowrap;overflow:hidden;font-variant-numeric:tabular-nums}
+#mLine:active{background:var(--chip)}
+#mRun{display:flex;justify-content:space-between;gap:10px}
+#mRun i{font-style:normal;color:var(--muted)}
+#mRun b{font-weight:600}
+#mRun>span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#meter.busy #mRun b{color:var(--accent)}
+#mMesh{display:block;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted)}
+#mMesh.two{white-space:normal;line-height:15px}
+/* hidden, the box gives all its room to the picture: the button sits in the strip of Hide controls, at its right end */
+#bMeter{position:absolute;top:1px;right:env(safe-area-inset-right,0px);width:52px;height:27px;margin:0;padding:0;border:0;border-radius:0;background:transparent;color:var(--muted);display:flex;align-items:center;justify-content:center}
+#bMeter:active{background:var(--chip)}
+#bMeter svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#meter.busy #bMeter{color:var(--accent)}
+@media (max-width:359px){#mLine{font-size:11.5px;padding-left:8px;padding-right:8px}#mRun{gap:6px}#mMesh{font-size:10.5px}}
+/* where there is width, one line holds both */
+@media (min-width:700px),(orientation:landscape) and (max-height:500px){#mLine{display:flex;align-items:center;gap:24px;padding-top:3px;padding-bottom:2px}#mRun{flex:0 0 auto;gap:18px}#mMesh{flex:1 1 auto;min-width:0;text-align:right}}
+@media (orientation:landscape) and (max-height:500px){#bMeter{height:21px}}

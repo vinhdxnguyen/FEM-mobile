@@ -344,7 +344,7 @@
   function unknowns() { var bc = FEMSX.conditions(EX, CFG, true), n = 0; for (var i = 0; i < bc.fix.length; i++) if (!bc.fix[i]) n++; return n; }
   /* 1 a load changed, 2 a support or a value of the model changed: the result goes, and with 2 the vibration modes too */
   /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
-  function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; endBg(true); hideToast(); }
+  function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; endBg(true); FEMMeter.stop('stopped'); hideToast(); }
   /* the job on the second thread is over (stop: end it now, which also ends its worker) */
   function endBg(stop) { var j = bgJob; bgJob = null; clearInterval(workTick); workTick = 0; if (stop && j) j.stop(); }
   function changed(what) {
@@ -937,7 +937,7 @@
   function solveNow(o) {
     timeOff();
     var r;
-    try { r = o && o.heat ? FEMSX.heatRun(EX, CFG) : FEMSX.run(EX, CFG, o); }
+    try { r = FEMMeter.run(o && o.heat ? 'heat' : 'solve', function () { return o && o.heat ? FEMSX.heatRun(EX, CFG) : FEMSX.run(EX, CFG, o); }); }
     catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
     return solved(r);
   }
@@ -1014,7 +1014,7 @@
   function askFor(want) { asked = want || S.nm; return asked + FEMS.freeMotions(EX.model, FEMSX.conditions(EX, CFG, true).fix); }
   function modesNow(want) {
     var r;
-    try { r = FEMSX.runModes(EX, CFG, askFor(want)); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
+    try { r = FEMMeter.run('modes', function () { return FEMSX.runModes(EX, CFG, askFor(want)); }); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
     if (!r.ok) { toast(r.msg, 'warn', 6000); return false; }
     return modesDone(r);
   }
@@ -1024,17 +1024,17 @@
     timeOff();
     if (want) S.nm = FEMCount.clean(want, 's');
     busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode, head = 'Working out the vibration modes...';
-    function fail(msg) { busy = false; busyKind = ''; toast(msg, 'warn', 6000); }
+    function fail(msg) { busy = false; busyKind = ''; FEMMeter.stop('failed'); toast(msg, 'warn', 6000); }
     function here() { toast(head, '', 120000); setTimeout(step, 30); }   // on the screen's own thread, in short steps
     function step() {
       if (my !== jobNo) return;
       var done;
       try {
-        if (!job) { job = FEMSX.modesSteps(EX, CFG, askFor()); if (!job.ok) { fail(job.msg); return; } }
-        done = job.round();
+        if (!job) { FEMMeter.start('modes'); job = FEMSX.modesSteps(EX, CFG, askFor()); if (!job.ok) { fail(job.msg); return; } }
+        done = job.round(); FEMMeter.step();
         if (done === 'illcond') { fail(FEMS.MSG.illcond); return; }
         if (!done) { if (!undoCfg) toast('Working out the vibration modes... round ' + job.st.it, '', 120000); setTimeout(step, 0); return; }   // an Undo on show is left alone
-        var r = job.end(); busy = false; busyKind = ''; modesDone(r, from);
+        var r = job.end(); busy = false; busyKind = ''; FEMMeter.stop('done'); modesDone(r, from);
       } catch (err) { if (window.console) console.error(err); fail('The calculation stopped on an unexpected error.'); }
     }
     if (!bgOn()) { here(); return; }
@@ -1392,6 +1392,7 @@
   function sync() {
     if (ui.rg) ui.rg.sync();
     if (!EX) return;
+    FEMMeter.mesh('3s', meshKey(), meshSize);
     disarmS(); $('bSNoGrav').hidden = !CFG.g;
     each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
     $('bSModes').classList.toggle('on', ui.mode === 'modes'); FEMCount.show('s', S.nm);
@@ -1553,13 +1554,25 @@
     return (SHELL && !ne ? partsLine().replace(/^, /, '') : grp(ne) + (SHELL ? ' shell elements with 4 nodes' : ' brick elements with 8 nodes') + partsLine()) + ', ' + grp(nn) + ' nodes, ' + grp(unknowns()) + ' unknowns';   // a hull of beams or of cells alone has no shell element to count
   }
   /* the parts that are not elements, counted by kind: ", 8 beams, 24 links, 1 mass" */
-  function partsLine() {
-    var m = EX.model, n = { beam: 0, rod: 0, spring: 0, link: 0 }, mass = 0, legs = 0, out = '';
+  function partsLine() { return partsOf().map(function (q) { return ', ' + grp(q[0]) + ' ' + (q[0] === 1 ? q[1] : q[2]); }).join(''); }
+  function partsOf() {
+    var m = EX.model, n = { beam: 0, rod: 0, spring: 0, link: 0 }, mass = 0, legs = 0, out = [];
     (m.lines || []).forEach(function (l) { if (n[l.kind] !== undefined) n[l.kind]++; });
     (m.points || []).forEach(function (p) { if (p.m > 0) mass++; if (p.k) legs++; });
-    function add(c, one, many) { if (c) out += ', ' + grp(c) + ' ' + (c === 1 ? one : many); }
+    function add(c, one, many) { if (c) out.push([c, one, many]); }
     add(n.beam, 'beam', 'beams'); add(n.rod, 'rod', 'rods'); add(n.spring, 'spring', 'springs'); add(n.link, 'stiff link', 'stiff links'); add(FEMS.nSolids(m), 'solid cell', 'solid cells'); add(mass, 'mass', 'masses'); add(legs, 'spring to the ground', 'springs to the ground');
     return out;
+  }
+  /* The mesh for the line under the picture: shells, beams, rods and solid cells, nodes, and what is solved for: the free movements and turns, or
+     the free temperatures while the screen is about heat. Links, springs and masses are left to the sheet, which lists every part. */
+  var meshNo = 0, meshEx = null;
+  function hotNow() { return ui.mode === 'heat' || !!(ui.result && ui.result.heat); }
+  function meshKey() { if (EX !== meshEx) { meshEx = EX; meshNo++; } return JSON.stringify([meshNo, CFG.sup, CFG.psup, hotNow() ? CFG.heat : 0]); }
+  function meshSize() {
+    var ne = EX.model.conn.length / (SHELL ? 4 : 8), list = partsOf().filter(function (q) { return /^(beam|rod|solid cell)$/.test(q[1]); }).map(function (q) { return [q[0], q[1].replace('solid ', ''), q[2].replace('solid ', '')]; }), n = 0;
+    if (ne) list.unshift(SHELL ? [ne, 'shell', 'shells'] : [ne, 'cell', 'cells']);
+    if (hotNow()) FEMSX.heatBC(EX, CFG).hc.fix.forEach(function (f) { if (!f) n++; }); else n = unknowns();
+    return { parts: list, nodes: nn, free: n };
   }
   function syncSheet() {
     var h = '';

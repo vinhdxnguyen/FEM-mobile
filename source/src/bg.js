@@ -13,15 +13,20 @@ var FEMBG = (function () {
   var START = 4000;       // ms a new worker has to answer before the page gives up on workers and solves on its own thread
   var KEEP = 32 << 20;    // a worker whose core memory has grown past this is ended after its job, so the memory goes back to the phone
   var IDLE = 60000;       // ms after its last job that a smaller worker is ended too; the next job starts a new one in a moment
+  var eye = null;         // who is told what the jobs take while they run (meter.js), see watch below
   var w = null, gen = 0, ready = false, dead = false, job = null, seq = 0, startTimer = 0, idleTimer = 0, sentBytes = false, hid = false, why = '';
 
   /* ---------- the worker's side: this function's text is run inside the worker, after the calculation scripts ---------- */
   function workerSide(self, W, FEM, FEM3, FEMS, FEMDyn, FEMHeat) {
-    var curS = null, pid = 0, last = 0, lastStage = -1;
+    var curS = null, pid = 0, last = 0, lastStage = -1, told = 0;
+    /* what the job takes so far: told with every sign of progress, and as soon as the core has had to take a few per cent more memory */
+    function tell() { var q = W.meter(); told = q.held; q.t = 'm'; q.id = pid; self.postMessage(q); }
+    W.onGrow = function () { if (W.x.memory.buffer.byteLength > 1.03 * told) tell(); };
+    function pass(msg, tr) { msg.t = 'p'; msg.id = pid; self.postMessage(msg, tr || []); tell(); }   // a piece of a run in time
     /* progress from the core: 1 setting up, 2 factorising (value: share done), 3 iterating (value: steps). Passed on a few times a second at most. */
     W.onProgress = function (stage, value) {
       var now = Date.now();
-      if (stage !== lastStage || now - last >= 120) { lastStage = stage; last = now; self.postMessage({ t: 'p', id: pid, stage: stage, value: value }); }
+      if (stage !== lastStage || now - last >= 120) { lastStage = stage; last = now; self.postMessage({ t: 'p', id: pid, stage: stage, value: value }); tell(); }
       return true;
     };
     function modelS(d) {   // the model's arrays come only when they have changed; the materials come every time
@@ -47,7 +52,7 @@ var FEMBG = (function () {
       },
       /* temperatures in time: the plan and the kept states come as progress while it runs (see stream in heat.js) */
       heatTimeS: function (d) {
-        var r = FEMHeat.stream(modelS(d), d.hc, d.opt, function (msg, tr) { msg.t = 'p'; msg.id = pid; self.postMessage(msg, tr || []); });
+        var r = FEMHeat.stream(modelS(d), d.hc, d.opt, pass);
         return { r: r, tr: r.ok ? [r.lo.buffer, r.hi.buffer, r.T.buffer] : [] };
       },
       /* their vibration modes: the shapes come back as one block */
@@ -57,7 +62,7 @@ var FEMBG = (function () {
         do {
           r = FEMS.modesRound(st);
           if (r === 'illcond') return { r: { res: { ok: false, error: 'illcond', msg: FEMS.MSG.illcond } } };
-          self.postMessage({ t: 'p', id: pid, round: st.it });
+          pass({ round: st.it });
         } while (!r);
         r = FEMS.modesEnd(st); r.ms = Date.now() - t0;
         var nt = r.modes.length ? r.modes[0].shape.length : 0;
@@ -66,7 +71,7 @@ var FEMBG = (function () {
       },
       /* their response in time: the kept states come as progress while it runs (see m3sStream in dyn.js), the histories and the peak at the end */
       timeS: function (d) {
-        var m = modelS(d), r = FEMDyn.m3sStream(FEMS, m, d.fix, d.F, d.opt, function (msg, tr) { msg.t = 'p'; msg.id = pid; self.postMessage(msg, tr || []); });
+        var m = modelS(d), r = FEMDyn.m3sStream(FEMS, m, d.fix, d.F, d.opt, pass);
         return { r: r, tr: r.ok ? [r.G.buffer, r.u.buffer, r.env.buffer] : [] };
       },
       /* any other calculation whose values and result are plain data: lib 'FEM' (2D frames) or 'FEM3' (the floater) */
@@ -81,11 +86,11 @@ var FEMBG = (function () {
     self.onmessage = function (e) {
       var d = e.data, o;
       if (!d || d.t !== 'job') return;
-      pid = d.id; last = 0; lastStage = -1;
-      try { o = JOBS[d.kind](d); self.postMessage({ t: 'done', id: d.id, r: o.r, mem: W.x.memory.buffer.byteLength }, o.tr || []); }
+      pid = d.id; last = 0; lastStage = -1; told = 0; W.restart();
+      try { o = JOBS[d.kind](d); tell(); self.postMessage({ t: 'done', id: d.id, r: o.r, mem: W.x.memory.buffer.byteLength }, o.tr || []); }
       catch (x) { self.postMessage({ t: 'err', id: d.id, msg: String((x && x.message) || x) }); }
     };
-    self.postMessage({ t: 'ready' });
+    self.postMessage({ t: 'ready', held: W.x.memory.buffer.byteLength });
   }
 
   function can() {
@@ -104,16 +109,17 @@ var FEMBG = (function () {
   function drop() {
     if (w) { w.onmessage = w.onerror = null; try { w.terminate(); } catch (x) { /* already gone */ } w = null; }
     ready = false; clearTimeout(startTimer); clearTimeout(idleTimer);
+    if (eye) eye.holds(0);
   }
   /* workers do not work here: every job from now on runs on the page's own thread */
   function giveUp(reason) {
     var j = job; dead = true; job = null; drop(); why = reason || 'no answer';
     if (window.console && console.warn) console.warn('Solving stays on the page: the background worker could not be used (' + why + ').');
-    if (j) j.done({ nostart: true });
+    if (j) { if (eye) eye.end(''); j.done({ nostart: true }); }   // not a run after all: the page does it
   }
   function fault(msg) {   // after a fault the core's state in the worker cannot be trusted, so the worker goes
     var j = job; job = null; drop();
-    if (j) j.done({ error: msg || 'worker fault' });
+    if (j) { if (eye) eye.end('failed'); j.done({ error: msg || 'worker fault' }); }
   }
   function start() {
     var src = source(), url, me;
@@ -126,14 +132,15 @@ var FEMBG = (function () {
     me.onmessage = function (e) {
       var d = e.data, j;
       if (me !== w || !d) return;
-      if (d.t === 'ready') { ready = true; clearTimeout(startTimer); if (job && !job.sent) send(job); }
+      if (d.t === 'ready') { ready = true; clearTimeout(startTimer); if (eye) eye.holds(d.held); if (job && !job.sent) send(job); }
       else if (d.t === 'bytes') { if (sentBytes) giveUp('the core could not be passed on'); else { sentBytes = true; try { me.postMessage({ core: FEMW.bytes() }); } catch (x) { giveUp('the core could not be passed on'); } } }   // this browser cannot pass the compiled core on
       else if (d.t === 'fail') giveUp(d.msg);
+      else if (d.t === 'm') { if (eye && job && job.id === d.id) eye.take(d); }
       else if (d.t === 'p') { if (job && job.id === d.id && job.prog) job.prog(d); }
       else if (d.t === 'err') { if (job && job.id === d.id) fault(d.msg); }
       else if (d.t === 'done') {
         j = job; if (!j || j.id !== d.id) return;
-        job = null;
+        job = null; if (eye) eye.end(lost(d.r) ? 'failed' : 'done');
         if (d.mem > KEEP || document.hidden) drop(); else idleTimer = setTimeout(function () { if (me === w && !job) drop(); }, IDLE);
         j.done(null, d.r, { mem: d.mem });
       }
@@ -156,10 +163,11 @@ var FEMBG = (function () {
     try {
       o = j.build(gen); m = { t: 'job', id: j.id };
       for (k in o.m) m[k] = o.m[k];
+      if (eye) eye.kind(m.kind);
       w.postMessage(m, o.tr || []);
     } catch (x) {
       if (job === j) job = null;
-      drop();
+      drop(); if (eye) eye.end('failed');
       setTimeout(function () { j.done({ error: String((x && x.message) || x) }); }, 0);
     }
   }
@@ -173,15 +181,20 @@ var FEMBG = (function () {
     if (!w && !start()) return null;
     clearTimeout(idleTimer);
     var j = { id: ++seq, build: build, done: done, prog: prog, sent: false };
-    job = j;
+    job = j; if (eye) eye.begin();
     if (ready) send(j);
     return { stop: function () { if (job === j) stop(); } };
   }
-  function stop() { job = null; drop(); }
+  function stop() { var was = !!job; job = null; drop(); if (was && eye) eye.end('stopped'); }
+  /* a job that came back without an answer: its result, or the part of it that says so, has ok: false */
+  function lost(r) { return !!r && (r.ok === false || (!!r.res && r.res.ok === false)); }
   /* a page in the background keeps no idle worker */
   document.addEventListener('visibilitychange', function () { if (document.hidden) { hid = true; if (!job) drop(); } });
 
-  return { run: run, can: can, stop: stop, busy: function () { return !!job; }, info: function () { return { alive: !!w, ready: ready, gen: gen, dead: dead, why: why }; },
+  return { run: run, can: can, stop: stop,
+    /* watch({ begin(), kind(name of the job), take({ held, most, ops, ms }), end('done' | 'failed' | 'stopped', or '' when the page does the job after all),
+       holds(bytes the worker holds, 0 when it is gone) }) */
+    watch: function (o) { eye = o; }, busy: function () { return !!job; }, info: function () { return { alive: !!w, ready: ready, gen: gen, dead: dead, why: why }; },
     tune: function (o) { if (o.keep !== undefined) KEEP = o.keep; if (o.idle !== undefined) IDLE = o.idle; if (o.start !== undefined) START = o.start; } };   // for the tests
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMBG;

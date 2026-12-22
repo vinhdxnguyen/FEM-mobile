@@ -12,6 +12,7 @@ use crate::amg::SymBlocks;
 use crate::bcsr::{Precond, pcg, BlockJacobi};
 use crate::dense::{chol_solve, chol_tol};
 use crate::mass::MassSym;
+use crate::meter::{ops, span};
 use crate::model3s::{Fail, Model3s, CAP, PROFILE_WORK, SOFT_MEM};
 use crate::skyline::{Numbering, Skyline};
 use crate::spchol::SparseChol;
@@ -68,7 +69,7 @@ impl DenseOp {
 impl Op for DenseOp {
     fn n(&self) -> usize { self.n }
     fn mul_m(&self, x: &[f64], y: &mut [f64]) {
-        let n = self.n;
+        let n = self.n; ops((2 * n * n) as f64);
         for i in 0..n { let r = &self.m[i * n..i * n + n]; let mut s = 0.0; for j in 0..n { s += r[j] * x[j]; } y[i] = s; }
     }
     fn solve(&mut self, x: &mut [f64]) -> bool { chol_solve(&self.a, self.n, x, 0, 1); true }
@@ -184,6 +185,7 @@ impl Op for M3sOp {
                 // Loads change smoothly from step to step, so the answers do too. The kept answers p_i are conjugate (p_i' A p_j = 0, p_i' A p_i = 1):
                 // the best start in their span is the sum of (p_i' b) p_i, and conjugate gradients are asked only for what is missing (Fischer, 1998).
                 let bn = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+                ops((nt * (2 + 4 * basis.len() + 4)) as f64);   // the start from the kept answers and what it leaves; the product and the iterations count themselves
                 if bn == 0.0 { out.fill(0.0); return true; }
                 for v in x0.iter_mut() { *v = 0.0; }
                 for p in basis.iter() { let c: f64 = p.iter().zip(x.iter()).map(|(a, b)| a * b).sum(); for i in 0..nt { x0[i] += c * p[i]; } }
@@ -193,6 +195,7 @@ impl Op for M3sOp {
                     let res = pcg(a, pre.as_ref(), r, d, self.rtol * bn / rn, 20 * nt + 1000, &mut |_, _| true);
                     self.its += res.iterations;
                     if !res.ok { return false; }
+                    ops((4 * nt) as f64);
                     // what was missing joins the kept answers; it is conjugate to them already, up to the tolerance
                     let dad: f64 = d.iter().zip(r.iter()).map(|(a, b)| a * b).sum();
                     for i in 0..nt { x0[i] += d[i]; }
@@ -296,8 +299,9 @@ impl Newmark {
         let (n, np, c) = (self.n, self.np, self.c); let w = self.probes.len() + 2;
         let mut hist = Vec::with_capacity(nsteps * w);
         let kp = c.beta / c.ck; let kt = c.alpha - c.cm * kp; let damped = c.alpha != 0.0 || c.beta != 0.0;
+        let _busy = span(); let vectors = if damped { 26 * n } else { 19 * n } + 2 * self.groups.len() + self.env.len();   // operations on whole vectors in one step
         for j in 0..nsteps {
-            let f = &tab[j * np..j * np + np];
+            let f = &tab[j * np..j * np + np]; ops((vectors + 2 * n * f.iter().filter(|&&v| v != 0.0).count()) as f64);
             if damped {
                 for i in 0..n {
                     let p = c.a1 * self.u[i] + c.a4 * self.v[i] + c.a5 * self.a[i];

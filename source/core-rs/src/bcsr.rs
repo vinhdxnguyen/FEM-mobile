@@ -1,6 +1,7 @@
 //! Block sparse storage over nodes (b x b blocks, b = unknowns per node), held unknowns replaced by identity rows.
 //! Used by the iterative solver (conjugate gradients) and the sparse direct solver.
 use crate::amg::SymBlocks;
+use crate::meter::{ops, span};
 use crate::order::Graph;
 
 pub struct BlockCsr { pub nn: usize, pub b: usize, pub ptr: Vec<usize>, pub col: Vec<u32>, pub val: Vec<f64> }
@@ -51,7 +52,7 @@ impl BlockCsr {
     }
     /// The same sums in the same order whatever the block size; knowing the size lets the compiler unroll the inner loops.
     fn mul_b<const B: usize>(&self, x: &[f64], y: &mut [f64]) {
-        let bb = B * B;
+        let bb = B * B; ops((self.col.len() * (2 * bb + B)) as f64);
         for i in 0..self.nn {
             let mut acc = [0.0f64; B];
             for p in self.ptr[i]..self.ptr[i + 1] {
@@ -77,7 +78,7 @@ impl Operator for BlockCsr { fn mul(&self, x: &[f64], y: &mut [f64]) { BlockCsr:
 pub trait Precond { fn apply(&self, r: &[f64], z: &mut [f64]); }
 impl Precond for BlockJacobi {
     fn apply(&self, r: &[f64], z: &mut [f64]) {
-        let b = self.b; let bb = b * b; let nn = r.len() / b;
+        let b = self.b; let bb = b * b; let nn = r.len() / b; ops((2 * nn * bb) as f64);
         for i in 0..nn { let m = &self.inv[i * bb..i * bb + bb]; for p in 0..b { let mut s = 0.0; for q in 0..b { s += m[p * b + q] as f64 * r[i * b + q]; } z[i * b + p] = s; } }
     }
 }
@@ -88,7 +89,7 @@ impl BlockJacobi {
 pub struct CgOut { pub iterations: usize, pub rel: f64, pub ok: bool, pub cancelled: bool }
 /// Preconditioned conjugate gradients on A x = f, starting from zero. Stops at |r| <= rtol |f|.
 pub fn pcg(a: &dyn Operator, pre: &dyn Precond, f: &[f64], x: &mut [f64], rtol: f64, maxit: usize, progress: &mut dyn FnMut(usize, f64) -> bool) -> CgOut {
-    let n = f.len();
+    let _busy = span(); let n = f.len(); ops((4 * n) as f64);
     let mut r = f.to_vec(); let mut z = vec![0.0; n]; let mut p = vec![0.0; n]; let mut q = vec![0.0; n];
     for v in x.iter_mut() { *v = 0.0; }
     let fn2 = f.iter().map(|v| v * v).sum::<f64>().sqrt();
@@ -97,6 +98,7 @@ pub fn pcg(a: &dyn Operator, pre: &dyn Precond, f: &[f64], x: &mut [f64], rtol: 
     let mut rz: f64 = r.iter().zip(z.iter()).map(|(a, b)| a * b).sum();
     let mut it = 0; let mut rel = 1.0;
     while it < maxit {
+        ops((12 * n) as f64);   // the products and sums of whole vectors in one step
         a.mul(&p, &mut q);
         let pq: f64 = p.iter().zip(q.iter()).map(|(a, b)| a * b).sum();
         if !(pq > 0.0) { return CgOut { iterations: it, rel, ok: false, cancelled: false }; }

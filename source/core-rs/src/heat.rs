@@ -13,6 +13,7 @@ use crate::bcsr::BlockCsr;
 use crate::dense::{chol, chol_solve};
 use crate::elem3s::{btda, frame4, sh4, sh8, shell_d, solid_d};
 use crate::elem3s::{Frame4, Sh4, Sh8};
+use crate::meter::{aside, ops, span};
 use crate::model3s::{Fail, Model3s, SOFT_MEM};
 use crate::order::{min_degree, nested_dissection, neighbours, Graph};
 use crate::spchol::SparseChol;
@@ -225,16 +226,18 @@ impl HeatModel {
 /* ---------- K + s C, ready to solve with ---------- */
 /// y = A x for one unknown per node.
 fn mul1(a: &BlockCsr, x: &[f64], y: &mut [f64]) {
+    ops((2 * a.col.len()) as f64);
     for i in 0..a.nn { let mut s = 0.0; for p in a.ptr[i]..a.ptr[i + 1] { s += a.val[p] * x[a.col[p] as usize]; } y[i] = s; }
 }
 /// Conjugate gradients with the diagonal as preconditioner, on A x = r from x = 0, until |r| <= tol. w: three vectors of work space.
 /// Returns the iterations, and whether it got there (0 iterations and false: stopped from outside).
 fn cg1(a: &BlockCsr, dinv: &[f64], r: &mut [f64], x: &mut [f64], w: &mut [f64], tol: f64, maxit: usize, progress: &mut dyn FnMut(usize, f64) -> bool) -> (usize, bool, bool) {
-    let n = r.len(); let (z, rest) = w.split_at_mut(n); let (p, q) = rest.split_at_mut(n);
+    let _busy = span(); let n = r.len(); ops((3 * n) as f64); let (z, rest) = w.split_at_mut(n); let (p, q) = rest.split_at_mut(n);
     for v in x.iter_mut() { *v = 0.0; }
     let mut rz = 0.0; for i in 0..n { z[i] = dinv[i] * r[i]; p[i] = z[i]; rz += r[i] * z[i]; }
     let mut it = 0;
     while it < maxit {
+        ops((13 * n) as f64);   // the products and sums of whole vectors in one step
         mul1(a, p, q);
         let mut pq = 0.0; for i in 0..n { pq += p[i] * q[i]; }
         if !(pq > 0.0) { return (it, false, false); }
@@ -308,6 +311,7 @@ impl HeatOp {
         let l = match self.later.take() { Some(l) => l, None => return };
         let n = self.n; let avg = rounds as f64;
         if avg < MANY_ROUNDS { return; }
+        let _plan = aside();
         let sc = {
             let a = match &self.fac { HFac::Cg(a, _) => a, _ => return };
             let mut ptr = Vec::with_capacity(n + 1); let mut list: Vec<u32> = Vec::with_capacity(a.col.len()); ptr.push(0);
@@ -331,6 +335,7 @@ impl HeatOp {
             HFac::Cg(a, dinv) => {
                 // temperatures change little from one step to the next: the last answer is the start, and only what is missing is asked for
                 let bn = x.iter().map(|v| v * v).sum::<f64>().sqrt();
+                ops((6 * n) as f64);
                 if bn == 0.0 { for v in self.last.iter_mut() { *v = 0.0; } return true; }
                 mul1(a, &self.last, &mut self.r);
                 let mut rn = 0.0; for i in 0..n { self.r[i] = x[i] - self.r[i]; rn += self.r[i] * self.r[i]; }
@@ -350,7 +355,7 @@ impl HeatOp {
 }
 impl Op for HeatOp {
     fn n(&self) -> usize { self.n }
-    fn mul_m(&self, x: &[f64], y: &mut [f64]) { for i in 0..self.n { y[i] = if self.fix[i] != 0 { 0.0 } else { self.cap[i] * x[i] }; } }
+    fn mul_m(&self, x: &[f64], y: &mut [f64]) { ops(self.n as f64); for i in 0..self.n { y[i] = if self.fix[i] != 0 { 0.0 } else { self.cap[i] * x[i] }; } }
     fn solve(&mut self, x: &mut [f64]) -> bool { self.solve_with(x, &mut |_, _| true) }
     fn bytes(&self) -> f64 { self.bytes }
     fn method(&self) -> i32 { self.kind }
@@ -395,9 +400,9 @@ impl Theta {
     /// Returns for each step the temperatures of the probes, then the lowest and the highest of all. Err when a solve failed.
     pub fn run(&mut self, nsteps: usize, tab: &[f64]) -> Result<Vec<f64>, ()> {
         let (n, np, th) = (self.n, self.np, self.theta); let s = Theta::s(self.dt, th); let w = self.probes.len() + 2;
-        let mut hist = Vec::with_capacity(nsteps * w);
+        let mut hist = Vec::with_capacity(nsteps * w); let _busy = span();
         for j in 0..nsteps {
-            let f = &tab[j * np..j * np + np];
+            let f = &tab[j * np..j * np + np]; ops((n * (5 + 2 * np)) as f64);
             for i in 0..n { self.t[i] = s * self.u[i]; }
             self.op.mul_m(&self.t, &mut self.rhs);
             for k in 0..np { let fk = (1.0 - th) * self.fnow[k] + th * f[k]; if fk != 0.0 { let pk = &self.pats[k * n..k * n + n]; for i in 0..n { self.rhs[i] += fk * pk[i]; } } }

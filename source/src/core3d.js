@@ -237,6 +237,8 @@ var FEM3 = (function () {
     return [wl[0] * h, wl[1] * h, wl[2] * h, 0, -wl[2] * m, wl[1] * m, wl[0] * h, wl[1] * h, wl[2] * h, 0, wl[2] * m, -wl[1] * m];
   }
 
+  /* The size of what solve works on, without solving, as in its result: nNodes, nElems and nFree (the movements and turns that are free). */
+  function meshSize(model) { var n = 0; holds(model).fix.forEach(function (f) { if (!f) n++; }); return { nNodes: model.nodes.length, nElems: model.elems.length, nFree: n }; }
   /* Solve. model: {nodes, elems, secs, E, G, rho, supports:[{n, fix[6], k[6]}], loads:[{n, f[6]}], dloads:[{member, w[3]}], gravity} */
   function solve(model) {
     var nodes = model.nodes, N = nodes.length, i, j, k;
@@ -1008,7 +1010,7 @@ var FEM3 = (function () {
     return Phi;
   }
 
-  return { hullWeights: hullWeights, tube: tube, box: box, tee: tee, flat: flat, kLocal: kLocal, mLocal: mLocal, rotOf: rotOf, elemB: elemB, btab: btab, wallStress: wallStress, stressOf: stressOf, prep: prep, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
+  return { hullWeights: hullWeights, tube: tube, box: box, tee: tee, flat: flat, kLocal: kLocal, mLocal: mLocal, rotOf: rotOf, elemB: elemB, btab: btab, wallStress: wallStress, stressOf: stressOf, prep: prep, meshSize: meshSize, solve: solve, modes: modes, field: field, rigidFit: rigidFit, holds: holds,
     floater: floater, airy: airy, samples: samples, hullPieces: hullPieces, surfaceForce: surfaceForce, buoyancy: buoyancy, waterlineFor: waterlineFor, waterLoads: waterLoads, faceLoads: faceLoads, faceGeo: faceGeo, facePress: facePress, rigidModes: rigidModes, stiffen: stiffen, STIFF_IN: STIFF_IN, STRUT_N: STRUT_N, steelMass: steelMass, hullVolume: hullVolume, waterSpring: waterSpring, skin: skin, skinMotion: skinMotion, skinStress: skinStress, sectionAt: sectionAt, wallStress: wallStress, SFIELDS: SFIELDS, GEO: GEO, arm: arm, MSG: MSG,
     cholesky: cholesky, cholSolve: cholSolve, jacobi: jacobi };
 })();

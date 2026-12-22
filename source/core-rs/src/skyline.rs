@@ -1,4 +1,5 @@
 //! Profile (skyline) storage and L D L' factorisation: row i holds columns first[i] .. i.
+use crate::meter::{ops, span};
 use crate::order::Graph;
 
 /// Equation numbers for the unknowns that are not held, following a node order, and the matrix profile.
@@ -34,6 +35,7 @@ impl Skyline {
     /// The sums over a row are taken four columns at a time: each sum still adds its terms in the same order,
     /// so the numbers are the same to the last bit, but the four run side by side instead of one waiting on the other.
     pub fn factor(val: &mut [f64], num: &Numbering) -> Result<(), usize> {
+        let _busy = span(); let mut pairs = 0usize;   // products taken off so far
         let (n, first, ptr) = (num.n, &num.first, &num.ptr);
         for i in 0..n {
             let fi = first[i]; let (prev, cur) = val.split_at_mut(ptr[i]);
@@ -56,31 +58,35 @@ impl Skyline {
                         s2 -= s0 * prev[p[2] + j]; s2 -= s1 * prev[p[2] + j + 1];
                         s3 -= s0 * prev[p[3] + j]; s3 -= s1 * prev[p[3] + j + 1]; s3 -= s2 * prev[p[3] + j + 2];
                         row[j - fi] = s0; row[j + 1 - fi] = s1; row[j + 2 - fi] = s2; row[j + 3 - fi] = s3;
-                        j += 4; continue;
+                        pairs += 4 * j + 6 - (k[0] + k[1] + k[2] + k[3]); j += 4; continue;
                     }
                 }
                 let fj = first[j]; let pj = ptr[j] - fj; let mut s = row[j - fi];
                 let k0 = if fi > fj { fi } else { fj };
                 let (a, b) = (&row[k0 - fi..j - fi], &prev[pj + k0..pj + j]);
                 for t in 0..a.len() { s -= a[t] * b[t]; }
-                row[j - fi] = s; j += 1;
+                row[j - fi] = s; pairs += j - k0; j += 1;
             }
             let mut d = d0;
             for j in fi..i { let g = row[j - fi]; let l = g / prev[ptr[j + 1] - 1]; row[j - fi] = l; d -= g * l; }
             if !(d > 1e-12 * d0.abs()) || !(d0 > 0.0) { return Err(i); }
             row[i - fi] = d;
         }
+        ops((2 * pairs + 3 * (ptr[n] - n)) as f64);
         Ok(())
     }
     pub fn backsolve(val: &[f64], num: &Numbering, x: &mut [f64]) {
+        let _busy = span(); let mut pairs = num.size() - num.n;
         let (n, first, ptr) = (num.n, &num.first, &num.ptr);
         for i in 0..n { let fi = first[i]; let pi = ptr[i] - fi; let mut s = x[i]; for k in fi..i { s -= val[pi + k] * x[k]; } x[i] = s; }
         for i in 0..n { x[i] /= val[ptr[i + 1] - 1]; }
-        for i in (0..n).rev() { let f2 = first[i]; let p2 = ptr[i] - f2; let xi = x[i]; if xi != 0.0 { for k in f2..i { x[k] -= val[p2 + k] * xi; } } }
+        for i in (0..n).rev() { let f2 = first[i]; let p2 = ptr[i] - f2; let xi = x[i]; if xi != 0.0 { for k in f2..i { x[k] -= val[p2 + k] * xi; } pairs += i - f2; } }
+        ops((2 * pairs + n) as f64);
     }
     /// The same for q right-hand sides at once, kept row by row: x[i * q + c] is unknown i of right-hand side c.
     /// Each right-hand side sees the operations of `backsolve` in the same order; the factor is read once for all of them.
     pub fn backsolve_many(val: &[f64], num: &Numbering, x: &mut [f64], q: usize) {
+        let _busy = span(); let mut pairs = num.size() - num.n;
         let (n, first, ptr) = (num.n, &num.first, &num.ptr);
         for i in 0..n {
             let fi = first[i]; let pi = ptr[i] - fi;
@@ -93,6 +99,8 @@ impl Skyline {
             let f2 = first[i]; let p2 = ptr[i] - f2; xi.copy_from_slice(&x[i * q..i * q + q]);
             if xi.iter().all(|v| *v == 0.0) { continue; }
             for k in f2..i { let l = val[p2 + k]; let xk = &mut x[k * q..k * q + q]; for c in 0..q { xk[c] -= l * xi[c]; } }
+            pairs += i - f2;
         }
+        ops(((2 * pairs + n) * q) as f64);
     }
 }

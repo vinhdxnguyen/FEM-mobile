@@ -2,6 +2,7 @@
 //! The frame models are small, so the matrices are dense and kept in natural order.
 
 use crate::dense::{chol_tol, chol_solve, jacobi, Lcg};
+use crate::meter::{ops, span};
 
 /// Pivot tolerance of the frame solver.
 pub const TOL: f64 = 1e-12;
@@ -10,6 +11,7 @@ fn js_max(a: f64, b: f64) -> f64 { if a.is_nan() || b.is_nan() { f64::NAN } else
 
 /// Factor A (n x n, row-major) and solve A x = b in place. Returns -1 or the bad pivot.
 pub fn solve(a: &mut [f64], n: usize, x: &mut [f64]) -> i64 {
+    let _busy = span();
     let bad = chol_tol(a, n, TOL);
     if bad >= 0 { return bad; }
     chol_solve(a, n, x, 0, 1);
@@ -21,7 +23,10 @@ pub struct Modes { pub mu: Vec<f64>, pub x: Vec<f64>, pub iterations: usize }
 
 /// Lowest `want` modes of (A, M) where A = K + sig M. A is factored in place. Err(()) when a factor fails.
 pub fn modes(a: &mut [f64], m: &[f64], n: usize, want: usize, q: usize, sig: f64, max_it: usize) -> Result<Modes, ()> {
+    let _busy = span();
     if chol_tol(a, n, TOL) >= 0 { return Err(()); }
+    // one round: two products with the mass, the two small matrices, the small problem and the turned shapes (the solves count themselves)
+    let round = (4 * q * m.iter().filter(|&&v| v != 0.0).count() + 6 * n * q * q + 3 * q * q * q) as f64;
     let mut x = vec![0.0; n * q]; let mut y = vec![0.0; n * q]; let mut zm = vec![0.0; n * q]; let mut my = vec![0.0; n * q];
     let mut col = vec![0.0; n];
     let mut lcg = Lcg::new(12345);
@@ -42,6 +47,7 @@ pub fn modes(a: &mut [f64], m: &[f64], n: usize, want: usize, q: usize, sig: f64
     let mut mu: Vec<f64> = Vec::new(); let mut last: Option<Vec<f64>> = None;
     let mut it = 0;
     while it < max_it {
+        ops(round);
         mul(&x, &mut zm);
         for j in 0..q {
             for i in 0..n { col[i] = zm[i * q + j]; }

@@ -1,8 +1,11 @@
 //! Small dense symmetric helpers: Cholesky, triangular solves, cyclic Jacobi eigenvalues.
 
+use crate::meter::{chol_ops, ops};
+
 /// Cholesky in place on the lower triangle of a row-major n x n matrix.
 /// Returns -1, or the column whose pivot is not safely positive (s > tol*|d0| and d0 > 0).
 pub fn chol_tol(a: &mut [f64], n: usize, tol: f64) -> i64 {
+    ops(chol_ops(n, n));
     for j in 0..n {
         let d0 = a[j * n + j];
         let mut s = d0;
@@ -22,6 +25,7 @@ pub fn chol_tol(a: &mut [f64], n: usize, tol: f64) -> i64 {
 
 /// Cholesky that only asks the pivot to be positive. False if it is not.
 pub fn chol(a: &mut [f64], n: usize) -> bool {
+    ops(chol_ops(n, n));
     for j in 0..n {
         let mut s = a[j * n + j];
         for k in 0..j { s -= a[j * n + k] * a[j * n + k]; }
@@ -39,6 +43,7 @@ pub fn chol(a: &mut [f64], n: usize) -> bool {
 
 /// Solve with the factor of `chol`, on x[o + i*st] for i in 0..n.
 pub fn chol_solve(a: &[f64], n: usize, x: &mut [f64], o: usize, st: usize) {
+    ops((2 * n * n) as f64);
     for i in 0..n {
         let mut s = x[o + i * st];
         for k in 0..i { s -= a[i * n + k] * x[o + k * st]; }
@@ -53,7 +58,7 @@ pub fn chol_solve(a: &[f64], n: usize, x: &mut [f64], o: usize, st: usize) {
 
 /// Eigenvalues (diagonal of A afterwards) and vectors (columns of V) of a symmetric matrix by cyclic Jacobi.
 pub fn jacobi(a: &mut [f64], n: usize, tol: f64, sweeps: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut v = vec![0.0; n * n];
+    let mut v = vec![0.0; n * n]; let mut turns = 0usize;
     for i in 0..n { v[i * n + i] = 1.0; }
     for _ in 0..sweeps {
         let (mut off, mut dg) = (0.0, 0.0);
@@ -66,6 +71,7 @@ pub fn jacobi(a: &mut [f64], n: usize, tol: f64, sweeps: usize) -> (Vec<f64>, Ve
             for j in i + 1..n {
                 let apq = a[i * n + j];
                 if apq == 0.0 { continue; }
+                turns += 1;
                 let th = (a[j * n + j] - a[i * n + i]) / (2.0 * apq);
                 let t = (if th >= 0.0 { 1.0 } else { -1.0 }) / (th.abs() + (th * th + 1.0).sqrt());
                 let c = 1.0 / (t * t + 1.0).sqrt();
@@ -76,6 +82,7 @@ pub fn jacobi(a: &mut [f64], n: usize, tol: f64, sweeps: usize) -> (Vec<f64>, Ve
             }
         }
     }
+    ops((turns * (18 * n + 12)) as f64);
     let w = (0..n).map(|i| a[i * n + i]).collect();
     (w, v)
 }

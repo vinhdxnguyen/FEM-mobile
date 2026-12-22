@@ -12,14 +12,24 @@ var FEMW = (function () {
     for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
   }
-  var W = { onProgress: null };
+  var W = { onProgress: null, onGrow: null };
   /* progress(stage, value): 1 numbering and assembly, 2 factorisation (value: share done), 3 iterations (value: count). Return false to stop. */
-  var imports = { env: { progress: function (stage, value) { return W.onProgress ? (W.onProgress(stage, value) === false ? 0 : 1) : 1; } } };
+  var perf = typeof performance !== 'undefined' && performance.now ? performance : Date;
+  var imports = { env: {
+    progress: function (stage, value) { return W.onProgress ? (W.onProgress(stage, value) === false ? 0 : 1) : 1; },
+    clock: function () { return perf.now(); },                       // for the time the solver's arithmetic takes (meter.rs)
+    grew: function () { if (W.onGrow) W.onGrow(); }                  // the core has just taken more memory
+  } };
   var mod = given instanceof WebAssembly.Module ? given : new WebAssembly.Module(given || bytesOf(b64));
   var inst = new WebAssembly.Instance(mod, imports), x = inst.exports;
   W.x = x;
   W.mod = mod;                                         // the compiled core, to hand to a worker
   W.bytes = function () { return bytesOf(b64); };     // its bytes, for a browser that cannot pass the compiled core on
+  /* What a run takes, for the line on the screen (meter.js): held, the core's memory in bytes; most, the most of it in use at once since
+     W.restart(), with the part it starts with; ops, the solver's arithmetic operations since then; ms, the time they took. */
+  var base = x.memory.buffer.byteLength;               // what the core has before any run
+  W.restart = function () { x.meter_reset(); };
+  W.meter = function () { var held = x.memory.buffer.byteLength; return { held: held, most: Math.min(held, base + x.meter_most()), ops: x.meter_ops(), ms: x.meter_ms() }; };
   var live = [];
   /* Copy a typed array or plain array into wasm memory; freed by W.done(). type: 'f64' | 'u32' | 'u8' */
   W.put = function (a, type) {

@@ -564,7 +564,7 @@
   function solve() {
     blurLoad();
     var r, werr = null;
-    try { werr = applyCase(); if (!werr) r = FEM3.solve(M); }
+    try { werr = applyCase(); if (!werr) r = FEMMeter.run('solve', function () { return FEM3.solve(M); }); }
     catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error. Nothing was changed.', 'warn', 6000); return false; }
     if (werr) { toast(werr, 'warn', 7000); return false; }
     setWet();
@@ -633,11 +633,11 @@
           /* the largest movement anywhere on the hull surface, for the shape at unit modal mass: what the color scale runs up to */
           q.peak = q.peak * q.skinMax; q.mm = q.peak > 0 ? 1 / (q.peak * q.peak) : 0;
         });
-        ui.modes = { all: all, want: want, list: all.slice(0, want), mass: r.mass, size: modelSize(), nRigid: r.modes.length - all.length };
+        ui.modes = { all: all, want: want, list: all.slice(0, want), mass: r.mass, size: modelSize(), size3: { nNodes: model.nodes.length, nElems: model.elems.length, nFree: r.nFree }, nRigid: r.modes.length - all.length };
         if (keep) ui.modeIx = Math.min(ui.modeIx, ui.modes.list.length - 1); else { ui.modeIx = 0; ui.amp = 1; }
         hideToast(); if (ui.on) setMode('modes'); if (ui.on && !$('details3').hidden) modeDetails();
       }
-      function here() { var r; try { r = FEM3.modes(model, want + 6); } catch (err) { fault(err); return; } after(r); }   // the six free-body motions come first
+      function here() { var r; try { r = FEMMeter.run('modes', function () { return FEM3.modes(model, want + 6); }); } catch (err) { fault(err); return; } after(r); }   // the six free-body motions come first
       /* on the second thread where this browser has one (bg.js), so the screen stays alive; else here, as before */
       var job = typeof FEMBG !== 'undefined' && FEMBG && FEMBG.can() ? FEMBG.run(function () {
         return { m: { kind: 'call', lib: 'FEM3', fn: 'modes', args: [model, want + 6], pick: ['ok', 'error', 'msg', 'modes', 'mass', 'iterations', 'nFree'] } };
@@ -993,8 +993,14 @@
     changed();
     toast(msg, '', 7000, function () { var q = JSON.parse(before); S.supports = q.supports; S.loads = q.loads; S.dloads = q.dloads; S.floads = q.floads; S.gravity = q.gravity; S.water.on = q.water; changed(); syncWater(); toast('Brought back.'); });
   }
+  /* the mesh for the line under the picture: the floater as Solve takes it, or as the modes on show took it, with finer struts */
+  function meshSize() {
+    var q = ui.mode === 'modes' && ui.modes ? ui.modes.size3 : FEM3.meshSize({ nodes: M.nodes, elems: M.elems, supports: S.supports.map(function (s) { return { n: keyIx[s.key], fix: (SUP[s.type] || {}).fix }; }) });
+    return { parts: [[q.nElems, 'beam', 'beams']], nodes: q.nNodes, free: q.nFree };
+  }
   function sync() {
     if (ui.rg) ui.rg.sync();
+    FEMMeter.mesh('3d', JSON.stringify([M.nodes.length, M.elems.length, S.supports, ui.mode === 'modes' && ui.modes ? ui.modes.size3.nFree : '']), meshSize);
     each('#tools3 button[data-m3]', function (b) { b.classList.toggle('on', b.getAttribute('data-m3') === ui.mode); });
     $('b3Modes').classList.toggle('on', ui.mode === 'modes'); FEMCount.show('3d', S.nm);
     ['View', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o3' + n).hidden = n.toLowerCase() !== ui.mode; });

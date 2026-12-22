@@ -12,6 +12,7 @@
 use crate::amg::SymBlocks;
 use crate::bcsr::{BlockCsr, Precond};
 use crate::kern::{mul_abt, sub_atx, sub_atx_many, sub_ax, sub_ax_many, tri_bwd, tri_bwd_many, tri_fwd, tri_fwd_many, V2};
+use crate::meter::{chol_ops, ops, span};
 use crate::order::Graph;
 
 /// How a factor entry is stored.
@@ -133,6 +134,7 @@ impl<T: Store> SparseChol<T> {
     /// The columns of the matrix come from `col(j, put)`: put(i, block) for every i >= j, the block (row j, column i) of the matrix, row by row.
     /// With `own` they are in `val` already (see `begin` and `add`) and `col` is not called.
     fn run(&mut self, col: &mut dyn FnMut(usize, &mut dyn FnMut(usize, &[f64])), own: bool, progress: &mut dyn FnMut(f64) -> bool) -> Result<(), i64> {
+        let _busy = span();
         let (nn, b) = (self.nn, self.b); let ns = self.panels(); let (first, rptr, rows, vptr) = (&self.first, &self.rptr, &self.rows, &self.vptr);
         let mut of = vec![0u32; nn]; for s in 0..ns { for j in first[s]..first[s + 1] { of[j as usize] = s as u32; } }
         let mut at = vec![0u32; nn];   // where a node sits among the rows of the panel at hand
@@ -159,20 +161,23 @@ impl<T: Store> SparseChol<T> {
                 let en = (first[e + 1] - first[e]) as usize * b; let base = vptr[e] + en * (en + 1) / 2; let (mm, k) = ((er.len() - p0) * b, (p1 - p0) * b);
                 let l = &before[base + p0 * b * en..base + er.len() * b * en];
                 if c.len() < mm * k { c.resize(mm * k, 0.0); }
-                mul_abt(l, en, mm, l, en, k, en, &mut c, k, true); done += share(en, k, mm);
+                mul_abt(l, en, mm, l, en, k, en, &mut c, k, true); done += share(en, k, mm); ops((2 * en * (k * (k + 1) / 2 + (mm - k) * k)) as f64);
                 off(&mut w, n, &c, k, b, &er[p0..], p1 - p0, &at);
                 if p1 < er.len() { pos[e] = p1; let t = of[er[p1] as usize] as usize; next[e] = head[t]; head[t] = e as u32; }
             }
             if let Err(i) = finish(&mut w, n, m, &d0, &mut c) { return Err((c0 + i / b) as i64); }
-            gather(&w, here, n);
+            gather(&w, here, n); ops(chol_ops(n, m));
             if let Some(&r) = own_rows.first() { pos[s] = 0; let t = of[r as usize] as usize; next[s] = head[t]; head[t] = s as u32; }
             done += share(n, n, m); if done - said > 0.02 * total { said = done; if !progress((done / total).min(1.0)) { return Err(-2); } }
         }
         Ok(())
     }
 
+    /// Operations of one solve: every number of the factor is used on the way there and on the way back.
+    fn solve_ops(&self) -> f64 { 4.0 * self.val.len() as f64 - (2 * self.nn * self.b) as f64 + (self.rows.len() * self.b) as f64 }
     /// Solve in the factor's own order (x over all unknowns, the node eliminated k-th at k).
     pub fn solve_placed(&self, x: &mut [f64]) {
+        let _busy = span(); ops(self.solve_ops());
         let b = self.b; let ns = self.panels(); let mut g: Vec<f64> = Vec::new();
         for s in 0..ns {
             let (c0, n, rows, tri, below) = self.panel(s); let (head, tail) = x.split_at_mut(c0 * b + n); let y = &mut head[c0 * b..]; let off0 = c0 * b + n;
@@ -204,6 +209,7 @@ impl<T: Store> SparseChol<T> {
     /// Solve for q right-hand sides at once, in place and in the factor's own order: x[(j * b + d) * q + c] is unknown d
     /// of the node eliminated j-th, right-hand side c. The factor is read once for all of them.
     pub fn solve_many(&self, x: &mut [f64], q: usize) {
+        let _busy = span(); ops(self.solve_ops() * q as f64);
         let b = self.b; let bq = b * q; let ns = self.panels(); let mut g: Vec<f64> = Vec::new();
         for s in 0..ns {
             let (c0, n, rows, tri, below) = self.panel(s); let off0 = c0 * bq + n * q; let (head, tail) = x.split_at_mut(off0); let y = &mut head[c0 * bq..];

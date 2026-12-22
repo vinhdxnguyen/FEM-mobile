@@ -169,8 +169,9 @@ var FEMTime = (function () {
   function startHere(my, name, s, base, q) {
     pending = '';
     var run, t0 = clock();
+    FEMMeter.start('time');
     try { run = s.make(base, q); } catch (err) { if (window.console) console.error(err); run = { ok: false, msg: 'The run stopped on an unexpected error. Nothing was changed.' }; }
-    if (!run.ok) { s.toast(run.msg || 'The run could not be set up.', 'warn', 7000); return; }
+    if (!run.ok) { FEMMeter.stop('failed'); s.toast(run.msg || 'The run could not be set up.', 'warn', 7000); return; }
     begin(name, s, base, q, run, clock() - t0);
     s.toast('Running: step 0 of ' + grp(run.steps), '', 600000);
     go(my, 1, clock());
@@ -223,8 +224,8 @@ var FEMTime = (function () {
     var t = T; if (!t || my !== jobNo) return;
     var s = SCR[t.scr], t0 = clock(), ok;
     try { ok = t.run.go(cnt); } catch (err) { if (window.console) console.error(err); ok = false; }
-    var dtm = clock() - t0; t.ms += dtm;
-    if (!ok) { s.toast('The run stopped: the solver could not go on from step ' + grp(t.run.step()) + '.', 'warn', 8000); left(t.scr, true); return; }
+    var dtm = clock() - t0; t.ms += dtm; FEMMeter.step();
+    if (!ok) { FEMMeter.stop('failed'); s.toast('The run stopped: the solver could not go on from step ' + grp(t.run.step()) + '.', 'warn', 8000); left(t.scr, true); return; }
     if (t.run.done) { finish(my); return; }
     var now = clock();
     if (now - shown > 180) {   // the structure as it stands, a few times a second
@@ -241,6 +242,7 @@ var FEMTime = (function () {
   function finish(my) {
     var t = T; if (!t || my !== jobNo) return;
     var s = SCR[t.scr], st = t.run.state();
+    FEMMeter.stop('done');   // a run on this thread; one on the second thread has told of its end already
     t.done = true; t.top = st.peak; t.peakT = st.peakStep * t.run.dt; t.frames = Math.max(1, st.frames); t.its = st.iterations; t.bytes = st.bytes;
     try { s.spans(t); } catch (err) { if (window.console) console.error(err); }
     barState(); showPeak(true);
@@ -253,6 +255,7 @@ var FEMTime = (function () {
     if (!T || (name && T.scr !== name)) return;
     var t = T; T = null; jobNo++; stopPlay();
     if (t.job) { try { t.job.stop(); } catch (err1) { /* already over */ } t.job = null; }   // this also ends the worker and gives its memory back
+    if (!t.done) FEMMeter.stop('stopped');
     try { t.run.free(); } catch (err) { /* already gone */ }
     $('timeBar').hidden = true;
     if (!t.done && !keepToast) SCR[t.scr].hideToast();

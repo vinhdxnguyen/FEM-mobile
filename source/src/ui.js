@@ -1185,7 +1185,7 @@ var FEMCount = (function () {
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   var SEAIN = [['seaSwl', 'swl', 1], ['seaBed', 'bed', 1], ['seaH', 'H', 1], ['seaT', 'T', 1], ['seaCur', 'cur', 1], ['seaD', 'D', 1], ['seaMg', 'mg', 1000], ['seaCd', 'CD', 1], ['seaCm', 'CM', 1]];   // box, value, shown as so many of it
   function syncAll() {
-    disarmClear();
+    disarmClear(); FEMMeter.mesh('2d', [ver, ui.mode, ui.modes ? ui.modes.neq : '', cfg.sea && cfg.sea.on ? JSON.stringify(cfg.sea) : ''].join(), meshSize);
     $('bUndo').disabled = !undo.length && !ui.pending; $('bRedo').disabled = !redo.length || !!ui.pending;
     each('#tools button[data-mode]', function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === ui.mode); });
     ['Draw', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o' + n).hidden = n.toLowerCase() !== ui.mode; });
@@ -1274,6 +1274,11 @@ var FEMCount = (function () {
     if (cfg.field !== 'u' && !cfg.hSet) depthNote();
     draw();
   }
+  /* the mesh for the line under the picture: of the modes on show, which take shorter pieces, or else of what Solve works on */
+  function meshSize() {
+    var q = ui.mode === 'modes' && ui.modes || ui.mode === 'result' && ui.result && ui.result.neq !== undefined && ui.result || FEM.meshSize(modelNow());
+    return q && { parts: [[q.nElems, 'beam', 'beams']], nodes: q.nNodes, free: q.neq };
+  }
   /* The sketch as the core takes it. The water goes with it only while it is switched on. */
   function modelNow() { return { prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, alpha: cfg.al * 1e-6, rho: cfg.rho, sea: cfg.sea && cfg.sea.on ? cfg.sea : null }; }
   /* A state from a run in time takes the place of the result on show. */
@@ -1289,7 +1294,7 @@ var FEMCount = (function () {
     if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.h > 0)) { toast('Check the material and section values in Parameters: they must be above zero.', null, null, 'warn', 6000); return; }
     if (window.FEMTime) window.FEMTime.left('2d');
     var r;
-    try { r = FEM.solve(modelNow()); }
+    try { r = FEMMeter.run('solve', function () { return FEM.solve(modelNow()); }); }
     catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
     if (!r.ok) {
       if (ui.mode === 'result') setMode(ui.lastEdit || 'draw');      // the result on screen no longer belongs to these values
@@ -1329,7 +1334,7 @@ var FEMCount = (function () {
     if (ui.pending) applyPending(ui.pending.guess);
     if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.rho > 0)) { toast('Check the material and section values in Parameters: they must be above zero.', null, null, 'warn', 6000); return; }
     var r;
-    try { r = FEM.modes({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho }, cfg.nm); }
+    try { r = FEMMeter.run('modes', function () { return FEM.modes({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho }, cfg.nm); }); }
     catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
     if (!r.ok) {
       if (ui.mode === 'modes') setMode(ui.lastEdit || 'draw');      // the modes on screen no longer belong to these values

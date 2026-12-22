@@ -19,6 +19,7 @@
 //! Memory: the matrix is kept as its upper triangle only (`SymBlocks`), which halves it, and the prolongators in single precision.
 use crate::bcsr::{Operator, Precond};
 use crate::dense::{chol, chol_solve, Lcg};
+use crate::meter::ops;
 use crate::order::Graph;
 use crate::spchol::Store;
 use std::cell::RefCell;
@@ -90,7 +91,7 @@ impl Operator for SymBlocks<f64> { fn mul(&self, x: &[f64], y: &mut [f64]) { Sym
 
 /* The loops below are written once for a block size known at compile time, so that they unroll: 3 for the model, 6 for the levels. */
 fn mul_b<const B: usize, T: Store>(a: &SymBlocks<T>, x: &[f64], y: &mut [f64]) {
-    let bb = B * B; y.fill(0.0);
+    let bb = B * B; y.fill(0.0); ops((2 * (a.col.len() - a.nn) * (2 * bb + B) + a.nn * (2 * bb + B)) as f64);
     for i in 0..a.nn {
         let (p0, p1) = (a.ptr[i], a.ptr[i + 1]); let mut xi = [0.0f64; B]; xi.copy_from_slice(&x[i * B..i * B + B]); let mut yi = [0.0f64; B];
         let d = &a.val[p0 * bb..p0 * bb + bb];
@@ -151,10 +152,14 @@ fn bwd<const B: usize, T: Store>(a: &SymBlocks<T>, dinv: &[f32], rhs: &[f64], x:
         for r in 0..B { let mut v = 0.0; for c in 0..B { v += d[r * B + c] as f64 * s[c]; } x[i * B + r] = v; }
     }
 }
+/// Operations of a sweep down or up a level: every block off the diagonal is used twice, every one on it once.
+fn sweep_ops<T: Store>(a: &SymBlocks<T>) -> f64 { let (b, bb) = (a.b, a.b * a.b); (2 * (a.col.len() - a.nn) * (2 * bb + b) + a.nn * (2 * bb + b)) as f64 }
 fn sweep_down<T: Store>(a: &SymBlocks<T>, dinv: &[f32], rhs: &[f64], x: &mut [f64], res: &mut [f64], t: &mut [f64]) {
+    ops(sweep_ops(a));
     match a.b { 6 => { fwd0::<6, T>(a, dinv, rhs, x, t); left0::<6, T>(a, x, res) }, _ => unreachable!() }
 }
 fn sweep_up<T: Store>(a: &SymBlocks<T>, dinv: &[f32], rhs: &[f64], x: &mut [f64], t: &mut [f64]) {
+    ops(sweep_ops(a));
     match a.b { 6 => bwd::<6, T>(a, dinv, rhs, x, t), _ => unreachable!() }
 }
 
@@ -164,7 +169,7 @@ impl Prol {
     fn bytes(&self) -> f64 { (self.val.len() * 4 + self.col.len() * 4 + self.ptr.len() * 8) as f64 }
     /// rc = P' r
     fn restrict(&self, r: &[f64], rc: &mut [f64]) {
-        let rb = self.rb; let w = rb * 6; rc.fill(0.0);
+        let rb = self.rb; let w = rb * 6; rc.fill(0.0); ops((self.col.len() * 2 * w) as f64);
         for i in 0..self.ptr.len() - 1 {
             let ri = &r[i * rb..i * rb + rb];
             for p in self.ptr[i]..self.ptr[i + 1] {
@@ -175,7 +180,7 @@ impl Prol {
     }
     /// x += P xc
     fn prolong(&self, xc: &[f64], x: &mut [f64]) {
-        let rb = self.rb; let w = rb * 6;
+        let rb = self.rb; let w = rb * 6; ops((self.col.len() * (2 * w + rb)) as f64);
         for i in 0..self.ptr.len() - 1 {
             let xi = &mut x[i * rb..i * rb + rb];
             for p in self.ptr[i]..self.ptr[i + 1] {
@@ -234,7 +239,9 @@ pub fn thin_runs(g: &Graph, x: &[f64]) -> (Vec<u32>, Vec<u32>) {
 
 /// The runs of nodes smoothed together at the model's own level: nodes ptr[c]..ptr[c + 1], and the inverse of the matrix
 /// cut down to them (single precision, n x n at inv[off[c]..] for the n = 3 x nodes unknowns of the run).
-pub struct Runs { pub ptr: Vec<u32>, pub off: Vec<usize>, pub inv: Vec<f32> }
+pub struct Runs { pub ptr: Vec<u32>, pub off: Vec<usize>, pub inv: Vec<f32>,
+    /// blocks between nodes of different runs, each used twice in a sweep
+    far: usize }
 impl Runs {
     /// None when a run's own matrix is not positive definite.
     pub fn new(a: &SymBlocks<f64>, ptr: &[u32]) -> Option<Runs> {
@@ -255,16 +262,19 @@ impl Runs {
             let o = off[c];
             for r in 0..n { for q in 0..n { inv[o + r * n + q] = ((e[r * n + q] + e[q * n + r]) / 2.0) as f32; } }
         }
-        Some(Runs { ptr: ptr.to_vec(), off, inv })
+        let mut far = 0; for c in 0..nc { for i in ptr[c] as usize..ptr[c + 1] as usize { for p in a.ptr[i] + 1..a.ptr[i + 1] { if a.col[p] >= ptr[c + 1] { far += 1; } } } }
+        Some(Runs { ptr: ptr.to_vec(), off, inv, far })
     }
     pub fn bytes(&self) -> f64 { (self.inv.len() * 4 + self.off.len() * 8 + self.ptr.len() * 4) as f64 }
+    /// Operations of one sweep, down or up.
+    fn ops(&self, n: usize) -> f64 { (2 * self.inv.len() + 36 * self.far + n) as f64 }
     #[inline] fn solve(&self, c: usize, n: usize, s: &[f64], x: &mut [f64]) {
         let inv = &self.inv[self.off[c]..self.off[c] + n * n];
         for r in 0..n { let row = &inv[r * n..r * n + n]; let mut v = 0.0; for k in 0..n { v += row[k] as f64 * s[k]; } x[r] = v; }
     }
     /// Gauss-Seidel forwards over the runs from x = 0, then what is left of rhs (the same two steps as `fwd0` and `left0`).
     fn down(&self, a: &SymBlocks<f64>, rhs: &[f64], x: &mut [f64], res: &mut [f64], t: &mut [f64]) {
-        t.fill(0.0); let mut s = [0.0f64; 3 * RUN_MAX];
+        t.fill(0.0); let mut s = [0.0f64; 3 * RUN_MAX]; ops(self.ops(rhs.len()));
         for c in 0..self.ptr.len() - 1 {
             let (c0, c1) = (self.ptr[c] as usize, self.ptr[c + 1] as usize); let n = (c1 - c0) * 3;
             for k in 0..n { s[k] = rhs[c0 * 3 + k] - t[c0 * 3 + k]; }
@@ -293,7 +303,7 @@ impl Runs {
     }
     /// Gauss-Seidel backwards over the runs.
     fn up(&self, a: &SymBlocks<f64>, rhs: &[f64], x: &mut [f64], t: &mut [f64]) {
-        t.fill(0.0); let mut s = [0.0f64; 3 * RUN_MAX]; let nc = self.ptr.len() - 1;
+        t.fill(0.0); let mut s = [0.0f64; 3 * RUN_MAX]; let nc = self.ptr.len() - 1; ops(self.ops(rhs.len()));
         for c in 0..nc {
             let (c0, c1) = (self.ptr[c] as usize, self.ptr[c + 1] as usize);
             for i in c0..c1 {

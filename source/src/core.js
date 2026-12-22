@@ -689,11 +689,19 @@ var FEM = (function () {
     return { F: F, any: any, sumFx: sumFx, sumFy: sumFy, lost: lost };
   }
 
+  function meshOf(model) { return buildMesh(model, model.sea && model.sea.on ? SEA_DIV : 0); }
+  /* The size of what solve works on, without solving: { nNodes, nElems, neq (the movements and turns that are free) }, or null where there is nothing to work on. */
+  function meshSize(model) {
+    if (!model.prims.length) return null;
+    var mesh = meshOf(model), n = 0; if (!mesh.elems.length) return null;
+    holds(model, mesh).fix.forEach(function (f) { if (!f) n++; });
+    return { nNodes: mesh.nodes.length, nElems: mesh.elems.filter(function (e) { return !e.dup; }).length, neq: n };
+  }
   /* Solve. model: {prims, supports, ploads (kN, kN·m), dloads (kN/m, or dir 'temp' with t in degrees), E (Pa), A (m²), I (m⁴), alpha (expansion per degree, optional), sea (optional: water, see sea.js; phase in degrees, or 'max'
      for the phase at which the wave pushes hardest along x)} */
   function solve(model) {
     if (!model.prims.length) return fail('empty');
-    var mesh = buildMesh(model, model.sea && model.sea.on ? SEA_DIV : 0), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, i, j, k, el;   // under water the load changes along a member, so the pieces are shorter
+    var mesh = meshOf(model), nodes = mesh.nodes, elems = mesh.elems, N = nodes.length, i, j, k, el;   // under water the load changes along a member, so the pieces are shorter
     if (!elems.length) return fail('empty');
     var E = model.E, A = model.A, I = model.I, ND = 3 * N;
 
@@ -749,7 +757,7 @@ var FEM = (function () {
     return {
       ok: true, nodes: nodes, elems: elems, U: U, maxDisp: maxDisp, maxAt: maxAt, maxVec: maxVec, reactions: reactions,
       sums: { fx: sumFx / 1e3, fy: sumFy / 1e3, rx: sumRx / 1e3, ry: sumRy / 1e3 }, diag: mesh.diag, nNodes: N,
-      nElems: elems.filter(function (e2) { return !e2.dup; }).length, lost: lost, sea: seaOut
+      nElems: elems.filter(function (e2) { return !e2.dup; }).length, neq: neq, lost: lost, sea: seaOut
     };
   }
 
@@ -1091,7 +1099,7 @@ var FEM = (function () {
 
   return {
     dist: dist, pathLen: pathLen, resample: resample, rdp: rdp, fitLine: fitLine, fitCircle: fitCircle, circlePts: circlePts,
-    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, primCum: primCum, primPos: primPos, inSpan: inSpan, elemK: elemK, elemM: elemM, solve: solve, timeRun: timeRun, beamStress: beamStress, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
+    arcThrough: arcThrough, recognize: recognize, junctions: junctions, buildMesh: buildMesh, primCum: primCum, primPos: primPos, inSpan: inSpan, elemK: elemK, elemM: elemM, meshSize: meshSize, solve: solve, timeRun: timeRun, beamStress: beamStress, modes: modes, signedArea: signedArea, MODE_DIV: MODE_DIV
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEM;

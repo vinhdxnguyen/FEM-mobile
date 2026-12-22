@@ -17,11 +17,11 @@ if (!process.env.FEM_PLAIN) {
 }
 const wasm = rd('femcore-wasm.js') + '\n' + small(rd('femcore-pick.js')) + '\n';   // the WebAssembly core comes first, then the check that this browser can run it, then its loader
 const basic = require(path.join(src, 'femcore-basic.js'));   // the core for browsers without vector instructions: on the single page as plain text, in the PWA a file beside the page that only those browsers load
-const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css') + '\n' + rd('apptime.css') + '\n' + rd('appheat.css');
+const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css') + '\n' + rd('apptime.css') + '\n' + rd('appheat.css') + '\n' + rd('meter.css');
 // The calculation code of each part goes in a script element of its own with an id: the background worker (bg.js) is started
 // from the text of those elements, so the page holds that code once and still is a single file.
 const coreA = small(rd('femcore.js') + '\n' + rd('sea.js') + '\n' + rd('dyn.js') + '\n' + rd('core.js'));   // waves and time-stepping come before the core that uses them
-const main = small(rd('bg.js') + '\n' + rd('symbols.js') + '\n' + rd('ui.js'));   // the symbols of supports, shared by every screen
+const main = small(rd('bg.js') + '\n' + rd('meter.js') + '\n' + rd('symbols.js') + '\n' + rd('ui.js'));   // the line with what a run takes, and the symbols of supports, shared by every screen
 const coreB = small(rd('core3d.js')), js3 = small(rd('draw3.js') + '\n' + rd('ui3d.js'));   // the renderer of both 3D screens, then the ready-made 3D floater
 const coreC = small(rd('core3s.js') + '\n' + rd('heat.js')), jsS = small(rd('inside3s.js') + '\n' + rd('inmesh3s.js') + '\n' + rd('inmodel3s.js') + '\n' + rd('inwind3s.js') + '\n' + rd('models3s.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids, and their temperatures
 const jsH = small(rd('uiheat.js'));   // the Heat tool of plates, shells and solids

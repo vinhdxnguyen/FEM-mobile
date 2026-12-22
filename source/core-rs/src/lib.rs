@@ -1,5 +1,6 @@
 //! FEM core compiled to WebAssembly. The JavaScript side copies inputs into memory it gets from `walloc`,
 //! calls one of the exported functions, and reads the results back from the output slots (`out_ptr`, `out_len`).
+pub mod meter;
 pub mod dense;
 pub mod elem3s;
 pub mod element;

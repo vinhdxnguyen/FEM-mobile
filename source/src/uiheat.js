@@ -167,8 +167,9 @@ var FEMHeatUI = (function () {
   function startHere(my, base, q) {
     pending = false;
     var run, t0 = clock();
+    FEMMeter.start('heattime');
     try { run = FEMSX.heatTime(ex(), cfg(), q); } catch (err) { if (window.console) console.error(err); run = { ok: false, msg: 'The run stopped on an unexpected error. Nothing was changed.' }; }
-    if (!run.ok) { X().toast(run.msg || 'The run could not be set up.', 'warn', 7000); return; }
+    if (!run.ok) { FEMMeter.stop('failed'); X().toast(run.msg || 'The run could not be set up.', 'warn', 7000); return; }
     begin(base, q, run, clock() - t0); reach(T, 0);
     X().toast('Running: step 0 of ' + grp(run.steps), '', 600000);
     go(my, 1, clock());
@@ -177,8 +178,8 @@ var FEMHeatUI = (function () {
     var t = T; if (!t || my !== jobNo) return;
     var t0 = clock(), ok, s0 = t.run.step(), i;
     try { ok = t.run.go(cnt); } catch (err) { if (window.console) console.error(err); ok = false; }
-    var dtm = clock() - t0, st = t.run.step(); t.ms += dtm;
-    if (!ok) { X().toast('The run stopped: the solver could not go on from step ' + grp(st) + '.', 'warn', 8000); left(true); return; }
+    var dtm = clock() - t0, st = t.run.step(); t.ms += dtm; FEMMeter.step();
+    if (!ok) { FEMMeter.stop('failed'); X().toast('The run stopped: the solver could not go on from step ' + grp(st) + '.', 'warn', 8000); left(true); return; }
     for (i = s0 + 1; i <= st; i++) reach(t, i);
     if (t.run.done) { finish(my); return; }
     if (clock() - shown > 180) {   // the temperatures as they stand, a few times a second
@@ -233,6 +234,7 @@ var FEMHeatUI = (function () {
   function finish(my) {
     var t = T; if (!t || my !== jobNo) return;
     var st = t.run.state(), i;
+    FEMMeter.stop('done');
     t.done = true; t.frames = Math.max(1, st.frames); t.its = st.iterations; t.bytes = st.bytes;
     for (i = 0; i < t.run.lo.length; i++) if (t.run.lo[i] <= t.run.hi[i]) reach(t, i);
     barState(); $('hPos').value = String(t.frames - 1); showFrame(t.frames - 1, false);
@@ -245,6 +247,7 @@ var FEMHeatUI = (function () {
     if (!T) return;
     var t = T; T = null; jobNo++; stopPlay();
     if (t.job) { try { t.job.stop(); } catch (err1) { /* already over */ } t.job = null; }   // this also ends the worker and gives its memory back
+    if (!t.done) FEMMeter.stop('stopped');
     try { t.run.free(); } catch (err) { /* already gone */ }
     $('heatBar').hidden = true;
     if (!t.done && !keepToast) X().hideToast();

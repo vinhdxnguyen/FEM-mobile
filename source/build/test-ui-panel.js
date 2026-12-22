@@ -23,7 +23,7 @@ function change(t, id, v) { const s = t.doc.getElementById(id); s.value = v; s.d
   /* ---------- 2D ---------- */
   let t = H2.open(); await t.wait(100); layout(t, ['stage', 'cv']);
   const app = t.doc.getElementById('app'), cv = t.doc.getElementById('cv');
-  ok(bar(t) && bar(t).previousElementSibling.id === 'stage' && bar(t).nextElementSibling.id === 'opts', 'the strip sits between the drawing and the controls');
+  ok(bar(t) && bar(t).previousElementSibling.id === 'meter' && bar(t).previousElementSibling.previousElementSibling.id === 'stage' && bar(t).nextElementSibling.id === 'opts', 'the strip sits between the drawing, with the status box under it, and the controls');
   ok(!app.classList.contains('noopts') && bar(t).textContent.trim() === 'Hide controls' && bar(t).getAttribute('aria-expanded') === 'true', 'a first visit shows the controls');
   ok(shown(t, 'opts') && shown(t, 'oDraw') && shown(t, 'tools'), '2D the controls and the tools show');
   t.click('#bOpts'); ok(!shown(t, 'oDraw') && !shown(t, 'tSnap') && shown(t, 'tools') && shown(t, 'bOpts'), '2D while drawing, hidden controls leave only the strip and the tools'); t.click('#bOpts');

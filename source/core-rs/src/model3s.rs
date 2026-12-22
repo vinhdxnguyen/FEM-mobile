@@ -5,6 +5,7 @@ use crate::dense::{chol, jacobi, Lcg};
 use crate::element::{by_kind, Element, ElemOut, Mat};
 use crate::kern::{sub_atx_many, sub_ax_many};
 use crate::mass::MassSym;
+use crate::meter::{ops, span};
 use crate::order::{min_degree, nested_dissection, neighbours, Graph};
 use crate::skyline::{Numbering, Skyline};
 use crate::spchol::SparseChol;
@@ -624,7 +625,7 @@ impl Model3s {
     }
     /// y = M x for all the trial shapes at once (rows of q).
     fn mul_m(&self, st: &ModesState, x: &[f64], y: &mut [f64]) {
-        let (nd, q) = (self.nd(), st.q); st.mass.mul_many(x, y, q, &st.row);
+        let (nd, q) = (self.nd(), st.q); st.mass.mul_many(x, y, q, &st.row); let mut used = 0usize;
         // the parts that are not elements: their own mass tables, straight on the rows of their unknowns
         for p in &self.ext {
             if p.m.is_empty() { continue; }
@@ -635,10 +636,11 @@ impl Model3s {
                     let m = p.m.at(a, b); if m == 0.0 { continue; }
                     let ib = st.row[p.nodes[b / nd] as usize * nd + b % nd]; if ib < 0 { continue; }
                     let (ya, xb) = (&mut y[ia as usize * q..ia as usize * q + q], &x[ib as usize * q..ib as usize * q + q]);
-                    for k in 0..q { ya[k] += m * xb[k]; }
+                    for k in 0..q { ya[k] += m * xb[k]; } used += 1;
                 }
             }
         }
+        ops((2 * q * used) as f64);
     }
     /// One round. Ok(true) when settled or out of rounds; Err on breakdown.
     /// On entry y holds the trial shapes X and z holds M X. The round solves (K + shift M) Y = M X for all shapes in one pass,
@@ -650,6 +652,7 @@ impl Model3s {
         let (nr, q) = (st.nr, st.q);
         let sprung = self.ext.iter().any(|x| x.nodes.len() == 1 && x.k.some());   // a body on springs to the ground
         let mut y = std::mem::take(&mut st.y); let mut z = std::mem::take(&mut st.z);
+        let busy = span(); ops((8 * nr * q * q + 3 * q * q * q) as f64);   // the two small matrices, the turned shapes and the small problem; the solves and the mass count themselves
         y.copy_from_slice(&z);
         match &st.fac { Factored::Sky(num, val) => Skyline::backsolve_many(val, num, &mut y, q), Factored::Sparse(sc) => sc.solve_many(&mut y, q) }
         let mut kr = vec![0.0; q * q]; let mut mr = vec![0.0; q * q];
@@ -687,7 +690,7 @@ impl Model3s {
             let m = SLICE.min(nr - r); let at = r * q..(r + m) * q; let t = &mut t[..m * q];
             for a in [&mut y, &mut z] { t.fill(0.0); sub_ax_many(t, &a[at.clone()], m, q, &qm, q); a[at.clone()].copy_from_slice(t); }
         }
-        st.y = y; st.z = z;
+        st.y = y; st.z = z; drop(busy);
         st.mu = ord.iter().map(|&o| if live(wv[o]) { 1.0 / wv[o] } else { 1e300 }).collect(); st.it += 1;
         if let Some(last) = &st.last {
             let mut worst = 0f64;

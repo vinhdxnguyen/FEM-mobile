@@ -2,6 +2,7 @@
 //! movements (the same in x, y and z), and where shells meet a symmetric 3 x 3 block for the turns (no mass on the turn about the
 //! element normal). The parts that are not elements bring their own small tables and are not in here.
 use crate::kern::give;
+use crate::meter::ops;
 use crate::order::Graph;
 
 pub struct MassSym {
@@ -10,6 +11,8 @@ pub struct MassSym {
     order: Vec<u32>, ptr: Vec<u32>, col: Vec<u32>, mt: Vec<f64>,
     /// where the block of the turns of an entry starts in `mr` (xx xy xz yy yz zz); empty when every entry has one
     at: Vec<u32>, mr: Vec<f64>,
+    /// operations of one product with a vector
+    work: f64,
 }
 const NONE: u32 = u32::MAX;
 
@@ -24,7 +27,10 @@ impl MassSym {
         }
         let n = col.len(); let mut at = Vec::new(); let mut nr = if nd == 6 { n } else { 0 };
         if let (6, Some(t)) = (nd, turns) { nr = 0; at = vec![NONE; n]; for k in 0..nn { if t[order[k] as usize] == 0 { continue; } for p in ptr[k] as usize..ptr[k + 1] as usize { if t[col[p] as usize] != 0 { at[p] = nr as u32; nr += 1; } } } }
-        MassSym { nn, nd, order, ptr, col, mt: vec![0.0; n], at, mr: vec![0.0; nr * 6] }
+        // an entry off the diagonal works both ways: 6 operations for the movements and 18 for the turns each time
+        let own = if nr == 0 { 0 } else if at.is_empty() { nn } else { (0..nn).filter(|&k| at[ptr[k] as usize] != NONE).count() };
+        let work = (6 * (2 * n - nn) + 18 * (2 * nr - own) + nn * nd) as f64;
+        MassSym { nn, nd, order, ptr, col, mt: vec![0.0; n], at, mr: vec![0.0; nr * 6], work }
     }
     #[inline] fn turn(&self, p: usize) -> Option<&[f64]> { if self.mr.is_empty() { return None; } let k = if self.at.is_empty() { p } else if self.at[p] == NONE { return None; } else { self.at[p] as usize }; Some(&self.mr[6 * k..6 * k + 6]) }
     /// Every row's place by node, for `add`.
@@ -56,7 +62,7 @@ impl MassSym {
 
     /// y = M x over all unknowns; rows of held unknowns give zero.
     pub fn mul(&self, x: &[f64], y: &mut [f64], fix: &[u8]) {
-        let nd = self.nd; for v in y.iter_mut() { *v = 0.0; }
+        let nd = self.nd; for v in y.iter_mut() { *v = 0.0; } ops(self.work);
         for k in 0..self.nn {
             let i = self.order[k] as usize * nd; let (s, e) = (self.ptr[k] as usize, self.ptr[k + 1] as usize); let mut acc = [0.0f64; 6]; let mut xi = [0.0f64; 6]; xi[..nd].copy_from_slice(&x[i..i + nd]);
             for p in s..e {
@@ -74,7 +80,7 @@ impl MassSym {
     }
     /// The same for q vectors at once, kept row by row: row[u] is the row of unknown u (-1 when held), q numbers long.
     pub fn mul_many(&self, x: &[f64], y: &mut [f64], q: usize, row: &[i32]) {
-        let nd = self.nd; for v in y.iter_mut() { *v = 0.0; }
+        let nd = self.nd; for v in y.iter_mut() { *v = 0.0; } ops(self.work * q as f64);
         let mut xi = vec![0.0; nd * q]; let mut yi = vec![0.0; nd * q]; let mut xj = vec![0.0; 3 * q]; let mut yj = vec![0.0; 3 * q];
         for k in 0..self.nn {
             let i = self.order[k] as usize * nd; let (s, e) = (self.ptr[k] as usize, self.ptr[k + 1] as usize);

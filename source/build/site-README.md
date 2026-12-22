@@ -53,6 +53,8 @@ To remove many loads and supports at once, choose **Box** on the Erase row and d
 
 Undo, redo, three examples and the material settings are in the top bar and the menu.
 
+**The status box** is the small box under the picture, on every screen. Its first line gives the time of the last run, the most memory the solver took and the speed of its arithmetic; they move while a run goes. Its second line is the mesh the next solve works on: shells, beams and solid cells, nodes and unknowns, there before the first solve and up to date with every change of the mesh, the parts, the supports or the sketch. Tap the box to hide it and give its room to the picture; the small button at the right end of **Hide controls** brings it back, and so does the switch in the menu. The app remembers the choice. The menu says what each figure covers.
+
 ## The 3D floater
 
 The app also holds a ready-made 3D model: a coarse beam model of the UMaine VolturnUS-S semi-submersible, the reference floater for the IEA 15 MW wind turbine. Tap **3D** in the top bar, or open the link with `#floater` at its end. **2D sketch** goes back to the sketch, which is kept as it was.
