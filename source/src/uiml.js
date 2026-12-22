@@ -8,7 +8,7 @@ var FEMMLUI = (function () {
   'use strict';
   if (typeof document === 'undefined') return null;
   var ID = 'mlplate', FILE = 'ml-plate.json', REST = 350;   // REST: ms after the last move of the slider that the solver checks
-  var WHO = { ml: 'Predicted by the trained model', fe: 'Worked out by the solver', diff: 'Model less solver' };
+  var WHO = { ml: 'Predicted by the trained model', fe: 'Worked out by the solver', diff: 'Error: model \u2212 solver' };
   var state = '', now = { sig: '' }, timer = 0, key = 'x', own = false;   // state of the model file: '' not asked for, 'wait', 'here', 'none'; now: the answers for the plate as it is set
   function $(id) { return document.getElementById(id); }
   function K() { return window.FEMSketchS; }
