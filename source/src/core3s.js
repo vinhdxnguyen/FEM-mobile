@@ -78,6 +78,23 @@ var FEMS = (function () {
      model: { kind: 'shell' | 'solid', X: Float64Array(3*nn), conn: Int32Array(nen*ne), mat: [{E, nu, rho, t}], emat: Uint8Array(ne) }
      A shell node has six unknowns (three movements, three rotations), a brick node three. The core keeps a copy of the
      last model it was given; it is made again whenever the nodes, elements or materials change. */
+  /* Layered shells: model.lam = { of: for each element 0, or the number of its laminate counted from 1, n, sets: twenty numbers for each
+     laminate (its stiffness, mass and the way its layers run, as core-rs/src/lam3s.rs reads them), rec: 54 numbers for each, that turn the forces and
+     moments of the shell into the stresses of three of its layers, t: its thickness, serial: counted up when any of it changes }. The material that emat names for
+     such an element is only the entry it is listed under. The core gets one material for each laminate, behind those of the model. */
+  function lamMats(model, mats) { var L = model.lam; for (var i = 0; i < L.n; i++) mats.push(L.sets[20 * i] / L.t[i], 0.3, L.t[i], L.sets[20 * i + 14] / L.t[i]); }
+  function lamEmat(model, first) { var L = model.lam, n = L.of.length, out = new Uint32Array(n); for (var e = 0; e < n; e++) out[e] = L.of[e] ? first + L.of[e] - 1 : model.emat ? model.emat[e] : 0; return out; }
+  /* The stresses of three layers of the layered element e from its forces and moments v (six, in the element's axes, from place o on): nine numbers into `out` from
+     place p on, xx yy xy in the element's axes for the outer skin, the layer in the middle and the inner skin. R: the element's axes. */
+  function layerStress(model, e, v, o, R, out, p) {
+    var L = model.lam, i = L.of[e] - 1, d = 20 * i + 16, S = L.sets, r = 54 * i, q = L.rec, c = S[d] * R[0] + S[d + 1] * R[1] + S[d + 2] * R[2], s = S[d] * R[3] + S[d + 1] * R[4] + S[d + 2] * R[5], h = Math.hypot(c, s), f = [], k, j;
+    if (h > 1e-9) { c /= h; s /= h; } else { c = 1; s = 0; }
+    for (k = 0; k < 6; k += 3) { var x = v[o + k], y = v[o + k + 1], t = v[o + k + 2]; f.push(c * c * x + s * s * y + 2 * c * s * t, s * s * x + c * c * y - 2 * c * s * t, c * s * (y - x) + (c * c - s * s) * t); }
+    for (k = 0; k < 3; k++) {
+      var w = [0, 0, 0]; for (j = 0; j < 6; j++) { w[0] += q[r + 18 * k + j] * f[j]; w[1] += q[r + 18 * k + 6 + j] * f[j]; w[2] += q[r + 18 * k + 12 + j] * f[j]; }
+      out[p + 3 * k] = c * c * w[0] + s * s * w[1] - 2 * c * s * w[2]; out[p + 3 * k + 1] = s * s * w[0] + c * c * w[1] + 2 * c * s * w[2]; out[p + 3 * k + 2] = c * s * (w[0] - w[1]) + (c * c - s * s) * w[2];
+    }
+  }
   function dims(model) { var nen = model.kind === 'shell' ? 4 : 8; return { nen: nen, nd: model.kind === 'shell' || model.kind === 'joined' ? 6 : 3, nn: model.X.length / 3, ne: model.conn.length / nen }; }
   /* Shells and bricks in one model (kind 'joined'): every row of conn has eight nodes. A brick fills its row; a shell has its four nodes
      twice. The material tells them apart: a shell's has a thickness, a brick's has none. Every node has six unknowns, as in a shell
@@ -177,21 +194,26 @@ var FEMS = (function () {
     for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
     for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
     if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
-    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashText(model.lines) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashText(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '');
+    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashText(model.lines) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashText(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '') + (model.lam ? '|y' + model.lam.n + ',' + hashText([{ of: model.lam.of, sets: model.lam.sets }]) : '');
   }
   function makeModel(model) {
     var D = dims(model), mats = [], h;
-    model.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), model.kind === 'joined' ? Number(m.t) || 0 : Number(m.t), Number(m.rho)); });
+    model.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), model.kind === 'solid' ? Number(m.t) : Number(m.t) || 0, Number(m.rho)); });
+    var lam = model.kind === 'shell' && model.lam ? model.lam : null, first = 0;
     if (nSolids(model)) {   // shells with bricks beside them: one joined model for the core, the shells first
       var nb = nSolids(model), sc = model.solids.conn, c8 = new Uint32Array(8 * (D.ne + nb)), em = new Uint32Array(D.ne + nb), e, k;
       for (e = 0; e < D.ne; e++) { for (k = 0; k < 8; k++) c8[8 * e + k] = model.conn[4 * e + (k & 3)]; em[e] = model.emat ? model.emat[e] : 0; }
+      if (lam) { first = model.mat.length + model.solids.mat.length; em.set(lamEmat(model, first)); }
       for (e = 0; e < nb; e++) { for (k = 0; k < 8; k++) c8[8 * (D.ne + e) + k] = sc[8 * e + k]; em[D.ne + e] = model.mat.length + (model.solids.emat ? model.solids.emat[e] : 0); }
       model.solids.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), 0, Number(m.rho)); });
+      if (lam) lamMats(model, mats);
       h = W.x.m3s_new(2, D.nn, D.ne + nb, W.put(model.X, 'f64'), W.put(c8, 'u32'), W.put(em, 'u32'), mats.length / 4, W.put(mats, 'f64'), model.kd === undefined ? KD : Number(model.kd));
     } else {
-      var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
-      h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : 1, D.nn, D.ne, px, pc, pe, model.mat.length, pm, model.kd === undefined ? KD : Number(model.kd));
+      if (lam) { first = model.mat.length; lamMats(model, mats); }
+      var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = lam ? W.put(lamEmat(model, first), 'u32') : model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
+      h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : 1, D.nn, D.ne, px, pc, pe, mats.length / 4, pm, model.kd === undefined ? KD : Number(model.kd));
     }
+    if (lam) W.x.m3s_lam(h, first, lam.n, W.put(lam.sets, 'f64'));
     W.done();
     var n = nLines(model);
     if (n) {   // a few hundred at a time, so that the stiffnesses of all of them are never held twice
@@ -295,7 +317,7 @@ var FEMS = (function () {
   /* The stiffness the stiff links are measured against: the stiffest of the walls, beams, rods and springs of the model. */
   function linkRef(model) {
     var r = 0, i, X = model.X;
-    if (model.conn.length && model.kind === 'shell') model.mat.forEach(function (m) { r = Math.max(r, Number(m.E) * Number(m.t)); });
+    if (model.conn.length && model.kind === 'shell') model.mat.forEach(function (m) { if (m.t > 0) r = Math.max(r, Number(m.E) * Number(m.t)); });
     if (model.conn.length && model.kind === 'joined') {   // a shell counts as E t, a brick as E times the length of its first edge
       var c = model.conn, ne = c.length / 8;
       for (i = 0; i < ne; i++) {
@@ -850,7 +872,7 @@ var FEMS = (function () {
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
     shellAreas: shellAreas,
-    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, lamEmat: lamEmat, layerStress: layerStress, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

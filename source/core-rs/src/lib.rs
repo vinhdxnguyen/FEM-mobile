@@ -7,6 +7,7 @@ pub mod order;
 pub mod skyline;
 pub mod bcsr;
 pub mod kern;
+pub mod lam3s;
 pub mod spchol;
 pub mod amg;
 pub mod mass;

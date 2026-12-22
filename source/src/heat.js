@@ -5,6 +5,7 @@
 
    hc, the heat side of a model:
      mats   four numbers per material: conductivity k (W/m K), density x specific heat (J/m3 K), thickness (m, shells), heat made inside (W/m3)
+     emat   the material of every element, where it is not the model's own (layered plates have one for each laminate)
      fix    Uint8Array(nn): 1 where the temperature is held;  Td  Float64Array(nn): the held temperatures
      pn     Uint32Array(4 per piece): the nodes of each piece of surface where heat crosses (two used for a shell edge)
      pv     Float64Array(4 per piece): nodes used (2 or 4), film coefficient h (W/m2 K), heat in per area h*Tfluid + q (W/m2), width (m, edges) */
@@ -29,8 +30,8 @@ var FEMHeat = (function () {
   function lined(model) { return FS.hasParts(model) ? { ok: false, error: 'lines', msg: FS.MSG.lines } : model.kind === 'joined' ? { ok: false, error: 'joined', msg: FS.MSG.joined } : null; }
   /* the core's copy of the heat model; free it with W.x.ht_free */
   function make(model, hc, mats, pv) {
-    var D = FS.dims(model), m = mats || hc.mats;
-    var h = W.x.ht_new(model.kind === 'shell' ? 0 : 1, D.nn, D.ne, W.put(model.X, 'f64'), W.put(model.conn, 'u32'), model.emat ? W.put(model.emat, 'u32') : 0, m.length / 4, W.put(m, 'f64'));
+    var D = FS.dims(model), m = mats || hc.mats, em = hc.emat || model.emat;
+    var h = W.x.ht_new(model.kind === 'shell' ? 0 : 1, D.nn, D.ne, W.put(model.X, 'f64'), W.put(model.conn, 'u32'), em ? W.put(em, 'u32') : 0, m.length / 4, W.put(m, 'f64'));
     W.done();
     var np = hc.pn ? hc.pn.length / 4 : 0, dropped = 0;
     if (np) { dropped = W.x.ht_surf(h, np, W.put(hc.pn, 'u32'), W.put(pv || hc.pv, 'f64')); W.done(); }

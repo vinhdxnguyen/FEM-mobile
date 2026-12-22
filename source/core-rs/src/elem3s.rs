@@ -86,6 +86,8 @@ fn tie(xi: f64, et: f64, which: usize, x: &[f64; 4], y: &[f64; 4]) -> [f64; 24] 
     for i in 0..4 { r[6 * i + 2] = d[i]; r[6 * i + 4] = s.n[i] * jx; r[6 * i + 3] = -s.n[i] * jy; }
     r
 }
+/// The four rows that carry the shear across the thickness from the middles of the sides (MITC4): along x at the two sides y = 1 and y = -1, along y at x = -1 and x = 1.
+pub fn shell_ties(x: &[f64; 4], y: &[f64; 4]) -> [[f64; 24]; 4] { [tie(0.0, 1.0, 0, x, y), tie(0.0, -1.0, 0, x, y), tie(-1.0, 0.0, 1, x, y), tie(1.0, 0.0, 1, x, y)] }
 pub struct ShellD { pub dm: [f64; 9], pub db: [f64; 9], pub ks: f64, pub g: f64 }
 pub fn shell_d(e: f64, nu: f64, t: f64) -> ShellD {
     let cm = e * t / (1.0 - nu * nu); let cb = cm * t * t / 12.0; let g = e / (2.0 * (1.0 + nu));

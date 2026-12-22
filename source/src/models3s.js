@@ -7,6 +7,7 @@ var FEMSX = (function (F, H) {
   var STEEL = { E: 210e9, nu: 0.3, rho: 7850 };
   var QUAD = typeof process === 'undefined' || !process.env || process.env.FEMS_LINEAR !== '1';
   var B3 = typeof FEM3 !== 'undefined' ? FEM3 : require('./core3d.js');   // sections of beams
+  var WIN = typeof WINDIN !== 'undefined' ? WINDIN : require('./inwind3s.js');   // the insides of the blades, the hub and the tower
 
   /* ---------- mesh building ---------- */
   function Mesh(kind) { this.kind = kind; this.P = []; this.conn = []; this.emat = []; this.blocks = []; this.key = new Map(); }
@@ -380,7 +381,11 @@ var FEMSX = (function (F, H) {
     var web = M.sheet(names[2], lin(nw), R, function (s, r) { var a = bladePt(r, B.web, false, pf), b = bladePt(r, B.web, true, pf); return to([a[0], a[1] + (b[1] - a[1]) * s, a[2] + (b[2] - a[2]) * s]); }, 1);
     return { up: up, lo: lo, web: web, n: n, nL: nL, nw: nw, xs: xs };
   }
-  add('blade', 'Turbine blade', 'shell', 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root', function (level) {
+  /* The examples of the turbine's parts come in two kinds: w/ internal, the part of the 15 MW turbine at full size as the wind turbine has it, and plain, a small and simple one.
+     `store` keeps what is set on the one apart from what is set on the other. */
+  var KINDS = function (plain) { return [['inside', 'W/ internal'], ['plain', plain]]; };
+  add('blade', 'Turbine blade', 'shell', 'The 117 m blade of a 15 MW turbine with its spar caps, webs and layers, built in at the root', function (level, opt) {
+    if (opt.blade === 'inside') return layeredBlade(level);
     var B = BLADE, mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS)], M = new Mesh('shell');
     var sh = bladeSheets(M, level, null, ['Upper skin', 'Lower skin', 'Web']), up = sh.up, lo = sh.lo;
     var model = M.done(mats);
@@ -391,6 +396,7 @@ var FEMSX = (function (F, H) {
       surface(model, 'Lower skin', [lo], -1, { loads: ['p'] })];
     var tip = nodesWhere(model, function (x) { return near(x, B.L); });
     return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6],   // a glass-fibre laminate conducts heat poorly
+      sub: 'Hollow blade with a NACA 4418 section, 20 m long, built in at the root',
       def: { sup: { Root: 'fix' }, loads: [{ r: 'Tip', k: 'f', v: 2e3, d: [0, 0, -1] }, { r: 'Lower skin', k: 'p', v: 0 }], g: 0 },
       text: 'A simple blade, not a real one: the same NACA 4418 section from root to tip, the chord narrowing from 2.4 m to 0.8 m, 12 degrees of twist at the root and none at the tip, and one shear web at 30 % of the chord. The check is beam theory with the bending stiffness of each thin-walled section; the shell model moves a little more because its walls also shear and the section can change shape.',
       checks: function (cfg, res) {
@@ -403,12 +409,40 @@ var FEMSX = (function (F, H) {
         }
         return out;
       } };
-  });
+  }, { opts: [{ key: 'blade', label: 'Blade', choices: KINDS('Plates') }] });
+  /* the blade of the wind turbine by itself, along x, its nose toward +y and its suction side up */
+  function layeredBlade(level) {
+    var M = new Mesh('shell'), LC = new WIN.Layup(), L = WIN.DATA.L, mats = WIN.layerMats(), b = WIN.blade(M, level, function (p) { return p; }, [1, 0, 0], 'Blade', 0, LC, 0), model = M.done(mats), rows = WIN.spanRows(level), PUSH = 400e3;
+    model.lam = LC.done(model.conn.length / 4, mats);
+    var regions = [
+      edge(model, 'Root', function (x) { return near(x, 0); }, { sup: [S_FIX, S_PIN] }),
+      edge(model, 'Tip', function (x) { return near(x, L); }, { loads: ['f'] }),
+      surface(model, 'Upper skin', b.blocks.slice(5, 10), -1, { loads: ['p', 'f'] }),
+      surface(model, 'Lower skin', b.wind, -1, { loads: ['p', 'f'] })];
+    var j9 = nearestIx(rows, 0.9), at90 = nodesWhere(model, function (x) { return near(x, rows[j9] * L); }), cap = b.blocks[7], jc = nearestIx(rows, 0.35), rc = (rows[jc] + rows[jc + 1]) / 2;
+    function mean(res, set) { var s = 0; set.forEach(function (i) { s += res.U[i * 6 + 2]; }); return s / set.length; }
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], store: 'blade w/ internal', sync: function (cfg) { LC.set(cfg.mats); },
+      def: { sup: { Root: 'fix' }, loads: [{ r: 'Lower skin', k: 'f', v: PUSH, d: [0, 0, 1] }, { r: 'Tip', k: 'f', v: 0, d: [0, 0, 1] }], g: 0 },
+      text: 'The blade of the IEA 15 MW reference turbine: ' + BLADETEXT + '. ' + LAYERTEXT + ' It weighs ' + (Math.round(WIN.bladeMass(mats) / 100) / 10) + ' t; the published blade weighs 65.3 t, and its first frequencies are 0.555 Hz and 0.642 Hz. The push of 400 kN, about half the pull of the wind on a blade at rated power, is spread evenly over the lower skin, the side the wind meets. The check is beam theory with the stiffness of every section from the same outline and layers. A push on the tip alone is compared at 90 % of the length, because the thin open end of the blade gives way under a force put on it.',
+      checks: function (cfg, res) {
+        var out = [], live = cfg.loads.filter(function (l) { return l.v !== 0; }), f = live[0], even;
+        if ((cfg.sup.Root || 'free') !== 'fix' || cfg.g || placed(cfg) || live.length !== 1 || f.k !== 'f' || (f.r !== 'Tip' && f.r !== 'Lower skin') || f.d[0] !== 0 || f.d[1] !== 0) return out;
+        even = f.r !== 'Tip'; var F1 = f.v * f.d[2], sg = f.d[2];
+        if (even) out.push({ label: sg > 0 ? 'Rise of the tip' : 'Drop of the tip', fe: sg * mean(res, regions[1].nodes), ref: WIN.move(f.v, cfg.mats, 1, true), unit: 'mm' });
+        else out.push({ label: (sg > 0 ? 'Rise' : 'Drop') + ' of the blade at 90 % of its length', fe: sg * mean(res, at90), ref: WIN.move(f.v, cfg.mats, rows[j9]), unit: 'mm' });
+        /* the middle of the upper cap: the stress along the blade in its carbon, the mean over the row of elements there */
+        var S9 = res.rec.layers[cap.index], ni = cap.dim[0], s = 0; for (var e = jc * ni; e < (jc + 1) * ni; e++) for (var k = 0; k < 4; k++) s += S9[(4 * e + k) * 9 + 4] / (4 * ni);
+        out.push({ label: 'Stress in the carbon of the upper spar cap, ' + Math.round(rc * L) + ' m out', fe: s, ref: WIN.capStress(F1, cfg.mats, rc, even), unit: 'MPa' });
+        return out;
+      },
+      modeChecks: function (cfg) { return (cfg.sup.Root || 'free') === 'fix' && !(cfg.psup && cfg.psup.length) ? WIN.bladeModes(cfg.mats, 4, F) : null; } };
+  }
 
   /* A tower with a nacelle: the lower part in shell elements, the upper part as beams with the same tube section,
      tied to the top ring of the shell part by a joint, and the nacelle as a mass on the top node. */
   var TOWER = { H: 40, split: 12, D: 2.4, t: 0.024, mass: 30e3, push: 50e3 };
-  add('tower', 'Tower with nacelle', 'shell', 'Steel tube, 40 m: meshed below, a beam above, a 30 t nacelle on top', function (level) {
+  add('tower', 'Tower with nacelle', 'shell', 'The 129.6 m tower of a 15 MW turbine with its flanges and platforms, and the mass of nacelle and rotor on top', function (level, opt) {
+    if (opt.tower === 'inside') return builtTower(level);
     var T = TOWER, nc = [16, 24, 32][level], nz = [8, 14, 20][level], nb = [4, 8, 12][level], r = (T.D - T.t) / 2;
     var mats = [Object.assign({ name: 'Lower wall', t: T.t }, STEEL), Object.assign({ name: 'Upper tube', t: T.t }, STEEL)], M = new Mesh('shell');
     var b = M.sheet('Lower wall', lin(nc), lin(nz), function (s, t) { return [r * Math.cos(2 * PI * s), r * Math.sin(2 * PI * s), T.split * t]; }, 0, { wrap: true }), model = M.done(mats);
@@ -432,6 +466,7 @@ var FEMSX = (function (F, H) {
       return [p.v, [p.d[0] / dl, p.d[1] / dl, 0]];
     }
     return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, facets: nc, sync: sync, joint: jt, top: top, foot: foot,
+      sub: 'Steel tube, 40 m: meshed below, a beam above, a 30 t nacelle on top',
       def: { sup: { Base: 'fix' }, loads: [], g: 0, pts: [{ t: 'n', at: [0, 0, T.H], v: T.push, d: [1, 0, 0] }] },
       text: 'Beam theory for a tube built in at its foot, with shear. The lower 12 m are meshed in shell elements; the upper 28 m are beams, drawn as the tube they stand for. A rigid joint ties the beam to the top ring of the meshed part.',
       checks: function (cfg, res, pick) {
@@ -449,7 +484,44 @@ var FEMSX = (function (F, H) {
         var m = cfg.mats[0], sc = sec(cfg), f = sqrt(3 * m.E * sc.Iy / (T.H * T.H * T.H * (T.mass + 33 / 140 * m.rho * sc.A * T.H))) / (2 * PI);
         return [f, f];   // the first bending mode, once each way: the nacelle on the tower as a spring, with a share of the tower's own mass
       } };
-  });
+  }, { opts: [{ key: 'tower', label: 'Tower', choices: KINDS('Plates and beam') }] });
+  /* the tower of the wind turbine by itself, built in at its foot */
+  function builtTower(level) {
+    var M = new Mesh('shell'), CT = new WIN.Cells(), TW = WIN.tower(M, CT, level, 0, true, 0, 0, 1), H = TURBINE.H, PUSH = 2.457e6, mats = towerMats(), model, KL = { k: 1e3 * WIN.STEEL.E * TURBINE.fit }, vol = 0, wall = CT.blocks[0], inner = 0, i;
+    mats.forEach(function (m) { delete m.part; }); model = M.done(mats);
+    model.solids = { conn: Int32Array.from(CT.conn), mat: [Object.assign({ name: 'Tower' }, WIN.STEEL)] };
+    for (i = wall.ne; i < CT.conn.length / 8; i++) vol += WIN.cellVolume(model.X, CT.conn, i);
+    var top = F.addNode(model, [0, 0, H]); F.joint(model, top, TW.top, KL).lines.forEach(function (q) { model.lines[q].inside = true; });
+    var rungs = WIN.platformBeams(TW.beams, mats[1]); rungs.forEach(function (l) { model.lines.push(l); });
+    model.points = [{ n: top, m: WIN.RNA }];
+    var ring = TW.footRing, base = lineRegion(model, 'Base', ring.concat(ring[0]), { sup: [S_FIX, S_PIN] }); base.nodes = TW.foot;
+    var regions = [base].concat(TW.plates.map(function (b, q) { return surface(model, 'Platform ' + (q + 1), [b], 1, { loads: ['p', 'f'] }); }), TW.joints.map(function (q) { return lineRegion(model, 'Flange ' + q.z + ' m up', q.ring.concat(q.ring[0]), { loads: ['f'] }); }), lineRegion(model, 'Tower top', TW.topRing.concat(TW.topRing[0]), { loads: ['f'] }));
+    /* the mass of the flanges and the platforms, for the check of the frequencies */
+    var area = 0; F.shellAreas(model, Array.from({ length: model.conn.length / 4 }, function (v, e) { return e; })).forEach(function (a) { area += a; });
+    var X = model.X, len = 0; rungs.forEach(function (l) { len += Math.hypot(X[3 * l.a] - X[3 * l.b], X[3 * l.a + 1] - X[3 * l.b + 1], X[3 * l.a + 2] - X[3 * l.b + 2]); });
+    function more(ms) { return vol * ms[0].rho + (area * ms[1].t + len * rungs[0].sec.A) * ms[1].rho; }
+    inner = more(mats);
+    function sync(cfg) { setSolid(model.solids.mat[0], cfg.mats[0]); WIN.platformBeams(TW.beams, cfg.mats[1]).forEach(function (l, q) { rungs[q].E = l.E; rungs[q].nu = l.nu; rungs[q].rho = l.rho; rungs[q].off = l.off; }); }
+    /* the push on the top node, when that is all that loads the tower: its size and its direction */
+    function push(cfg) {
+      if (cfg.g || cfg.loads.some(function (l) { return l.v; }) || (cfg.psup && cfg.psup.length) || !cfg.pts || cfg.pts.length !== 1) return null;
+      var p = cfg.pts[0]; if (p.t !== 'n' || !Array.isArray(p.d) || !(p.v > 0) || abs(p.at[2] - H) > 1e-6 || abs(p.at[0]) + abs(p.at[1]) > 1e-6) return null;
+      var dl = Math.hypot(p.d[0], p.d[1], p.d[2]); return abs(p.d[2]) > 1e-9 * dl ? null : [p.v, [p.d[0] / dl, p.d[1] / dl]];
+    }
+    /* the row of the wall nearest to the middle of the lowest section but one, clear of its flanges and its platform, on the side a push along x bends it toward */
+    var ws = wall.dim[0] + 1, sl = 2 * ws, zs = [], row; for (i = 0; i <= wall.dim[2]; i++) zs.push(X[3 * wall.nodes[i * sl] + 2]); row = nearestIx(zs, 45); var side = [wall.nodes[row * sl], wall.nodes[row * sl + ws]], zr = zs[row], rm = (X[3 * side[0]] + X[3 * side[1]]) / 2;
+    return { model: model, blocks: M.blocks, solidBlocks: CT.blocks, regions: regions, hold: [], mats: mats, sync: sync, top: top, store: 'tower w/ internal',
+      def: { sup: { Base: 'fix' }, loads: [], g: 0, pts: [{ t: 'n', at: [0, 0, H], v: PUSH, d: [1, 0, 0] }] },
+      text: 'The tower of the IEA 15 MW reference turbine, as it stands on that turbine\'s floater, here built in at its foot. ' + TOWERTEXT + ' The wall weighs ' + Math.round(WIN.wallMass(WIN.STEEL.rho) / 1e3).toLocaleString('en-US') + ' t, the flanges and platforms ' + Math.round(inner / 1e3) + ' t; the published tower weighs 1,263 t. On top sits the mass of the nacelle, the hub and the blades, 1,017 t, held by the top flange, and the push of 2,457 kN on it is the published pull of the rotor at rated wind. The check is beam theory for the tube with its published wall, with shear; the flanges stiffen the tube a little.',
+      checks: function (cfg, res) {
+        var ps = push(cfg), out = []; if (!ps || (cfg.sup.Base || 'free') !== 'fix') return out;
+        var P = ps[0], u = ps[1], m = cfg.mats[0], t = WIN.tube(WIN.wallAt(zr));
+        out.push({ label: 'Movement of the tower top', fe: res.U[top * 6] * u[0] + res.U[top * 6 + 1] * u[1], ref: WIN.towerMove(P, m), unit: 'mm' });
+        if (abs(u[0]) > 0.999) out.push({ label: 'Stress along the wall, ' + Math.round(zr) + ' m up on the side pushed toward', fe: abs(res.solid6[6 * side[0] + 2] + res.solid6[6 * side[1] + 2]) / 2, ref: P * (H - zr) * rm / t.I, unit: 'MPa' });
+        return out;
+      },
+      modeChecks: function (cfg) { return (cfg.sup.Base || 'free') === 'fix' && !(cfg.psup && cfg.psup.length) ? WIN.towerModes(cfg.mats[0], WIN.RNA, more(cfg.mats), 2, F) : null; } };
+  }
 
   /* 7. Turbine rotor: three of the blades on a solid hub. The hub is a three-sided block of steel, meshed in solid cells that the
      shell model carries beside its own mesh (model.solids). Each blade ends in a root fitting, a short steel sleeve that widens from the
@@ -458,9 +530,11 @@ var FEMSX = (function (F, H) {
   var ROTOR = { Rh: 0.8, D: 0.8, Lt: 0.8, shift: 0.47 };   // from the axis to a side of the hub, the hub's length along the axis, the length of a root fitting, and how far a blade is moved along its chord to sit in the middle of its side (m)
   /* The mesh of a rotor, put into M: three blades, their root fittings (material 2) and the cells of the hub.
      G.sL and G.sc scale the span of a blade and its section; the hub and the fittings grow with the section. G.o is the middle of the hub.
-     G.pf: the shape of the blades (IEA15), if not the plain one; G.hub: { Rh, D, Lt } in metres, if the hub is not the one that grows with the section. */
+     G.pf: the shape of the blades (IEA15), if not the plain one; G.hub: { Rh, D, Lt } in metres, if the hub is not the one that grows with the section.
+     G.lay: the layers of the blades w/ internal (WIN.Layup), whose materials come first in the model, or none for plain ones. G.cast: the cells (WIN.Cells) that take
+     the cast hub w/ internal, or none for the block; G.iron and G.steel number the materials of its cells. G.fit: the number of the root fittings' material (2). */
   function rotorMesh(M, level, G) {
-    var B = BLADE, Q = ROTOR, sL = G.sL, sc = G.sc, O = G.o, pf = G.pf, Hb = G.hub, Rh = Hb ? Hb.Rh : Q.Rh * sc, D = Hb ? Hb.D : Q.D * sc, Lt = Hb ? Hb.Lt : Q.Lt * sc, shift = pf ? 0 : Q.shift * sc, Wd = 2 * sqrt(3) * Rh, n = BLADE_N[level], q = [2, 4, 6][level], m = n - q, nc = [2, 3, 4][level], h = m / 2;
+    var B = BLADE, Q = ROTOR, sL = G.sL, sc = G.sc, O = G.o, pf = G.pf, Hb = G.hub, Rh = Hb ? Hb.Rh : Q.Rh * sc, D = Hb ? Hb.D : Q.D * sc, Lt = Hb ? Hb.Lt : Q.Lt * sc, shift = pf ? 0 : Q.shift * sc, Wd = 2 * sqrt(3) * Rh, n = G.lay ? WIN.around(level) / 2 : BLADE_N[level], q = [2, 4, 6][level], m = n - q, nc = [2, 3, 4][level], h = m / 2;
     function ang(k) { return 2 * PI * k / 3; }
     /* a point given by its distance from the axis, its place along the side (u) and along the axis (v), on the side of blade k */
     function at(k, rad, u, v) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return [rad * sn + u * c + O[0], v + O[1], rad * c - u * sn + O[2]]; }
@@ -476,12 +550,27 @@ var FEMSX = (function (F, H) {
       if (i <= hq + m) { j = i - hq; return [-Wd / 2 + Wd * j / m, -D / 2]; }
       j = i - hq - m; return [Wd / 2, -D / 2 + D * j / q];
     }
-    var winds = [], k, xs = null;
-    for (k = 0; k < 3; k++) {
-      var sh = bladeSheets(M, level, put(k), ['Blade ' + (k + 1) + ' upper skin', 'Blade ' + (k + 1) + ' lower skin', 'Blade ' + (k + 1) + ' web'], pf);
-      winds.push(sh.lo); xs = sh.xs;
+    var winds = [], k, xs = null, ends = [], tips = [], sides = [];
+    /* a blade w/ internal looks with its nose the way the rotor turns, clockwise seen from the wind, and its walk round the root starts at the tail too, on the
+       other side of the hub and round the other way across it: half a turn on */
+    if (G.lay) {
+      sc = 1; shift = 0;
+      for (k = 0; k < 3; k++) (function (k) {
+        var f = ang(k), b = WIN.blade(M, level, function (p) { return at(k, Rh + Lt + p[0], p[1], p[2]); }, [Math.sin(f), 0, Math.cos(f)], 'Blade ' + (k + 1), 0, G.lay, k);
+        winds.push(b.wind); sides.push(b.blocks.slice(0, 10)); ends.push(b.root); tips.push(b.tip);
+      })(k);
+    } else for (k = 0; k < 3; k++) {
+      var sh = bladeSheets(M, level, put(k), ['Blade ' + (k + 1) + ' upper skin', 'Blade ' + (k + 1) + ' lower skin', 'Blade ' + (k + 1) + ' web'], pf), nl = BLADE_NL[level], e1 = [], e2 = [], u;
+      winds.push([sh.lo]); xs = sh.xs;
+      for (u = 0; u < 2 * n; u++) { e1.push(u <= n ? sh.up.nodes[u] : sh.lo.nodes[u - n]); e2.push(u <= n ? sh.up.nodes[nl * (n + 1) + u] : sh.lo.nodes[nl * (n + 1) + u - n]); }
+      ends.push(e1); tips.push(e2);
     }
-    function root(i) { return i <= n ? bladePt(0, xs[i], true, pf) : bladePt(0, xs[2 * n - i], false, pf); }
+    /* how far a point lies out along blade k, measured from the axis */
+    function along(k) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return function (x, z) { return (x - O[0]) * sn + (z - O[2]) * c; }; }
+    var R = { level: level, n: n, q: q, Rh: Rh, D: D, Lt: Lt, o: O, tipR: Rh + Lt + B.L * sL, winds: winds, sides: sides, ends: ends, tips: tips, rads: [along(0), along(1), along(2)] };
+    if (G.cast) { R.cast = WIN.hub(M, G.cast, level, O, ends, G.iron, G.steel); return R; }
+    function root(i) { if (G.lay) { var g = ends[0][i], P = M.P; return [0, P[3 * g] - O[0], P[3 * g + 1] - O[1]]; } return i <= n ? bladePt(0, xs[i], true, pf) : bladePt(0, xs[2 * n - i], false, pf); }
+    if (G.lay) { var rim0 = rim; rim = function (i) { var e = rim0(i); return [-e[0], -e[1]]; }; }
     /* the twist turns the root's outline against the drum, so the walk round the side starts where the two line up best */
     var turn = 0, best = Infinity, o, i;
     for (o = -q; o <= q; o++) {
@@ -492,10 +581,11 @@ var FEMSX = (function (F, H) {
     function fitting(k) {
       return function (s, r) {
         var i = Math.round(s * 2 * n) % (2 * n), p = root(i), e = rim(((i + turn) % (2 * n) + 2 * n) % (2 * n)), u1 = p[1] * sc - shift, v1 = p[2] * sc;
+        if (r === 1 && G.lay) { var g = ends[k][i]; return [M.P[3 * g], M.P[3 * g + 1], M.P[3 * g + 2]]; }
         return r === 1 ? put(k)(p) : at(k, Rh + Lt * r, e[0] + (u1 - e[0]) * r, e[1] + (v1 - e[1]) * r);
       };
     }
-    var fits = []; for (k = 0; k < 3; k++) fits.push(M.sheet('Root fitting ' + (k + 1), lin(2 * n), lin(nc), fitting(k), 2));
+    var fits = []; for (k = 0; k < 3; k++) fits.push(M.sheet('Root fitting ' + (k + 1), lin(2 * n), lin(nc), fitting(k), G.fit === undefined ? 2 : G.fit));
     /* the hub: a three-sided block cut into three four-sided parts that meet on the axis, q cells long. Its nodes round each side
        are the nodes of that side's fitting. */
     function part(k) {
@@ -510,9 +600,7 @@ var FEMSX = (function (F, H) {
       for (t = 0; t < q; t++) for (j = 0; j < h; j++) for (i = 0; i < h; i++) { a = t * sl + j * w + i; sconn.push(nodes[a], nodes[a + 1], nodes[a + w + 1], nodes[a + w], nodes[a + sl], nodes[a + sl + 1], nodes[a + sl + w + 1], nodes[a + sl + w]); }
       sblocks.push({ name: 'Hub', dim: [h, h, q], e0: e0, ne: h * h * q, nodes: nodes });
     }
-    /* how far a point lies out along blade k, measured from the axis */
-    function along(k) { var f = ang(k), c = Math.cos(f), sn = Math.sin(f); return function (x, z) { return (x - O[0]) * sn + (z - O[2]) * c; }; }
-    return { n: n, q: q, Rh: Rh, D: D, Lt: Lt, o: O, tipR: Rh + Lt + B.L * sL, winds: winds, fits: fits, sconn: sconn, sblocks: sblocks, rads: [along(0), along(1), along(2)] };
+    R.fits = fits; R.sconn = sconn; R.sblocks = sblocks; return R;
   }
   /* The rims of the three fittings, each node once: the nodes a seam ties to the cells of the hub. The rim on one face of the hub is
      left out (side -1: the face toward -y, +1: toward +y), the face that is held or joined as a whole. */
@@ -521,7 +609,8 @@ var FEMSX = (function (F, H) {
     R.fits.forEach(function (fb) { for (var u = 0; u <= 2 * R.n; u++) if (side * (y - M.P[3 * fb.nodes[u] + 1]) > 1e-9) set.add(fb.nodes[u]); });
     return Array.from(set);
   }
-  add('rotor', 'Turbine rotor', 'shell', 'Three NACA 4418 blades on a solid steel hub, held at the back of the hub', function (level) {
+  add('rotor', 'Turbine rotor', 'shell', 'Three 117 m blades with their layers on a cast hub, held where the shaft is bolted on', function (level, opt) {
+    if (opt.rotor === 'inside') return builtRotor(level);
     var B = BLADE, M = new Mesh('shell'), R = rotorMesh(M, level, { sL: 1, sc: 1, o: [0, 0, 0] }), Rh = R.Rh, D = R.D, rads = R.rads, k;
     var mats = [Object.assign({ name: 'Skin', t: 0.012 }, GLASS), Object.assign({ name: 'Web', t: 0.012 }, GLASS), Object.assign({ name: 'Root fitting', t: 0.04 }, STEEL)];
     var model = M.done(mats);
@@ -536,9 +625,10 @@ var FEMSX = (function (F, H) {
       regions.push(edge(model, 'Tip ' + (k + 1), isTip, { loads: ['f'] }));
       tips = tips.concat(nodesWhere(model, isTip));
     })(k);
-    for (k = 0; k < 3; k++) regions.push(surface(model, 'Blade ' + (k + 1), [R.winds[k]], -1, { loads: ['p'] }));
+    for (k = 0; k < 3; k++) regions.push(surface(model, 'Blade ' + (k + 1), R.winds[k], -1, { loads: ['p'] }));
     var push = [0, 1, 2].map(function (j) { return { r: 'Tip ' + (j + 1), k: 'f', v: 2e3, d: [0, 1, 0] }; }), wind = [0, 1, 2].map(function (j) { return { r: 'Blade ' + (j + 1), k: 'p', v: 0 }; });
     return { model: model, blocks: M.blocks, solidBlocks: R.sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6],
+      sub: 'Three NACA 4418 blades on a solid steel hub, held at the back of the hub',
       def: { sup: { 'Hub back': 'fix' }, loads: push.concat(wind), g: 0 },
       text: 'Three of the blades from the Turbine blade example, 120 degrees apart, on a solid steel hub, a three-sided block meshed in solid cells. Each blade sits on a short root fitting of 40 mm steel plate that widens to one side of the hub and is tied to the cells under its rim. The whole back of the hub is held. The rotor turns about y and the wind blows along y; the faces named Blade 1 to 3 are the sides the wind meets. It is a simple rotor, not a real one: a real hub is a rounded casting and a real blade ends in a round root. The check is beam theory for one blade on a root that does not give; fitting and hub do give a little, so the tips move slightly more.',
       checks: function (cfg, res) {
@@ -550,7 +640,35 @@ var FEMSX = (function (F, H) {
         out.push({ label: 'Movement of the blade tips', fe: mv / tips.length, ref: bladeBeam(fs[0].v, cfg.mats[0], cfg.mats[1]), unit: 'mm' });
         return out;
       } };
-  });
+  }, { opts: [{ key: 'rotor', label: 'Rotor', choices: KINDS('Plates and block') }] });
+  /* the rotor of the wind turbine by itself, held at the back of the main flange of its hub */
+  function builtRotor(level) {
+    var T = TURBINE, M = new Mesh('shell'), LC = new WIN.Layup(), CH = new WIN.Cells(), R = rotorMesh(M, level, { sL: T.sL, sc: T.sc, o: [0, 0, 0], pf: IEA15, hub: T.hub, lay: LC, cast: CH, iron: 0, steel: 1 }), mats = layerMats().concat(castMats()), model = M.done(mats), rads = R.rads, PUSH = 400e3, k;
+    model.lam = LC.done(model.conn.length / 4, mats);
+    model.solids = { conn: Int32Array.from(CH.conn), emat: Uint8Array.from(CH.mat), mat: [Object.assign({ name: 'Hub' }, WIN.IRON), Object.assign({ name: 'Pitch bearings' }, WIN.BEARING)] };
+    var seams = F.seam(model, R.ends[0].concat(R.ends[1], R.ends[2]), { k: 1e3 * STEEL.E * T.fit }), back = R.cast.back, rim = back.slice(back.length / 2), held = lineRegion(model, 'Hub back', rim.concat(rim[0]), { sup: [S_FIX, S_PIN] }), regions = [held], tips = [], at90 = bladeStation(model, R, 0.9);
+    held.nodes = back; hide(model, seams);
+    for (k = 0; k < 3; k++) (function (k) { var t = edge(model, 'Tip ' + (k + 1), function (x, y, z) { return near(rads[k](x, z), R.tipR); }, { loads: ['f'] }); regions.push(t); tips = tips.concat(t.nodes); })(k);
+    for (k = 0; k < 3; k++) regions.push(surface(model, 'Blade ' + (k + 1), R.winds[k], -1, { loads: ['p', 'f'] }));
+    var mass = cellVolumes(model.X, CH.conn, CH.mat, 0, CH.conn.length / 8, 2);
+    function mean(res, set) { var s = 0; set.forEach(function (i) { s += res.U[i * 6 + 1]; }); return s / set.length; }
+    return { model: model, blocks: M.blocks, solidBlocks: CH.blocks, seams: seams, regions: regions, hold: [], mats: mats, store: 'rotor w/ internal',
+      sync: function (cfg) { LC.set(cfg.mats); setSolid(model.solids.mat[0], cfg.mats[5]); setSolid(model.solids.mat[1], cfg.mats[6]); },
+      def: { sup: { 'Hub back': 'fix' }, loads: [1, 2, 3].map(function (q) { return { r: 'Blade ' + q, k: 'f', v: PUSH, d: [0, 1, 0] }; }).concat([1, 2, 3].map(function (q) { return { r: 'Tip ' + q, k: 'f', v: 0, d: [0, 1, 0] }; })), g: 0 },
+      text: 'The rotor of the IEA 15 MW reference turbine by itself, 242 m across. The blades are ' + BLADETEXT + '. ' + LAYERTEXT + ' ' + HUBTEXT + ' Iron and bearings weigh ' + Math.round((mass[0] * WIN.IRON.rho + mass[1] * WIN.BEARING.rho) / 1e3) + ' t. The hub is held at the back of its main flange, where the shaft is bolted on. The rotor turns about y, clockwise seen from the wind, and the wind blows along y; the faces named Blade 1 to 3 are the sides the wind meets, and each takes a push of 400 kN, spread evenly, about half the pull at rated power. The check is beam theory for one blade on a root that does not give.',
+      checks: function (cfg, res) {
+        var out = [], live = cfg.loads.filter(function (l) { return l.v !== 0; });
+        if ((cfg.sup['Hub back'] || 'free') !== 'fix' || cfg.g || placed(cfg) || live.length !== 3) return out;
+        ['Blade ', 'Tip '].forEach(function (nm) {
+          var fs = [1, 2, 3].map(function (q) { return load(cfg, nm + q, 'f'); }), P = fs[0] && fs[0].v;
+          if (!fs.every(function (f) { return f && live.indexOf(f) >= 0 && f.v === P && f.d[0] === 0 && f.d[1] === 1 && f.d[2] === 0; })) return;
+          if (nm === 'Blade ') out.push({ label: 'Movement of the blade tips', fe: mean(res, tips), ref: WIN.move(P, cfg.mats, 1, true), unit: 'mm' });
+          else out.push({ label: 'Movement of the blades, at 90 % of their length', fe: mean(res, at90), ref: WIN.move(P, cfg.mats, at90.r), unit: 'mm' });
+        });
+        return out;
+      },
+      modeChecks: function (cfg) { if ((cfg.sup['Hub back'] || 'free') !== 'fix' || (cfg.psup && cfg.psup.length)) return null; var f = WIN.bladeModes(cfg.mats, 2, F); return [f[0], f[0], f[0], f[1], f[1], f[1]]; } };   // each mode of a blade once for each of the three
+  }
 
   /* 8. Wind turbine: the rotor grown to blades of 117 m, on a shaft at the top of a steel tower, with the nacelle as a mass.
      Each part has its own kind of element: plates for the blades, solid cells for the hub, a beam for the shaft, and beams or solid
@@ -856,15 +974,45 @@ var FEMSX = (function (F, H) {
     for (i = 0; i < model.emat.length; i++) M.emat.push(model.emat[i] + mo);
     blocks.forEach(function (b) { b.mat += mo; M.blocks.push(b); });
   }
-  add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a solid hub, a nacelle, a steel tower of 129.6 m and a floater, each part in its own kind of element', function (level, opt) {
-    var T = TURBINE, solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + T.rise + z0], pf: IEA15, hub: T.hub }, M = new Mesh('shell'), k, i, j, t;
+  /* what the examples say about the insides */
+  var BLADETEXT = 'plates with the layers of that turbine\'s 117 m blade: two carbon spar caps up to 98 mm thick from root to tip, two webs from 10 to 95 % of the length, glass along the tail and the nose, foam in the panels and a glass skin on both faces, 50 mm thick each at the root and 1 mm at the tip. The outline, the twist and the layers are the published ones; the blade is drawn straight, without the 4 m its tip is bent forward';
+  var LAYERTEXT = 'Every plate has its layers in the solver: their stiffness along and across the blade, their place in the wall and the soft core between them. The colours show three of them, the outer skin, the layer in the middle (carbon, glass or foam) and the inner skin; Face picks one, and von Mises is the largest of the three. It is a measure to compare places by, not the strength of a laminate.';
+  var HUBTEXT = 'The hub is a hollow iron casting in solid cells, 7.94 m across, with the published width, main flange and wall of 90 mm. Its three arms, the plate of 60 mm in each blade opening, with a hole of 1.4 m to climb through, and the rings of the pitch bearings, 200 mm wide, are a design made for this model, since theirs is not published.';
+  var TOWERTEXT = 'The tower is a steel tube of 129.6 m, 10 m wide at the foot and 6.5 m at the top, in solid cells, one through the wall, with the published wall of each of its ten lengths, 83 to 18 mm. Inside, pairs of ring flanges bolt it together every 26 m, and under each flange lies a platform of 8 mm plate on beams. The flanges and the platforms are a design made for this model, since theirs are not published: the flanges are sized by the plastic hinge rule for bolted L-flanges.';
+  /* the materials of the parts w/ internal, as Parameters lists them. The cells of the hub and of the tower are drawn with their walls, so no thickness is typed for them. */
+  function castMats() { return [Object.assign({ name: 'Hub, cast iron', part: 'Hub', fixed: true }, WIN.IRON), Object.assign({ name: 'Pitch bearing rings', part: 'Hub', fixed: true }, WIN.BEARING)]; }
+  function layerMats() { return WIN.layerMats().map(function (m) { m.part = 'Blades'; return m; }); }
+  function towerMats() { return [Object.assign({ name: 'Tower wall and flanges', part: 'Tower', fixed: true }, WIN.STEEL), Object.assign({ name: 'Tower platforms', part: 'Tower', t: WIN.PLATFORM.t }, WIN.STEEL)]; }
+  /* the nodes of the three layered blades of R round their section nearest to the part r of their length, and where that is (r) */
+  function bladeStation(model, R, r) {
+    var rows = WIN.spanRows(R.level), j = nearestIx(rows, r), out = [], P = model.X, x = R.tipR - WIN.DATA.L * (1 - rows[j]);
+    R.winds.forEach(function (w, k) { var seen = {}; R.sides[k].forEach(function (b) { for (var i = 0; i <= b.dim[0]; i++) { var n = b.nodes[j * (b.dim[0] + 1) + i]; if (!seen[n]) { seen[n] = 1; out.push(n); } } }); });
+    out.r = rows[j]; return out;
+  }
+  function hide(model, joints) { joints.forEach(function (j) { j.lines.forEach(function (q) { model.lines[q].inside = true; }); }); }   // links in the thickness of a wall are not drawn
+  function setSolid(m, q) { m.E = q.E; m.nu = q.nu; m.rho = q.rho; }
+  /* the volumes of the cells from e0 to e1, by the number of their material */
+  function cellVolumes(X, conn, emat, e0, e1, n) { var v = [], e; for (e = 0; e < n; e++) v.push(0); for (e = e0; e < e1; e++) v[emat[e]] += WIN.cellVolume(X, conn, e); return v; }
+  add('turbine', 'Wind turbine', 'shell', 'Three blades of 117 m on a hub, a nacelle, a steel tower of 129.6 m and a floater, each part with or without its inside', function (level, opt) {
+    var T = TURBINE, lay = opt.blades === 'inside', cast = opt.hub === 'inside', fit = opt.tower === 'inside', solid = opt.tower === 'solid', afloat = opt.floater !== 'none', z0 = afloat ? B3.GEO.zt : 0, M = new Mesh('shell'), k, i, j, t;
+    /* the materials of the parts, one part after the other: iF the first of the hub's, or its root fittings', iT the first of the tower's, MO the first of the floater's */
+    var iF = lay ? 5 : 2, iT = iF + (cast ? 2 : 1), MO = iT + (fit ? 2 : 1), LC = lay ? new WIN.Layup() : null, CH = cast ? new WIN.Cells() : null, tS = cast ? 2 : 1;   // tS: the number of the tower's among the materials of the solid cells, after the hub's
+    var G = { sL: T.sL, sc: T.sc, o: [0, -T.over, T.H + T.rise + z0], pf: IEA15, hub: T.hub, lay: LC, cast: CH, iron: 0, steel: 1, fit: iF };
     /* the floater w/ internal first, as it is built for its own example: its plates take the materials after those of the turbine */
-    var MO = 4, ins = opt.floater === 'inside' ? FIN.hull(level, finShare()) : null;
+    var ins = opt.floater === 'inside' ? FIN.hull(level, finShare()) : null;
     if (ins) begin(M, ins.model, ins.blocks, MO);
     var e0R = M.conn.length / 4, R = rotorMesh(M, level, G), Rh = R.Rh, D = R.D, rads = R.rads, O = G.o;
-    var mats = [Object.assign({ name: 'Skin', t: T.wall }, GLASS), Object.assign({ name: 'Web', t: T.wall }, GLASS), Object.assign({ name: 'Root fitting', t: T.fit }, STEEL)];
-    mats.push(Object.assign({ name: 'Tower wall at the foot', t: T.t0 }, STEEL)); if (solid) mats[3].fixed = true;   // the cells are drawn with their wall, so it is not typed; the steel is the same entry both ways
-    var sconn = R.sconn.slice(), sblocks = R.sblocks.slice(), nHub = sconn.length / 8, ringTop = [], ringFoot = [], footAll = [];
+    var mats = lay ? layerMats() : [Object.assign({ name: 'Skin', part: 'Blades', t: T.wall }, GLASS), Object.assign({ name: 'Web', part: 'Blades', t: T.wall }, GLASS)];
+    mats = mats.concat(cast ? castMats() : [Object.assign({ name: 'Root fitting', part: 'Hub', t: T.fit }, STEEL)], fit ? towerMats() : [Object.assign({ name: 'Tower wall at the foot', part: 'Tower', t: T.t0 }, STEEL)]);
+    if (solid) mats[iT].fixed = true;   // the cells are drawn with their wall, so it is not typed; the steel is the same entry both ways
+    if (ins) ins.mats.forEach(function (m) { m.part = 'Floater'; });
+    var sconn = cast ? CH.conn : R.sconn.slice(), sblocks = cast ? CH.blocks : R.sblocks.slice(), nHub = sconn.length / 8, smat = cast ? CH.mat : [], ringTop = [], ringFoot = [], footAll = [], TW = null;
+    while (smat.length < nHub) smat.push(0);
+    if (fit) {
+      var CT = new WIN.Cells(); TW = WIN.tower(M, CT, level, z0, true, tS, tS, iT + 1);
+      CT.blocks.forEach(function (b) { b.e0 += nHub; sblocks.push(b); }); for (i = 0; i < CT.conn.length; i++) sconn.push(CT.conn[i]);
+      ringTop = TW.top; ringFoot = TW.footRing; footAll = TW.foot;
+    }
     if (solid) {
       /* one cell through the wall. The corners sit a little outside the round tube, so that the many-sided one bends, and weighs, as the round one does */
       var nc = [16, 24, 32][level], nz = [24, 40, 60][level], w = nc + 1, sl = 2 * w, nodes = new Int32Array(sl * (nz + 1)), al = 2 * PI / nc, fat = Math.pow(Math.sin(al) / al * (2 + Math.cos(al)) / 3, -0.25), a;
@@ -879,27 +1027,25 @@ var FEMSX = (function (F, H) {
     }
     /* the floater's own frame, and its walls where it is plates: these go into the mesh before it is closed */
     var fl = afloat && !ins ? B3.floater({ nPon: [3, 5, 8][level], nStrut: [2, 4, 6][level] }) : null, plates = opt.floater === 'plates', cells = opt.floater === 'solid', skin = null, nTow = sconn.length / 8 - nHub;
-    if (plates || cells) mats.push({ name: 'Floater wall', t: AFLOAT.wall, E: fl.E, nu: fl.E / (2 * fl.G) - 1, rho: fl.rho });
-    if (plates) skin = floaterSkin(M, fl, level, 4);
+    if (plates || cells) mats.push({ name: 'Floater wall', part: 'Floater', t: AFLOAT.wall, E: fl.E, nu: fl.E / (2 * fl.G) - 1, rho: fl.rho });
+    if (plates) skin = floaterSkin(M, fl, level, MO);
     if (ins) mats = mats.concat(ins.mats);
-    if (cells) { mats[4].fixed = true; skin = floaterBricks(M, fl, level, sconn, sblocks); }   // the cells are drawn with their wall, so it is not typed
-    var model = M.done(mats), nS = sconn.length / 8, semat = new Uint8Array(nS); for (i = nHub; i < nS; i++) semat[i] = i < nHub + nTow ? 1 : 2;
-    /* The hub is a block of steel as stiff as steel, but a real hub is a hollow casting: with its three root fittings, which stand for
-       the pitch bearings, it weighs what the hub of the reference turbine weighs, 190 t (NREL/TP-5000-75698, Table 5-1) */
-    var X = model.X, hubV = 0, towV = 0, fitM = 0;
+    if (cells) { mats[MO].fixed = true; skin = floaterBricks(M, fl, level, sconn, sblocks); }   // the cells are drawn with their wall, so it is not typed
+    var model = M.done(mats), nS = sconn.length / 8, semat = new Uint8Array(nS); for (i = 0; i < nS; i++) semat[i] = i < nHub ? smat[i] : i < nHub + nTow ? tS : tS + 1;
+    if (lay) model.lam = LC.done(model.conn.length / 4, mats);
+    /* The block of a hub without its inside is as stiff as steel, but a real hub is a hollow casting: with its three root fittings, which stand for
+       the pitch bearings, it weighs what the hub of the reference turbine weighs, 190 t (NREL/TP-5000-75698, Table 5-1). The cast hub weighs
+       what its iron and its bearings weigh; what is left of the 190 t, its pitch drives and its spinner, is a mass in its middle. */
+    var X = model.X, vol = cellVolumes(X, sconn, semat, 0, nHub + nTow, tS + 2), hubV = vol[0], fitM = 0, extra = cast ? Math.max(0, T.hubMass - vol[0] * WIN.IRON.rho - vol[1] * WIN.BEARING.rho) : 0;
     function corner(n) { return [X[3 * n], X[3 * n + 1], X[3 * n + 2]]; }
-    function tet(a, b, c, d) { var u = sub3(b, a), v = sub3(c, a), w = sub3(d, a); return Math.abs(u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0])) / 6; }
     function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
     function cross(u, v) { return Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); }
-    function cell(e) { var hc = []; for (var c = 0; c < 8; c++) hc.push(corner(sconn[8 * e + c])); return tet(hc[0], hc[1], hc[3], hc[4]) + tet(hc[1], hc[2], hc[3], hc[6]) + tet(hc[1], hc[4], hc[5], hc[6]) + tet(hc[3], hc[4], hc[6], hc[7]) + tet(hc[1], hc[3], hc[4], hc[6]); }
-    for (i = 0; i < nHub; i++) hubV += cell(i);
-    if (ins) for (i = nHub; i < nHub + nTow; i++) towV += cell(i);
-    for (i = 0; i < model.conn.length / 4; i++) if (model.emat[i] === 2) {
+    if (!cast) for (i = e0R; i < model.conn.length / 4; i++) if (model.emat[i] === iF) {
       var q4 = [0, 1, 2, 3].map(function (j) { return corner(model.conn[4 * i + j]); }), a1 = sub3(q4[1], q4[0]), a3 = sub3(q4[3], q4[0]), b1 = sub3(q4[3], q4[2]), b3 = sub3(q4[1], q4[2]);
       fitM += (cross(a1, a3) + cross(b1, b3)) / 2 * T.fit * STEEL.rho;
     }
-    var hubRho = Math.max(0, T.hubMass - fitM) / hubV;
-    model.solids = { conn: Int32Array.from(sconn), emat: semat, mat: [{ name: 'Hub', E: STEEL.E, nu: STEEL.nu, rho: hubRho }, { name: 'Tower', E: STEEL.E, nu: STEEL.nu, rho: STEEL.rho }] };
+    var hubRho = Math.max(0, T.hubMass - fitM) / hubV, ofTower = fit ? WIN.STEEL : STEEL;
+    model.solids = { conn: Int32Array.from(sconn), emat: semat, mat: (cast ? [Object.assign({ name: 'Hub' }, WIN.IRON), Object.assign({ name: 'Pitch bearings' }, WIN.BEARING)] : [{ name: 'Hub', E: STEEL.E, nu: STEEL.nu, rho: hubRho }]).concat({ name: 'Tower', E: ofTower.E, nu: ofTower.nu, rho: ofTower.rho }) };
     if (cells) model.solids.mat.push({ name: 'Floater', E: fl.E, nu: fl.E / (2 * fl.G) - 1, rho: fl.rho });
     /* the face of the hub toward the tower is joined to the shaft as a whole, so the rims of the fittings are tied everywhere else */
     /* The links of this model are a thousand times as stiff as the plate of a root fitting, not as the stiffest part in it, the steel
@@ -907,9 +1053,10 @@ var FEMSX = (function (F, H) {
        would cost the digits that tell the two apart. */
     var KL = { k: 1e3 * STEEL.E * T.fit };
     if (ins) model.lines = ins.model.lines.slice();   // the hull's own parts come first: its stiffeners, face plates and struts
-    var seams = F.seam(model, rotorRim(M, R, 1), KL);
+    var seams = F.seam(model, cast ? R.ends[0].concat(R.ends[1], R.ends[2]) : rotorRim(M, R, 1), KL);   // a blade on the cast hub shares the nodes of its root with the ring of its bearing
+    if (cast) hide(model, seams);
     function onRear(x, y, z) { return near(y, O[1] + D / 2) && Math.max(rads[0](x, z), rads[1](x, z), rads[2](x, z)) < Rh + 1e-6; }
-    var hubC = nearest(model, O[0], O[1] + D / 2, O[2]), rear = nodesWhere(model, onRear).filter(function (q) { return q !== hubC; });
+    var hubC = cast ? F.addNode(model, [O[0], O[1] + R.cast.backAt, O[2]]) : nearest(model, O[0], O[1] + D / 2, O[2]), rear = cast ? R.cast.back : nodesWhere(model, onRear).filter(function (q) { return q !== hubC; });
     /* the tower: beams whose tube follows the width and the wall at their middle, or the cells made above */
     /* the floater first, so that the tower can stand on the top of its centre column */
     var hull = ins || (afloat ? floaterParts(model, level, KL.k, fl, skin, ['c0:6']) : null);
@@ -919,7 +1066,7 @@ var FEMSX = (function (F, H) {
       F.joint(model, ins.top, ins.rim, KL).lines.forEach(function (q) { model.lines[q].inside = true; });
     }
     var top, line = [], tubes = [];
-    if (solid) top = F.addNode(model, [0, 0, T.H + z0]);
+    if (solid || fit) top = F.addNode(model, [0, 0, T.H + z0]);
     else {
       var nb = [8, 16, 24][level]; line.push(hull ? hull.top : F.addNode(model, [0, 0, 0]));
       if (!model.lines) model.lines = [];
@@ -929,26 +1076,32 @@ var FEMSX = (function (F, H) {
       }
       top = line[nb];
     }
-    var jtHub = F.joint(model, hubC, rear, KL), jtTop = solid ? F.joint(model, top, ringTop, KL) : null;
+    var jtHub = F.joint(model, hubC, rear, KL), jtTop = solid || fit ? F.joint(model, top, ringTop, KL) : null, rungs = fit ? WIN.platformBeams(TW.beams, mats[iT + 1]) : [];
+    rungs.forEach(function (l) { model.lines.push(l); });
     /* the shaft runs level from the hub to a post over the top of the tower, which holds it at the height of the hub; their mass is in the nacelle's */
     var post = F.addNode(model, [0, 0, T.H + T.rise + z0]);
     model.lines.push({ kind: 'beam', a: hubC, b: post, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: 0, up: [0, 0, 1] });
     model.lines.push({ kind: 'beam', a: post, b: top, sec: B3.tube(T.shaft[0], T.shaft[1]), E: STEEL.E, nu: STEEL.nu, rho: 0, up: [1, 0, 0] });
     model.points = [{ n: top, m: T.mass }];
+    if (extra) { var mid = F.addNode(model, O); model.lines.push({ kind: 'link', a: hubC, b: mid, k: KL.k, inside: true }); model.points.push({ n: mid, m: extra, inside: true, of: 'the pitch drives and the spinner of the hub' }); }
     var regions = [], tips = [], jtFoot = null, ballast = 0, fair = [], wl = [], bpts = [], dry = 0;
     function ballastAt(d) { return Math.max(0, AFLOAT.rhoW * B3.hullVolume(d) - dry); }   // what lets the whole float at the draft d
     if (hull) {
       /* the tower stands on the centre column; the cells of a solid tower are joined to its top as a flange would */
-      if (solid) jtFoot = F.joint(model, hull.top, footAll, KL);
+      if (solid || fit) jtFoot = F.joint(model, hull.top, footAll, KL);
     }
+    if (cast) hide(model, [jtHub]); if (fit) hide(model, jtFoot ? [jtTop, jtFoot] : [jtTop]);
     /* What stands on the floater w/ internal, by the materials set in Parameters: blades, root fittings, hub, nacelle and tower (kg). Its
        ballast makes way for it, as it does for the hull's own steel. */
-    var areaR = [0, 0, 0];
-    if (ins) { var eR = []; for (i = e0R; i < model.conn.length / 4; i++) eR.push(i); F.shellAreas(model, eR).forEach(function (a, q) { areaR[model.emat[e0R + q]] += a; }); }
-    function stands(ms) {
-      var s = T.mass + hubRho * hubV, m = ms[3];
-      areaR.forEach(function (a, q) { s += a * ms[q].t * ms[q].rho; });
-      if (solid) return s + towV * m.rho;
+    var areaR = [], areaL = lay ? new Float64Array(LC.lam.n) : [];
+    for (i = 0; i < MO; i++) areaR.push(0);
+    if (ins) { var eR = []; for (i = e0R; i < model.conn.length / 4; i++) eR.push(i); F.shellAreas(model, eR).forEach(function (a, q) { var w = lay ? LC.lam.of[e0R + q] : 0; if (w) areaL[w - 1] += a; else areaR[model.emat[e0R + q]] += a; }); }
+    function stands(ms) {   // with the layers as they stand (LC.set)
+      var s = T.mass + (cast ? extra + vol[0] * ms[iF].rho + vol[1] * ms[iF + 1].rho : hubRho * hubV), m = ms[iT];
+      areaR.forEach(function (a, q) { if (a) s += a * ms[q].t * ms[q].rho; });
+      for (var w = 0; w < areaL.length; w++) s += areaL[w] * LC.lam.sets[20 * w + 14];
+      rungs.forEach(function (l) { var X = model.X; s += ms[iT + 1].rho * l.sec.A * Math.hypot(X[3 * l.a] - X[3 * l.b], X[3 * l.a + 1] - X[3 * l.b + 1], X[3 * l.a + 2] - X[3 * l.b + 2]); });
+      if (solid || fit) return s + vol[tS] * m.rho;
       tubes.forEach(function (q) { s += m.rho * towerSec(q[1], m.t / T.t0).A * T.H / tubes.length; });
       return s;
     }
@@ -970,24 +1123,27 @@ var FEMSX = (function (F, H) {
       });   // a column can be held fast, as on a quay or on the sea bed
     } else {
       var foot;
-      if (solid) { foot = lineRegion(model, 'Tower foot', ringFoot.concat(ringFoot[0]), { sup: [S_FIX, S_PIN] }); foot.nodes = footAll; }
+      if (solid || fit) { foot = lineRegion(model, 'Tower foot', ringFoot.concat(ringFoot[0]), { sup: [S_FIX, S_PIN] }); foot.nodes = footAll; }
       else { foot = lineRegion(model, 'Tower foot', [line[0], line[1]], { sup: [S_FIX] }); foot.nodes = [line[0]]; }
       regions.push(foot);
     }
-    if (!solid) regions.push(lineRegion(model, 'Tower', line, { loads: ['f'] }));
+    if (!solid && !fit) regions.push(lineRegion(model, 'Tower', line, { loads: ['f'] }));
     for (k = 0; k < 3; k++) (function (k) {
       function isTip(x, y, z) { return near(rads[k](x, z), R.tipR) && Math.hypot(x - O[0], z - O[2]) < R.tipR + 1; }   // no node of the floater, which lies further from the hub
       regions.push(edge(model, 'Tip ' + (k + 1), isTip, { loads: ['f'] }));
       tips = tips.concat(nodesWhere(model, isTip));
     })(k);
-    for (k = 0; k < 3; k++) regions.push(surface(model, 'Blade ' + (k + 1), [R.winds[k]], -1, { loads: ['p'] }));
+    for (k = 0; k < 3; k++) regions.push(surface(model, 'Blade ' + (k + 1), R.winds[k], -1, { loads: ['p', 'f'] }));
     var push = [0, 1, 2].map(function (q) { return { r: 'Tip ' + (q + 1), k: 'f', v: T.push, d: [0, 1, 0] }; }), wind = [0, 1, 2].map(function (q) { return { r: 'Blade ' + (q + 1), k: 'p', v: 0 }; });
     /* the beams of the tower follow the material and the wall typed for it */
     function sync(cfg) {
-      var m = cfg.mats[3], kk = m.t / T.t0;
+      var m = cfg.mats[iT], kk = m.t / T.t0;
+      if (lay) LC.set(cfg.mats);
       if (ins) ins.sync(cfg.mats.slice(MO), draftOf(cfg), stands(cfg.mats)); else setDraft(cfg, bpts, ballastAt, hull);
-      if (cells) { var f = model.solids.mat[2], mf = cfg.mats[4]; f.E = mf.E; f.nu = mf.nu; f.rho = mf.rho; }
-      if (solid) { var c = model.solids.mat[1]; c.E = m.E; c.nu = m.nu; c.rho = m.rho; }
+      if (cells) setSolid(model.solids.mat[tS + 1], cfg.mats[MO]);
+      if (cast) { setSolid(model.solids.mat[0], cfg.mats[iF]); setSolid(model.solids.mat[1], cfg.mats[iF + 1]); }
+      if (fit) WIN.platformBeams(TW.beams, cfg.mats[iT + 1]).forEach(function (l, q) { rungs[q].E = l.E; rungs[q].nu = l.nu; rungs[q].rho = l.rho; rungs[q].off = l.off; });
+      if (solid || fit) setSolid(model.solids.mat[tS], m);
       else tubes.forEach(function (q) { q[0].E = m.E; q[0].nu = m.nu; q[0].rho = m.rho; q[0].sec = towerSec(q[1], kk); });
     }
     /* the push of the water at the draft set in Parameters, for a run with the own weight */
@@ -1000,10 +1156,21 @@ var FEMSX = (function (F, H) {
       if (live.length !== 3 || !fs.every(function (f) { return live.indexOf(f) >= 0 && f.v === fs[0].v && f.d[0] === 0 && f.d[1] === 1 && f.d[2] === 0; })) return 0;
       return fs[0].v;
     }
-    function tipsMove(res) { var mv = 0; tips.forEach(function (q) { mv += res.U[q * 6 + 1]; }); return mv / tips.length - res.U[hubC * 6 + 1]; }
+    /* how far the blades move against the hub under equal pushes P on their tips, beside beam theory. A blade with its layers is read a tenth of its length short of the
+       tip: there its thin end, open and without webs, gives way under a force put on it alone, which a beam does not know. */
+    var out90 = lay ? bladeStation(model, R, 0.9) : null;
+    function bladesMove(P, cfg, res) {
+      var at = out90 || tips, mv = 0; at.forEach(function (q) { mv += res.U[q * 6 + 1]; });
+      return { label: 'Movement of the ' + (lay ? 'blades against the hub, at 90 % of their length' : 'blade tips against the hub'), fe: mv / at.length - res.U[hubC * 6 + 1], ref: lay ? WIN.move(P, cfg.mats, out90.r) : bladeBeam(P, cfg.mats[0], cfg.mats[1], G), unit: 'mm' };
+    }
     var common = { model: model, blocks: M.blocks, solidBlocks: sblocks, seams: seams, regions: regions, hold: [], mats: mats, heat: [0.4, 1000, 12e-6], sync: sync, top: top, hub: hubC, joints: [jtHub, jtTop, jtFoot], hull: hull, ballast: ballast };
-    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. The hub is solid cells, a three-sided block, 7.94 m across where the blades start, that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. The shaft is a beam from the hub to a post over the top of the tower, which holds the hub 5.4 m above it and 11.35 m upwind, and the nacelle sits on the top as a mass of 631 t. The tower is a steel tube of 129.6 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: as beams, drawn as the tube they stand for, or as solid cells, one through the wall.';
-    var simple = ' It is a simple turbine, not a real one: the blades are hollow shells of one glass laminate without the stiff carbon spar of a real blade, so they bend more and swing slower than real ones, the hub is a block where a real one is a hollow casting, and nothing turns.' + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
+    var about = 'A whole turbine with the size of a 15 MW machine, each part in its own kind of element, sized after the IEA 15 MW reference turbine. ' +
+      (lay ? 'The blades are ' + BLADETEXT + '. ' : 'The blades are plates of 117 m with a 26 mm wall, shaped as the blade of that turbine: a round root 5.2 m across, thick near the root and widest, 5.77 m, at 27 m out, 65 t each. ') +
+      (cast ? HUBTEXT + ' What is left of the 190 t of that turbine\'s hub, its pitch drives and its spinner, is a mass in the middle, ' + Math.round(extra / 1e3) + ' t. ' : 'The hub is solid cells, a three-sided block, 7.94 m across where the blades start, that is as stiff as steel and, with the root fittings, weighs 190 t, as a hollow hub would. ') +
+      'The shaft is a beam from the hub to a post over the top of the tower, which holds the hub 5.4 m above it and 11.35 m upwind, and the nacelle sits on the top as a mass of 631 t. ' +
+      (fit ? TOWERTEXT : 'The tower is a steel tube of 129.6 m, 10 m wide at the foot and 6.5 m at the top, with a wall from 60 to 30 mm: ' + (solid ? 'solid cells, one through the wall.' : 'beams, drawn as the tube they stand for.'));
+    var rough = lay ? [] : ['the blades are hollow shells of one glass laminate without the stiff carbon spar of a real blade, so they bend more and swing slower than real ones']; if (!cast) rough.push('the hub is a block where a real one is a hollow casting');
+    var simple = (rough.length ? ' It is a simple turbine, not a real one: ' + rough.join(', ') + ', and nothing turns.' : ' Nothing turns.') + (solid ? ' As solid cells the tower has the wall it is drawn with; a wall typed for it counts again when it is beams.' : '');
     if (hull) return Object.assign(common, { afloat: lift, follow: hull.follow, water: { draft0: 20, range: AFLOAT.draft, ballastAt: ballastAt },
       def: { sup: {}, loads: push.concat(wind), g: 0 },
       text: about + (ins ? ' The tower stands on the centre column of the 3D floater w/ internal, held round by the tower\'s flange: the same mesh as in that example, with every plate, ring frame, web frame and bulkhead of the hull as shells, its stiffeners and face plates as beams set off from the plates they stand on, and its three struts as beams, ' + FIN.steelText() + ' t of steel in all. ' + FIN.lines(level) + 'It carries ' : ' The tower stands on the centre column of the 3D Floater: ') + (ins ? '' : plates || cells ? 'its four columns and three pontoons as ' + (cells ? 'solid cells, one through their wall' : 'plates') + ' of 50 mm steel, joined into one body and held in shape by a bulkhead at the levels of the frame but the decks of the outer columns, and its three struts as beams welded to the walls they meet, with ' : 'three outer columns, three pontoons and three struts as beams, drawn as the tubes and boxes they stand for, with ') + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast in the pontoons, which lets the whole float at 20 m draft; Water in Parameters sets another draft, and the ballast follows it' + (ins ? ', as it follows the thickness and the density typed for any part' : '') + '. Nothing is held fast, though Support can hold a column: each column stands on a spring for the water it pushes away as it sinks, and the three outer columns are held sideways at the fairleads by soft springs for the mooring, 75 kN/m in all. Each water spring sits on its column half way up the pontoons, where they join it' + (ins ? ', shared by the wall round the column there' : '') + '; on the picture it stands on two waves there, and a spring from each outer column out to a hatched mark of the sea bed marks its mooring. The rotor stands upwind and the wind blows along y. With the own weight on, the push of the water on the hull is a load too.' + simple + ' The floater leaves out the water that moves with the hull and the part of its stability that comes from where its weight sits, so take its tilt and its slow modes as rough.' + (ins ? ' Section shows the inside.' : ' Its steel is fixed for now.'),
@@ -1018,7 +1185,7 @@ var FEMSX = (function (F, H) {
         }
         out.push({ label: 'Drift of the floater along the wind', fe: drift, ref: 3 * P / (3 * AFLOAT.moor), unit: 'mm' });
         out.push({ label: 'Tilt of the floater: rise of the upwind outer column over the downwind one', fe: rise, ref: ref, unit: 'mm' });
-        out.push({ label: 'Movement of the blade tips against the hub', fe: tipsMove(res), ref: bladeBeam(P, cfg.mats[0], cfg.mats[1], G), unit: 'mm' });
+        out.push(bladesMove(P, cfg, res));
         return out;
       } });
     return Object.assign(common, {
@@ -1027,11 +1194,11 @@ var FEMSX = (function (F, H) {
       checks: function (cfg, res) {
         var out = [], P = thrust(cfg);
         if (!P || (cfg.sup['Tower foot'] || 'free') !== 'fix') return out;
-        out.push({ label: 'Movement of the tower top', fe: res.U[top * 6 + 1], ref: towerTop(3 * P, cfg.mats[3], solid ? 1 : cfg.mats[3].t / T.t0), unit: 'mm' });
-        out.push({ label: 'Movement of the blade tips against the hub', fe: tipsMove(res), ref: bladeBeam(P, cfg.mats[0], cfg.mats[1], G), unit: 'mm' });
+        out.push({ label: 'Movement of the tower top', fe: res.U[top * 6 + 1], ref: fit ? WIN.towerMove(3 * P, cfg.mats[iT], T.rise) : towerTop(3 * P, cfg.mats[iT], solid ? 1 : cfg.mats[iT].t / T.t0), unit: 'mm' });
+        out.push(bladesMove(P, cfg, res));
         return out;
       } });
-  }, { opts: [{ key: 'tower', label: 'Tower', choices: [['beam', 'Beam'], ['solid', 'Solid cells']] }, { key: 'floater', label: 'Floater', choices: [['inside', 'W/ internal'], ['beam', 'Beam'], ['plates', 'Plates'], ['solid', 'Solid cells'], ['none', 'None']] }], parts: [['Blades', 'Plates'], ['Hub', 'Solid cells'], ['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
+  }, { opts: [{ key: 'blades', label: 'Blades', choices: [['inside', 'W/ internal'], ['plain', 'Plates']] }, { key: 'hub', label: 'Hub', choices: [['inside', 'W/ internal'], ['plain', 'Solid block']] }, { key: 'tower', label: 'Tower', choices: [['inside', 'W/ internal'], ['beam', 'Beam'], ['solid', 'Solid cells']] }, { key: 'floater', label: 'Floater', choices: [['inside', 'W/ internal'], ['beam', 'Beam'], ['plates', 'Plates'], ['solid', 'Solid cells'], ['none', 'None']] }], parts: [['Shaft', 'Beam'], ['Nacelle', 'Mass']] });
 
   /* The floater alone: the hull the wind turbine stands on, by itself on its water and mooring springs, as beams, plates or solid cells */
   add('hull', '3D Floater [cell/plate]', 'shell', 'A semi-submersible hull of four columns and three pontoons on water and mooring springs, as beams, plates or solid cells', function (level, opt) {
@@ -1172,7 +1339,7 @@ var FEMSX = (function (F, H) {
   /* ---------- running an example ---------- */
   function build(id, level, want) {
     var it = LIST.filter(function (x) { return x.id === id; })[0]; if (!it) return null;
-    var opt = optionsOf(id, want), ex = it.build(level === undefined ? 1 : level, opt); ex.id = id; ex.opt = opt; ex.title = it.title; ex.kind = it.kind; ex.sub = it.sub; ex.level = level === undefined ? 1 : level;
+    var opt = optionsOf(id, want), ex = it.build(level === undefined ? 1 : level, opt); ex.id = id; ex.opt = opt; ex.title = it.title; ex.kind = it.kind; ex.sub = ex.sub || it.sub; ex.level = level === undefined ? 1 : level;
     ex.byName = {}; ex.regions.forEach(function (r, i) { r.index = i; ex.byName[r.name] = r; });
     return ex;
   }
@@ -1389,20 +1556,30 @@ var FEMSX = (function (F, H) {
   }
   function recover(ex, U, cen) {
     if (!cen) cen = F.centres(ex.model, U);
-    var shell = ex.kind === 'shell', nn = ex.model.X.length / 3, per = [], sum = shell ? null : new Float64Array(nn * 6), cnt = shell ? null : new Float64Array(nn);
+    var shell = ex.kind === 'shell', nn = ex.model.X.length / 3, per = [], sum = shell ? null : new Float64Array(nn * 6), cnt = shell ? null : new Float64Array(nn), lay = null;
     ex.blocks.forEach(function (b) {
       /* a free block (shell elements in no grid): each element's corners take the values at its centre, in its own axes */
       if (b.free) { var fv = new Float64Array(b.ne * 24), fe, fk, fc; for (fe = 0; fe < b.ne; fe++) for (fk = 0; fk < 4; fk++) for (fc = 0; fc < 6; fc++) fv[(4 * fe + fk) * 6 + fc] = cen[(b.e0 + fe) * 6 + fc]; per.push(fv); return; }
       var h = b.h || (b.h = sizes(ex, b)), cur = { v: cen.subarray(b.e0 * 6, (b.e0 + b.ne) * 6), shape: [b.dim[0], b.dim[1], b.dim[2] || 1] }, ax;
       for (ax = 0; ax < b.dim.length; ax++) cur = spread(cur.v, cur.shape, ax, h[ax], ax === 0 && b.wrap, 6);
-      if (shell) { per.push(cur.v); return; }
+      if (shell) { per.push(cur.v); if (b.lam) (lay = lay || {})[per.length - 1] = layered(ex, b, cur.v); return; }
       for (var i = 0; i < b.nodes.length; i++) { var n = b.nodes[i]; cnt[n]++; for (var c = 0; c < 6; c++) sum[n * 6 + c] += cur.v[i * 6 + c]; }
     });
     if (!shell) for (var i = 0; i < nn; i++) if (cnt[i]) for (var c = 0; c < 6; c++) sum[i * 6 + c] /= cnt[i];
-    return { blocks: per, nodal: sum };
+    return { blocks: per, nodal: sum, layers: lay };
   }
   /* Membrane plus or minus bending stress of a shell at a block node: side +1 top, -1 bottom, 0 mid-surface. Returns [sx, sy, txy] in the element's own axes. */
   function shellStress(v, i, t, side) { var o = i * 6, k = side * 6 / (t * t); return [v[o] / t + k * v[o + 3], v[o + 1] / t + k * v[o + 4], v[o + 2] / t + k * v[o + 5]]; }
+  /* A block of layered plates (b.lam): the stresses at every corner of every element in three of its layers, the outer skin, the one in the middle and the inner skin:
+     nine numbers a corner, xx yy xy for each, in the element's own axes. The layers get thinner from row to row, so an element's corners take its own layers. */
+  function layered(ex, b, v) {
+    var out = new Float32Array(b.ne * 36), ni = b.dim[0], w = ni + 1, nine = [0, 0, 0, 0, 0, 0, 0, 0, 0], e, k, c;
+    for (e = 0; e < b.ne; e++) {
+      var q = ((e / ni) | 0) * w + e % ni, at = [q, q + 1, q + w + 1, q + w], R = F.frame4(F.elemX(ex.model, b.e0 + e, 4)).R;
+      for (k = 0; k < 4; k++) { F.layerStress(ex.model, b.e0 + e, v, at[k] * 6, R, nine, 0); for (c = 0; c < 9; c++) out[(4 * e + k) * 9 + c] = nine[c]; }
+    }
+    return out;
+  }
   function blockIndex(b, node) { for (var i = 0; i < b.nodes.length; i++) if (b.nodes[i] === node) return i; return -1; }
 
   /* ---------- stress components for colouring ----------
@@ -1446,6 +1623,7 @@ var FEMSX = (function (F, H) {
     var X = ex.model.X, nn = X.length / 3, mid = [0, 0, 0], i;
     for (i = 0; i < nn; i++) for (var d = 0; d < 3; d++) mid[d] += X[3 * i + d] / nn;
     return ex.blocks.map(function (b, bi) {
+      if (b.outer) return b.outer;   // a part that knows its outer face
       var E = frames[bi].elems, level = true, up = 0, away = 0;
       for (var e = 0; e < E.length; e++) {
         var R = E[e], c = F.frame4(F.elemX(ex.model, b.e0 + e, 4)).c;
@@ -1470,15 +1648,20 @@ var FEMSX = (function (F, H) {
         prep();
         ex.blocks.forEach(function (b, bi) {
           var bv = res.rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.free ? 0 : b.dim[0], w = ni + 1, fr = frames[bi].nodes, at = new Float32Array(b.nodes.length), k, e;
-          for (k = 0; k < b.nodes.length; k++) {
-            var ls = shellStress(bv, k, t, face * sides[bi]), x;
-            if (id === 'p1' || id === 'p3') { var cc = (ls[0] + ls[1]) / 2, rr = Math.hypot((ls[0] - ls[1]) / 2, ls[2]); x = id === 'p1' ? cc + rr : cc - rr; }   // in the plane of the surface
-            else {
-              var P = PAIR[COMP.indexOf(id)], a = P[0], c = P[1], e1 = fr[k][0], e2 = fr[k][1];
-              x = ls[0] * e1[a] * e1[c] + ls[1] * e2[a] * e2[c] + ls[2] * (e1[a] * e2[c] + e2[a] * e1[c]);
+          var along = function (ls, f) {   // the stress asked for, from the three in the axes f of the surface
+            if (id === 'p1' || id === 'p3') { var cc = (ls[0] + ls[1]) / 2, rr = Math.hypot((ls[0] - ls[1]) / 2, ls[2]); return id === 'p1' ? cc + rr : cc - rr; }   // in the plane of the surface
+            var P = PAIR[COMP.indexOf(id)], a = P[0], c = P[1], e1 = f[0], e2 = f[1];
+            return ls[0] * e1[a] * e1[c] + ls[1] * e2[a] * e2[c] + ls[2] * (e1[a] * e2[c] + e2[a] * e1[c]);
+          };
+          if (b.lam) {   // of three layers, as the face asks: the outer skin, the middle one or the inner skin
+            var L9 = res.rec.layers[bi], sk = 3 * (1 - face * sides[bi]);
+            for (e = 0; e < b.ne; e++) for (k = 0; k < 4; k++) {
+              var o9 = (4 * e + k) * 9 + sk, q9 = ((e / ni) | 0) * w + e % ni + [0, 1, w + 1, w][k], x9 = along([L9[o9], L9[o9 + 1], L9[o9 + 2]], fr[q9]);
+              v[(b.e0 + e) * 4 + k] = x9; take(b.nodes[q9], x9);
             }
-            at[k] = x; take(b.nodes[k], x);
+            return;
           }
+          for (k = 0; k < b.nodes.length; k++) { var x = along(shellStress(bv, k, t, face * sides[bi]), fr[k]); at[k] = x; take(b.nodes[k], x); }
           if (b.free) { for (e = 0; e < 4 * b.ne; e++) v[b.e0 * 4 + e] = at[e]; return; }
           for (e = 0; e < b.ne; e++) { var ii = e % ni, jj = (e / ni) | 0, q = jj * w + ii, o = (b.e0 + e) * 4; v[o] = at[q]; v[o + 1] = at[q + 1]; v[o + 2] = at[q + w + 1]; v[o + 3] = at[q + w]; }
         });
@@ -1539,6 +1722,14 @@ var FEMSX = (function (F, H) {
     if (ex.kind === 'shell') {
       ex.blocks.forEach(function (b, bi) {
         var v = rec.blocks[bi], t = cfg.mats[b.mat].t, ni = b.free ? 0 : b.dim[0], w = ni + 1, nodeVm = new Float32Array(b.nodes.length), k, e;
+        if (b.lam) {   // the largest of the three layers shown
+          var L9 = rec.layers[bi];
+          for (e = 0; e < b.ne; e++) for (k = 0; k < 4; k++) {
+            var o9 = (4 * e + k) * 9, s0 = F.vonMises2(L9[o9], L9[o9 + 1], L9[o9 + 2]), s1 = F.vonMises2(L9[o9 + 3], L9[o9 + 4], L9[o9 + 5]), s2 = F.vonMises2(L9[o9 + 6], L9[o9 + 7], L9[o9 + 8]), sm = Math.max(s0, s1, s2);
+            vm[(b.e0 + e) * 4 + k] = sm; if (sm > top) { top = sm; topAt = b.nodes[((e / ni) | 0) * w + e % ni + [0, 1, w + 1, w][k]]; topE = cfg.mats[b.lam[sm === s1 ? 1 : 0]].E; }
+          }
+          return;
+        }
         for (k = 0; k < b.nodes.length; k++) { var a = shellStress(v, k, t, 1), c = shellStress(v, k, t, -1); nodeVm[k] = Math.max(F.vonMises2(a[0], a[1], a[2]), F.vonMises2(c[0], c[1], c[2])); if (nodeVm[k] > top) { top = nodeVm[k]; topAt = b.nodes[k]; topE = cfg.mats[b.mat].E; } }
         if (b.free) { for (e = 0; e < 4 * b.ne; e++) vm[b.e0 * 4 + e] = nodeVm[e]; return; }
         for (e = 0; e < b.ne; e++) { var ii = e % ni, jj = (e / ni) | 0, q = jj * w + ii, o = (b.e0 + e) * 4; vm[o] = nodeVm[q]; vm[o + 1] = nodeVm[q + 1]; vm[o + 2] = nodeVm[q + w + 1]; vm[o + 3] = nodeVm[q + w]; }
@@ -1595,7 +1786,7 @@ var FEMSX = (function (F, H) {
     var sig = F.signature(m);
     if (sent.gen === gen && sent.sig === sig) return null;
     sent = { gen: gen, sig: sig };
-    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat, lines: m.lines, points: m.points, solids: m.solids };
+    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat, lines: m.lines, points: m.points, solids: m.solids, lam: m.lam ? { of: m.lam.of, n: m.lam.n, sets: m.lam.sets, t: m.lam.t } : undefined };
   }
   function runBg(ex, cfg, bg, done, prog, o) {
     var bc = null;
@@ -1627,9 +1818,11 @@ var FEMSX = (function (F, H) {
   function heatBC(ex, cfg) {
     var Hc = heatOf(ex, cfg), model = ex.model, shell = ex.kind === 'shell', X = model.X, c = model.conn, nn = X.length / 3, i, k;
     var mats = [], fix = new Uint8Array(nn), Td = new Float64Array(nn), pn = [], pv = [], out = { nT: 0, nQ: 0, nH: 0, qsum: 0 }, nodeT = null;
-    cfg.mats.forEach(function (m) { mats.push(Hc.k, m.rho * Hc.c, shell ? m.t : 1, Hc.q); });
+    cfg.mats.forEach(function (m) { mats.push(Hc.k, m.rho * Hc.c, shell ? m.t || 0.01 : 1, Hc.q); });
+    /* layered plates: one entry for each laminate behind these, with its whole thickness and mass; heat flows along it as along a plate of one material */
+    var lam = model.lam, emat = null, em = model.emat, e; if (lam) { if (ex.sync) ex.sync(cfg); emat = F.lamEmat(model, cfg.mats.length); em = emat; for (e = 0; e < lam.n; e++) mats.push(Hc.k, lam.sets[20 * e + 14] / lam.t[e] * Hc.c, lam.t[e], Hc.q); }
     function thick(n) {
-      if (!nodeT) { nodeT = new Float64Array(nn); for (var e = 0; e < c.length / 4; e++) { var t = cfg.mats[model.emat ? model.emat[e] : 0].t; for (var j = 0; j < 4; j++) if (t > nodeT[c[4 * e + j]]) nodeT[c[4 * e + j]] = t; } }
+      if (!nodeT) { nodeT = new Float64Array(nn); for (e = 0; e < c.length / 4; e++) { var t = mats[4 * (em ? em[e] : 0) + 2]; for (var j = 0; j < 4; j++) if (t > nodeT[c[4 * e + j]]) nodeT[c[4 * e + j]] = t; } }
       return nodeT[n];
     }
     ex.regions.forEach(function (r) {
@@ -1641,7 +1834,7 @@ var FEMSX = (function (F, H) {
       else if (r.elems) r.elems.forEach(function (e) { pn.push(c[4 * e], c[4 * e + 1], c[4 * e + 2], c[4 * e + 3]); pv.push(4, h, g, 1); });
       else if (r.faces) r.faces.forEach(function (q) { var fc = F.FACE[q[1]]; for (k = 0; k < 4; k++) pn.push(c[8 * q[0] + fc[k]]); pv.push(4, h, g, 1); });
     });
-    out.hc = { mats: Float64Array.from(mats), fix: fix, Td: Td, pn: Uint32Array.from(pn), pv: Float64Array.from(pv) };
+    out.hc = { emat: emat, mats: Float64Array.from(mats), fix: fix, Td: Td, pn: Uint32Array.from(pn), pv: Float64Array.from(pv) };
     out.none = !out.nT && !out.nH && !out.nQ && !Hc.q;
     return out;
   }
@@ -1651,7 +1844,7 @@ var FEMSX = (function (F, H) {
     var Hc = cfg.heat, T = o && o.T;
     if (!T && !(Hc && Hc.on)) return null;
     Hc = heatOf(ex, cfg);
-    var d = { t0: Hc.tref, alpha: cfg.mats.map(function () { return Hc.al; }) };
+    var d = { t0: Hc.tref, alpha: cfg.mats.map(function () { return Hc.al; }) }; if (ex.model.lam) for (var i = 0; i < ex.model.lam.n; i++) d.alpha.push(Hc.al);   // and one for each laminate of layered plates
     if (T) d.T = Float64Array.from(T);
     else { var b = heatBC(ex, cfg); if (b.none) d.even = Hc.t0; else d.hc = b.hc; }
     return d;

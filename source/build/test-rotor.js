@@ -11,7 +11,7 @@ async function until(f) { for (let i = 0; i < 600; i++) { if (f()) return true; 
 // ---------- 1. the model at the three levels ----------
 const cells = [24, 192, 450], tol = [0.09, 0.045, 0.035];
 [0, 1, 2].forEach((lv) => {
-  const ex = X.build('rotor', lv), m = ex.model, nn = m.X.length / 3, tag = 'level ' + lv + ': ';
+  const ex = X.build('rotor', lv, { rotor: 'plain' }), m = ex.model, nn = m.X.length / 3, tag = 'level ' + lv + ': ';
   ok(m.kind === 'shell' && F.nSolids(m) === cells[lv] && ex.solidBlocks.length === 3 && ex.solidBlocks.every((b) => b.ne === cells[lv] / 3), tag + 'a shell mesh with ' + cells[lv] + ' solid cells beside it, in three parts', F.nSolids(m));
   // every cell is the right way round and has a volume; together they fill the three-sided block
   let vol = 0, bad = 0; const sc = m.solids.conn;
@@ -57,7 +57,7 @@ const cells = [24, 192, 450], tol = [0.09, 0.045, 0.035];
   if (md.ok) {
     const f = md.modes.filter((q) => !q.rigid).map((q) => q.f);
     ok(Math.abs(f[1] - f[0]) < 0.01 * f[0] && Math.abs(f[2] - f[0]) < 0.01 * f[0] && f[3] > 2 * f[0], tag + 'the first three modes are the three blades flapping at one frequency', f.slice(0, 4).join(' '));
-    const one = X.build('blade', lv), mo = X.runModes(one, X.defaults(one), 2);
+    const one = X.build('blade', lv, { blade: 'plain' }), mo = X.runModes(one, X.defaults(one), 2);
     ok(mo.ok && f[0] < mo.modes[0].f && f[0] > 0.93 * mo.modes[0].f, tag + 'a little below the single blade built in at its root', f[0] + ' against ' + (mo.ok && mo.modes[0].f));
     near(md.mass, mass, 1e-9, tag + 'the mass is that of blades, fittings and hub');
   }
@@ -66,7 +66,7 @@ const cells = [24, 192, 450], tol = [0.09, 0.045, 0.035];
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
-  let t = H.open({ hash: '#rotor' }); await t.wait(10); t.frame();
+  let t = H.open({ hash: '#rotor', storage: { 'femmobile3s.v1': JSON.stringify({ v: 1, ov: 3, opt: { rotor: { rotor: 'plain' } } }) } }); await t.wait(10); t.frame();
   ok(t.ex().id === 'rotor' && t.ex().title === 'Turbine rotor' && t.errors.length === 0, 'the page opens on the rotor from its link', t.errors.join('|'));
   const count = () => { const b = t.api().buffers(); let s = 0; for (let i = 0; i < b.idb.length; i++) if (b.idb[i] === SKID) s++; return s; };
   const far = count(); t.cam().s *= 6; t.frame(); const close = count();
@@ -95,7 +95,7 @@ const cells = [24, 192, 450], tol = [0.09, 0.045, 0.035];
   t.frame(); ok(t.errors.length === 0, 'and draws them', t.errors.join('|'));
   t.close();
 
-  t = H.open({ hash: '#rotor' }); await t.wait(10); t.frame();
+  t = H.open({ hash: '#rotor', storage: { 'femmobile3s.v1': JSON.stringify({ v: 1, ov: 3, opt: { rotor: { rotor: 'plain' } } }) } }); await t.wait(10); t.frame();
   t.click('#bSHeat'); await t.wait(10);
   ok(t.ui().mode !== 'heat' && /cannot take part in this kind of run yet/.test(toast(t)), 'Heat says that this model cannot take part yet', toast(t));
   t.api().solve(); await until(() => !!t.ui().result && !t.api().busy()); t.frame();

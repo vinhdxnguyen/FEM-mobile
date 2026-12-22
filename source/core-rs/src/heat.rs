@@ -449,6 +449,9 @@ pub fn thermal_load(m: &Model3s, alpha: &[f64], dt: &[f64]) -> Vec<f64> {
             }
             take_off(&mut fu, &kua, &mut kaa, &mut fa);
             for a in 0..8 { let q = c[a] as usize * 3; for cc in 0..3 { f[q + cc] += fu[3 * a + cc]; } }
+        } else if let Some(l) = &mt.lam {
+            let q = crate::lam3s::lam_swell(&xe[..12], l, &te[..4]);
+            for a in 0..4 { let o = c[a] as usize * 6; for cc in 0..6 { f[o + cc] += q[6 * a + cc]; } }
         } else {
             // shell: the membrane force E t e_th / (1 - nu) in both directions of its plane, less what the four extra membrane shapes take
             let fr = fr4(&xe[..12]); let d = shell_d(mt.e, mt.nu, mt.t); let nb = d.dm[0] + d.dm[1];
@@ -486,6 +489,7 @@ pub fn thermal_centres(m: &Model3s, alpha: &[f64], dt: &[f64]) -> Vec<f64> {
         let mut th = 0.0; for a in 0..nen { th += dt[m.conn[e * nen + a] as usize]; }
         th *= al / nen as f64; let mt = m.mat(e);
         if nd == 3 { let v = mt.e / (1.0 - 2.0 * mt.nu) * th; out[6 * e] = v; out[6 * e + 1] = v; out[6 * e + 2] = v; }
+        else if let Some(l) = &mt.lam { let mut xe = [0.0; 24]; m.elem_x(e, &mut xe); let q = l.swell(&crate::elem3s::frame4(&xe[..12]).r); for i in 0..6 { out[6 * e + i] = q[i] * th; } }
         else { let v = mt.e * mt.t / (1.0 - mt.nu) * th; out[6 * e] = v; out[6 * e + 1] = v; }
     }
     out
@@ -778,7 +782,7 @@ mod tests {
         // strain alpha (T - T0) with T linear in space fits together without stress (Boley & Weiner, Theory of Thermal Stresses, ch. 3.3)
         let (e, nu, al) = (2.1e11, 0.3, 1.2e-5);
         let (x, c) = block(4, 3, 2, 2.0, 1.0, 0.5);
-        let m = Model3s::new(1, x.clone(), c, Vec::new(), vec![Mat { e, nu, t: 0.0, rho: 7850.0 }], 0.0);
+        let m = Model3s::new(1, x.clone(), c, Vec::new(), vec![Mat { e, nu, t: 0.0, rho: 7850.0, lam: None }], 0.0);
         let nn = m.nn(); let mut fix = vec![0u8; 3 * nn];
         // hold just enough: node 0 fully, node at (2,0,0) in y and z, node at (0,1,0) in z
         fix[0] = 1; fix[1] = 1; fix[2] = 1; fix[3 * 4 + 1] = 1; fix[3 * 4 + 2] = 1; fix[3 * (5 * 3) + 2] = 1;
@@ -800,7 +804,7 @@ mod tests {
         // sigma = -E alpha dT along the bar, free sideways (Timoshenko & Goodier, Theory of Elasticity, art. 148)
         let (e, nu, al, d) = (7.0e10, 0.33, 2.3e-5, 40.0);
         let (x, c) = block(6, 2, 2, 3.0, 0.2, 0.2);
-        let m = Model3s::new(1, x.clone(), c, Vec::new(), vec![Mat { e, nu, t: 0.0, rho: 2700.0 }], 0.0);
+        let m = Model3s::new(1, x.clone(), c, Vec::new(), vec![Mat { e, nu, t: 0.0, rho: 2700.0, lam: None }], 0.0);
         let nn = m.nn(); let mut fix = vec![0u8; 3 * nn];
         for i in 0..nn { if x[3 * i] < 1e-9 || x[3 * i] > 3.0 - 1e-9 { fix[3 * i] = 1; } if x[3 * i + 1] < 1e-9 { fix[3 * i + 1] = 1; } if x[3 * i + 2] < 1e-9 { fix[3 * i + 2] = 1; } }
         let dt = vec![d; nn]; let f = thermal_load(&m, &[al], &dt); let u = solve3(&m, &fix, &f);
@@ -813,7 +817,7 @@ mod tests {
     fn a_plate_warmed_evenly_grows_free_and_pushes_when_held() {
         let (e, nu, t, al, d) = (2.0e11, 0.3, 0.01, 1.1e-5, 60.0);
         let (x, c) = sheet(5, 4, 2.0, 1.0);
-        let m = Model3s::new(0, x.clone(), c, Vec::new(), vec![Mat { e, nu, t, rho: 7850.0 }], 1e-3);
+        let m = Model3s::new(0, x.clone(), c, Vec::new(), vec![Mat { e, nu, t, rho: 7850.0, lam: None }], 1e-3);
         let nn = m.nn(); let dt = vec![d; nn]; let f = thermal_load(&m, &[al], &dt); let th = thermal_centres(&m, &[al], &dt);
         // free in its plane (held only against moving off as a whole)
         let mut fix = vec![0u8; 6 * nn];
@@ -839,7 +843,7 @@ mod tests {
         let mut hf = vec![0u8; nn]; let mut td = vec![0.0; nn];
         for i in 0..nn { if rad(i) < a + 1e-9 { hf[i] = 1; td[i] = ti; } if rad(i) > b - 1e-9 { hf[i] = 1; } }
         let temp = go(&hm, &hf, &td, 0).t;
-        let m = Model3s::new(1, x.clone(), c, Vec::new(), vec![Mat { e, nu, t: 0.0, rho: 7850.0 }], 0.0);
+        let m = Model3s::new(1, x.clone(), c, Vec::new(), vec![Mat { e, nu, t: 0.0, rho: 7850.0, lam: None }], 0.0);
         let mut fix = vec![0u8; 3 * nn];
         for i in 0..nn { fix[3 * i + 2] = 1; if x[3 * i + 1] < 1e-9 { fix[3 * i + 1] = 1; } if x[3 * i] < 1e-9 { fix[3 * i] = 1; } }
         let f = thermal_load(&m, &[al], &temp); let u = solve3(&m, &fix, &f);

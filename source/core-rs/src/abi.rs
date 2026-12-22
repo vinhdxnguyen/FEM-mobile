@@ -80,7 +80,7 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
 /// kind 0 shell, 1 solid, 2 shells and solids joined (rows of eight nodes; a shell repeats its four). mats: 4 numbers each (E, nu, t, rho). emat may be null.
 #[no_mangle] pub unsafe extern "C" fn m3s_new(kind: i32, nn: usize, ne: usize, x: *const f64, conn: *const u32, emat: *const u32, nmat: usize, mats: *const f64, kd: f64) -> usize {
     let nen = if kind == 0 { 4 } else { 8 };
-    let ms: Vec<Mat> = sl(mats, nmat * 4).chunks(4).map(|c| Mat { e: c[0], nu: c[1], t: c[2], rho: c[3] }).collect();
+    let ms: Vec<Mat> = sl(mats, nmat * 4).chunks(4).map(|c| Mat { e: c[0], nu: c[1], t: c[2], rho: c[3], lam: None }).collect();
     let em = if emat.is_null() { Vec::new() } else { sl(emat, ne).to_vec() };
     let m = Model3s::new(kind, sl(x, nn * 3).to_vec(), sl(conn, ne * nen).to_vec(), em, ms, kd);
     M3S.with(|s| { let mut s = s.borrow_mut(); if let Some(i) = s.iter().position(|v| v.is_none()) { s[i] = Some(Box::new(m)); i } else { s.push(Some(Box::new(m))); s.len() - 1 } })
@@ -98,6 +98,10 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
             m.ext.push(crate::model3s::Ext::new(ns[i * per..(i + 1) * per].to_vec(), nd, &ks[at], mm));
         }
     })
+}
+/// Give the materials from number `first` on their layers: `count` laminates of LAM numbers each (see lam3s.rs).
+#[no_mangle] pub unsafe extern "C" fn m3s_lam(h: usize, first: usize, count: usize, v: *const f64) {
+    let v = sl(v, count * crate::lam3s::LAM); with_m(h, |m| for i in 0..count { m.mats[first + i].lam = Some(Box::new(crate::lam3s::Lam::read(&v[i * crate::lam3s::LAM..]))); })
 }
 #[no_mangle] pub extern "C" fn m3s_free(h: usize) { M3S.with(|s| { let mut s = s.borrow_mut(); if h < s.len() { s[h] = None; } while let Some(None) = s.last() { s.pop(); } }); }
 
@@ -184,7 +188,7 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
             m.elem_x(e, &mut xe); let mt = m.mat(e);
             // a joined model keeps a shell on the first four nodes of its row of eight
             let shell = nd == 6 && (nen == 4 || mt.t > 0.0); let ns = if shell { 4 } else { 8 };
-            let (mm, rho): (Vec<f64>, f64) = if shell { (crate::elem3s::shell_mm(&xe[..12]).to_vec(), mt.rho * mt.t) } else { (crate::elem3s::solid_mm(&xe).to_vec(), mt.rho) };
+            let (mm, rho): (Vec<f64>, f64) = if shell { (crate::elem3s::shell_mm(&xe[..12]).to_vec(), mt.area_mass().0) } else { (crate::elem3s::solid_mm(&xe).to_vec(), mt.rho) };
             for i in 0..ns { let mut s = 0.0; for j in 0..ns { s += mm[i * ns + j]; } s *= rho; mass += s; let q = m.conn[e * nen + i] as usize * nd; f[q] += s * g0; f[q + 1] += s * g1; f[q + 2] += s * g2; }
         }
         put(0, f); put(1, vec![mass]);

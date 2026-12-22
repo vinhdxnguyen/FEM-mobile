@@ -11,7 +11,7 @@ async function until(f) { for (let i = 0; i < 400; i++) { if (f()) return true; 
 // ---------- 1. the model at the three levels ----------
 const want = [[16, 8, 4], [24, 14, 8], [32, 20, 12]];
 [0, 1, 2].forEach((lv) => {
-  const ex = X.build('tower', lv), m = ex.model, [nc, nz, nb] = want[lv], nn = m.X.length / 3, ne = m.conn.length / 4, tag = 'level ' + lv + ': ';
+  const ex = X.build('tower', lv, { tower: 'plain' }), m = ex.model, [nc, nz, nb] = want[lv], nn = m.X.length / 3, ne = m.conn.length / 4, tag = 'level ' + lv + ': ';
   ok(ne === nc * nz && nn === nc * (nz + 1) + 1 + nb, tag + nc + ' by ' + nz + ' shell elements, and a node for the joint and each beam', nn + ' ' + ne);
   const kinds = {}; m.lines.forEach((l) => { kinds[l.kind] = (kinds[l.kind] || 0) + 1; });
   ok(kinds.beam === nb && kinds.link === nc && m.lines.length === nb + nc, tag + nb + ' beams and a joint of ' + nc + ' links', JSON.stringify(kinds));
@@ -57,7 +57,7 @@ const want = [[16, 8, 4], [24, 14, 8], [32, 20, 12]];
     const ref = ex.modeChecks(cfg); ok(f[0] < ref[0] && f[0] > 0.97 * ref[0], tag + 'at a little under the hand value (Rayleigh, a third of the tube with the mass)', f[0] + ' against ' + ref[0]);
     ok(f[2] > 4 * f[0], tag + 'the next ones lie well above');
     near(md.mass, T.mass + rho * (sec.A * (T.H - T.split) + Math.PI * (T.D - T.t) * T.t * T.split), 5e-3, tag + 'the mass is the tube and the nacelle');
-    const c2 = X.defaults(ex), e2 = X.build('tower', lv); e2.model.points[0].m = 4 * T.mass; const m2 = X.runModes(e2, c2, 2);
+    const c2 = X.defaults(ex), e2 = X.build('tower', lv, { tower: 'plain' }); e2.model.points[0].m = 4 * T.mass; const m2 = X.runModes(e2, c2, 2);
     ok(m2.ok && m2.modes[0].f < 0.62 * f[0], tag + 'four times the nacelle lowers the sway well', m2.ok && m2.modes[0].f);
   }
 
@@ -72,7 +72,7 @@ const want = [[16, 8, 4], [24, 14, 8], [32, 20, 12]];
 
 // ---------- 4. the surface the parts are drawn with ----------
 {
-  const ex = X.build('tower', 1), m = ex.model, sk = F.partSkin(m, 0.1), nq = sk.quad.length / 4;
+  const ex = X.build('tower', 1, { tower: 'plain' }), m = ex.model, sk = F.partSkin(m, 0.1), nq = sk.quad.length / 4;
   const seen = new Set(Array.from(sk.ql)); ok(sk.nv > 0 && nq > 0 && sk.ql.length === nq && sk.kind.length === nq && seen.size === m.lines.length + m.points.length, 'every part has its piece of the surface', seen.size);
   let rmax = 0, zlo = 1e9, zhi = -1e9;
   for (let q = 0; q < nq; q++) {
@@ -91,7 +91,7 @@ const want = [[16, 8, 4], [24, 14, 8], [32, 20, 12]];
 // ---------- 5. on the page ----------
 (async () => {
   const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
-  let t = H.open({ hash: '#tower' }); await t.wait(10); t.frame();
+  let t = H.open({ hash: '#tower', storage: { 'femmobile3s.v1': JSON.stringify({ v: 1, ov: 3, opt: { tower: { tower: 'plain' } } }) } }); await t.wait(10); t.frame();
   ok(t.ex().id === 'tower' && t.ex().title === 'Tower with nacelle' && t.errors.length === 0, 'the page opens on the tower from its link', t.errors.join('|'));
   let b = t.api().buffers(), skin = 0, shell = 0; for (let i = 0; i < b.idb.length; i++) { if (b.idb[i] === SKID) skin++; else if (b.idb[i] > 0) shell++; }
   ok(skin > 2000 && shell > 2000, 'the picture shows the meshed wall and the beam as a tube', skin + ' ' + shell);
@@ -120,7 +120,7 @@ const want = [[16, 8, 4], [24, 14, 8], [32, 20, 12]];
   t.close();
 
   // heat and a run in time do not take beams yet: the page says so, and offers no run in time
-  t = H.open({ hash: '#tower' }); await t.wait(10); t.frame();
+  t = H.open({ hash: '#tower', storage: { 'femmobile3s.v1': JSON.stringify({ v: 1, ov: 3, opt: { tower: { tower: 'plain' } } }) } }); await t.wait(10); t.frame();
   t.click('#bSHeat'); await t.wait(10);
   ok(t.ui().mode !== 'heat' && /cannot take part in this kind of run yet/.test(toast(t)), 'Heat says that beams cannot take part yet', toast(t));
   t.api().solve(); await until(() => !!t.ui().result && !t.api().busy()); t.frame();

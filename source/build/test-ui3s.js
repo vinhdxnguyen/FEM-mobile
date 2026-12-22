@@ -4,6 +4,8 @@ const H = require('./harnessS.js');
 let pass = 0, fail = 0;
 function ok(c, msg) { if (c) pass++; else { fail++; console.log('FAIL', msg); } }
 function near(a, b, tol, msg) { ok(Math.abs(a - b) <= tol * Math.max(1e-300, Math.abs(b)), msg + ' (' + a + ' vs ' + b + ')'); }
+/* the tower w/ internal shows no plate from outside, only its cells: where a test picks plates, the tower is the one of plates and beams (test-inwind.js picks inside the other); the elements of the large rotor are too long for a small box round one of them */
+const openPlates = (id, small) => H.open(Object.assign({ hash: '#' + id }, id === 'tower' || id === small ? { storage: { 'femmobile3s.v1': JSON.stringify({ v: 1, ov: 3, opt: { [id]: { [id]: 'plain' } } }) } } : {}));
 const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor', 'turbine', 'hull', 'beam', 'hole', 'pipe'];
 const KEY = 'femmobile3s.v1';
 function drawn(t) { const b = t.api().buffers(); let n = 0; for (let i = 3; i < b.img.data.length; i += 4) if (b.img.data[i]) n++; return n; }
@@ -244,7 +246,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
       const F = r.field.get(c, t.S().face);
       ok(t.S().field === c && new RegExp('^' + nm + ' -?[\\d.e-]+ to -?[\\d.e-]+ MPa$').test(t.text('resSMax')), id + ' ' + c + ': ' + t.text('resSMax'));
       ok(t.texts.slice(-14).some((q) => q.indexOf(nm + ', ') === 0 && /MPa, plus in tension$/.test(q)) && t.texts.slice(-14).indexOf('0') >= 0, id + ' ' + c + ': a colour scale from minus through 0 to plus', t.texts.slice(-14).join('|'));
-      ok(Math.abs(t.ui().maxShown - Math.max(-F.lo, F.hi)) <= 1e-6 * t.ui().maxShown, id + ' ' + c + ': the scale runs to the larger end');
+      { const top = Math.max(-F.lo, F.hi), m = t.ui().maxShown; ok(t.ex().model.solids ? m >= top * (1 - 1e-6) : Math.abs(m - top) <= 1e-6 * m, id + ' ' + c + ': the scale runs to the larger end, of the plates or of the solid cells beside them'); }
     }
     if (t.ex().kind === 'shell') {
       t.setInput('#resSField', 'xx', 'change'); t.frame();
@@ -760,7 +762,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.close();
     /* every example: a node, an edge and a face selected and loaded, a face held by a box, and it solves */
     for (const id of IDS) {
-      t = H.open({ hash: '#' + id }); await t.wait(10); t.frame();
+      t = openPlates(id); await t.wait(10); t.frame();
       const e = t.ex(), N = e.model.X.length / 3; let n = -1, best = -1;
       const inMesh = new Uint8Array(N); for (const c of e.model.conn) inMesh[c] = 1;
       if (e.model.solids) { for (const l of e.model.lines || []) { inMesh[l.a] = 0; inMesh[l.b] = 0; } for (const c of e.model.solids.conn) inMesh[c] = 0; }   // a tap beside the solid cells and their links may land on them
@@ -798,7 +800,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     const snapC = (t) => { const c = t.cfg(); return JSON.stringify([c.sup, c.loads.filter((l) => l.v), c.pts || [], c.psup || [], c.g]); };
     const onC = (t, s) => t.doc.querySelector(s).classList.contains('on');
     for (const id of IDS) {
-      let t = H.open({ hash: '#' + id }); await t.wait(10); t.frame();
+      let t = openPlates(id, 'rotor'); await t.wait(10); t.frame();
       const e = t.ex(), N = e.model.X.length / 3; let n = -1, best = -1;
       const inMesh = new Uint8Array(N); for (const c of e.model.conn) inMesh[c] = 1;
       if (e.model.solids) { for (const l of e.model.lines || []) { inMesh[l.a] = 0; inMesh[l.b] = 0; } for (const c of e.model.solids.conn) inMesh[c] = 0; }   // a tap beside the solid cells and their links may land on them

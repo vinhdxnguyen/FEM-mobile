@@ -751,7 +751,7 @@ mod tests {
     fn springs_in_a_row() {
         let (k1, k2, f0) = (2000.0, 500.0, 30.0);
         for method in [1, 2] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
             m.ext.push(Ext::new(vec![0, 1], 3, &spring(k1, [1.0, 0.0, 0.0]), &[]));
             m.ext.push(Ext::new(vec![1, 2], 3, &spring(k2, [1.0, 0.0, 0.0]), &[]));
             let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1, 0, 1, 1]; let mut f = vec![0.0; 9]; f[6] = f0;
@@ -767,7 +767,7 @@ mod tests {
     fn held_by_ground_springs() {
         let (kg, kj, f0) = (1000.0, 4000.0, 60.0);
         for method in [1, 2] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
             m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &[]));
             let ground = vec![kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg];
             m.ext.push(Ext::new(vec![0], 3, &ground, &[])); m.ext.push(Ext::new(vec![1], 3, &ground, &[]));
@@ -777,7 +777,7 @@ mod tests {
             let far = 1.0 / (1.0 / kj + 1.0 / kg); let u1 = f0 / (kg + far); let u0 = u1 * far / kg;
             assert!((r.u[3] - u1).abs() < 1e-12 && (r.u[0] - u0).abs() < 1e-12, "{:?}", r.u);
         }
-        let m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+        let m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
         assert!(matches!(m.solve(&[0u8; 6], &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &Opts { cap: 0.0, method: 0, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true), Err((Fail::Empty, _, _))));
     }
     /// A mass on a spring to the ground swings at the square root of k over m, each direction with its own spring; by both factors.
@@ -785,7 +785,7 @@ mod tests {
     fn a_mass_on_springs_swings() {
         let (k, mass) = ([400.0, 900.0, 2500.0], 4.0);
         for method in [1, 2] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
             m.ext.push(Ext::new(vec![0], 3, &[k[0], 0.0, 0.0, 0.0, k[1], 0.0, 0.0, 0.0, k[2]], &[mass, 0.0, 0.0, 0.0, mass, 0.0, 0.0, 0.0, mass]));
             m.modes_begin(&[0u8; 3], 3, &Opts { cap: 0.0, method, mem: 1e9, rtol: 0.0 }, 1e-10, 40).ok().expect("begins");
             while !m.modes_round().ok().expect("round") {}
@@ -800,7 +800,7 @@ mod tests {
     fn a_floating_body_starts_near_its_sway() {
         let (kg, kj, mass) = (100.0, 1e12, 4.0);
         for method in [1, 2] { for held in [false, true] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
             let mut mm = vec![0.0; 36]; for i in 0..6 { mm[i * 7] = mass; }
             m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &mm));
             for n in 0..3 { m.ext.push(Ext::new(vec![n], 3, &[kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg], &[])); }
@@ -825,7 +825,7 @@ mod tests {
     #[test]
     fn a_link_keeps_its_digits_on_a_drifting_body() {
         let (k, give) = (2f64.powi(44), 2f64.powi(-50));
-        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
         m.ext.push(Ext::new(vec![0, 1], 3, &spring(k, [0.6, 0.8, 0.0]), &[]));
         let f = m.internal(&[0.3, 0.3, 0.3, 0.3 + give, 0.3, 0.3]);
         let want = k * 0.36 * ((0.3 + give) - 0.3);
@@ -834,7 +834,7 @@ mod tests {
     /// A model with such parts is always factored, whatever solver is asked for.
     #[test]
     fn parts_force_a_factor() {
-        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
         m.ext.push(Ext::new(vec![0, 1], 3, &spring(100.0, [1.0, 0.0, 0.0]), &[]));
         let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1]; let f = vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0];
         for method in [0, 3, 4, 5] {

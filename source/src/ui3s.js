@@ -28,7 +28,7 @@
   var KEY = 'femmobile3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
-  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', nm: FEMCount.START.s, open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, ov: 2, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', nm: FEMCount.START.s, open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, ov: 3, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
   var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
@@ -39,7 +39,7 @@
   var cv, ov, rctx, ctx, stage, img, zb, idb, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, zeps = 0, PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
   var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, bgJob = null, workTick = 0, hits = [];
   var ghost = null, ghostKey = '', insL = 0, insR = 0;
-  var C = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
+  var C = null, SC = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
   var ptrs = {}, gest = null, placed = [], camSaved = false, undoCfg = null;
 
   /* ---------- saved state ---------- */
@@ -86,6 +86,8 @@
       if (d.opt && typeof d.opt === 'object' && !Array.isArray(d.opt)) S.opt = d.opt;
       /* what was saved before the wind turbine stood on the floater w/ internal (no ov) keeps every choice but that floater, once */
       if (!(d.ov >= 2) && S.opt.turbine && typeof S.opt.turbine === 'object') delete S.opt.turbine.floater;
+      /* and what was saved before its tower had an inside opens on that one, once */
+      if (!(d.ov >= 3) && S.opt.turbine && typeof S.opt.turbine === 'object') delete S.opt.turbine.tower;
       var c = d.clip || {};
       S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, f: num(c.f, 0, 1, 0.5), sgn: c.sgn === -1 ? -1 : 1 };
     } catch (e) { /* start fresh */ }
@@ -128,7 +130,7 @@
         var e = FEMSX.pickEnt(ex, o); if (!e || sk[e.key]) return; sk[e.key] = 1; c.psup.push(o);
       });
       if (Array.isArray(q.mats)) c.mats.forEach(function (m, i) {
-        var s = q.mats[i] || {}; if (s.name !== undefined && s.name !== m.name) s = {};   // another part's material sat here, as the wall of a floater that has been changed for another
+        var s = q.mats[i] || {}; if (s.name !== undefined && s.name !== m.name) s = q.mats.filter(function (o) { return o && o.name === m.name; })[0] || {};   // another part's material sat here, since a part before it has been changed for another: its own is looked for by name
         m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.rho0 !== undefined) m.rho0 = num(s.rho0, 1, 1e5, m.rho0); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
       });
     } catch (e) { return FEMSX.defaults(ex); }
@@ -211,9 +213,11 @@
     }
     return out.slice(0, 2 * m);
   }
+  /* the name what is set on this example is kept under: an example that comes in two sizes keeps two */
+  function store() { return EX.store || S.id; }
   function remodel() {
     EX = FEMSX.build(S.id, S.level, S.opt[S.id]) || FEMSX.build((S.id = 'plate'), S.level);
-    CFG = S.cfg[S.id] = clean(EX, S.cfg[S.id]);
+    CFG = S.cfg[store()] = clean(EX, S.cfg[store()]);
     var m = EX.model, X = m.X, c = m.conn, i, k, e, f;
     SHELL = EX.kind === 'shell'; ND = SHELL ? 6 : 3; nn = X.length / 3;
     W0 = new Float32Array(X); W1 = new Float32Array(3 * nn);
@@ -274,11 +278,12 @@
   function setClip() {
     var c = S.clip, a = c.axis, p, i;
     if (!(BX[a][1] - BX[a][0] > CEPS)) c.axis = a = BX[1][1] - BX[1][0] > CEPS ? 1 : 0;   // a flat model has nothing to cut across its thickness
-    p = clipPos(); CL = !!c.on && !!C; CAPS = [];
+    p = clipPos(); CL = !!c.on && !!C; CAPS = []; SC = null;
     if (!CL) return;
     for (i = 0; i < nn; i++) { var v = c.sgn * (W0[3 * i + a] - p); C[i] = v > -CEPS && v < CEPS ? -CEPS : v; }   // a node on the plane is kept, so an edge or end face lying in it can still be seen and tapped
-    if (SHELL) return;
-    var cn = EX.model.conn, ne = cn.length / 8, E12 = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7], u = (a + 1) % 3, w = (a + 2) % 3, e, k;
+    var sol = SHELL && SK && FEMS.nSolids(EX.model); if (SHELL && !sol) return;
+    if (sol) { SC = new Float32Array(SK.nv); for (i = 0; i < SK.nv; i++) SC[i] = C[SK.node[i]]; }   // the solid cells beside the plates are cut with them
+    var cn = sol ? EX.model.solids.conn : EX.model.conn, ne = cn.length / 8, E12 = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7], u = (a + 1) % 3, w = (a + 2) % 3, e, k;
     for (e = 0; e < ne; e++) {
       var pos = 0, neg = 0;
       for (k = 0; k < 8; k++) { if (C[cn[8 * e + k]] > 0) pos++; else neg++; }
@@ -299,8 +304,8 @@
   }
   /* the colour value at a point of a cut face, 0 to 1, as the faces of the skin have it */
   function capT(q) {
-    if (TM === 2) { var cv = ui.cv; return ui.cmap(cv[q.la] + q.t * (cv[q.lb] - cv[q.la])); }
-    return TM === 1 ? NT[q.a] + q.t * (NT[q.b] - NT[q.a]) : 0;
+    if (TM === 2 && !SHELL) { var cv = ui.cv; return ui.cmap(cv[q.la] + q.t * (cv[q.lb] - cv[q.la])); }
+    return TM ? NT[q.a] + q.t * (NT[q.b] - NT[q.a]) : 0;
   }
   var QX = new Float64Array(12), QY = new Float64Array(12), QZ = new Float64Array(12), QT = new Float64Array(12);   // the corners of one cut face: a plane cuts at most twelve sides of a brick
   function capAt(k, q, X, Y, Z) { var a = q.a, b = q.b, t = q.t; QX[k] = X[a] + t * (X[b] - X[a]); QY[k] = Y[a] + t * (Y[b] - Y[a]); QZ[k] = Z[a] + t * (Z[b] - Z[a]); }
@@ -421,7 +426,7 @@
       if (t) PIC.toned(LUT, sh, 255, FID[i]); else PIC.flat(col[0] * sh, col[1] * sh, col[2] * sh, 255, FID[i]);
       PIC.tri(X, Y, Z, a, b, c, FT, o, o + 1, o + 2); PIC.tri(X, Y, Z, a, c, e, FT, o, o + 2, o + 3);
     }
-    if (CL && !SHELL) caps(X, Y, Z, B, style);
+    if (CL && CAPS.length) caps(X, Y, Z, B, style);
     if (SK) { if (W === W1) rasterSkin(SW1, SX1, SY1, SZ1, B, style); else rasterSkin(SW0, SX0, SY0, SZ0, B, style); }
   }
   /* The parts that are not elements, in the same picture and behind or in front of the mesh as they really are.
@@ -429,8 +434,9 @@
   function rasterSkin(W, X, Y, Z, B, style) {
     var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
     var Q = SK.quad, KC = [[pal.dry[0] * 0.9 + pal.acc3[0] * 0.1, pal.dry[1] * 0.9 + pal.acc3[1] * 0.1, pal.dry[2] * 0.9 + pal.acc3[2] * 0.1], pal.cap, pal.acc3, [96, 102, 116], pal.sup3, pal.dry], q;
-    PIC.clip(null, 0);   // the parts are drawn whole: the plane cuts the mesh alone
+    PIC.clip(null, 0); var cutS = CL && SC, on = false;   // the beams and other parts are drawn whole: the plane cuts the mesh, the solid cells and the beams that say so (cut)
     for (q = 0; q < SK.ql.length; q++) {
+      if (cutS && on !== (SK.kind[q] === 5 || (SK.ql[q] >= 0 && EX.model.lines[SK.ql[q]].cut === true))) { on = !on; PIC.clip(on ? SC : null, 0); }
       var o = 4 * q, a = Q[o], b = Q[o + 1], c = Q[o + 2], e = Q[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
       var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
@@ -447,10 +453,10 @@
   function meshLines(X, Y, Z) {
     PIC.clip(CL ? C : null, 0);
     for (var q = 0; q < EL.length; q += 2) { if (CL && C[EL[q]] > 0 && C[EL[q + 1]] > 0) continue; PIC.line(X, Y, Z, EL[q], EL[q + 1], zeps); }
-    if (CL && !SHELL) capLines(X, Y, Z);
+    if (CL && CAPS.length) capLines(X, Y, Z);
     if (SK && SK.edge.length) {   // the edges of the solid cells drawn with the parts
       var mv = X === X1, sx = mv ? SX1 : SX0, sy2 = mv ? SY1 : SY0, sz = mv ? SZ1 : SZ0, E2 = SK.edge;
-      PIC.clip(null, 0);
+      PIC.clip(CL ? SC : null, 0);
       for (q = 0; q < E2.length; q += 2) PIC.line(sx, sy2, sz, E2[q], E2[q + 1], zeps);
     }
   }
@@ -873,6 +879,7 @@
       for (i = 0; i < 4 * nF; i++) FT[i] = ui.cmap(ui.cv[FV[i]]); TM = 2;
       /* a beam has its own stress along its wall: it is shown for von Mises; the stress components in the picture's axes belong to the meshed walls only */
       if (SK) { var sv = f.id === 'vm' ? skinVm(r).v : FEMS.nSolids(EX.model) ? skinSolid(r, f.id).v : null; if (sv) for (i = 0; i < SK.nv; i++) ST[i] = sv[i] === sv[i] ? FEMRange.t(sv[i], R) : NaN; else ST.fill(NaN); }
+      if (SK && BN && r.solid6) for (i = 0; i < nn; i++) if (BN[i]) NT[i] = FEMRange.t(FEMS.stressOf6(r.solid6.subarray(6 * i, 6 * i + 6), f.id), R);   // for the cut faces of the solid cells
     }
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
     return !!why;
@@ -1574,13 +1581,37 @@
     $('partsS').innerHTML = h; $('partsS').hidden = !h;
     syncWaterS();
     h = '';
+    if (matGroups().length > 1) h = matRows();
+    else {
     CFG.mats.forEach(function (m, i) { if (m.t !== undefined && !m.fixed) h += '<label class="field"><span>' + esc(m.name) + ' thickness</span><input data-mat="t' + i + '" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m.t * 1e3).toPrecision(6)) + '"><span class="u">mm</span></label>'; });
     var m0 = CFG.mats[0];
     h += '<label class="field"><span>Elastic modulus E</span><input data-mat="E" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.E / 1e9).toPrecision(6)) + '"><span class="u">GPa</span></label>' +
       '<label class="field"><span>Poisson ratio</span><input data-mat="nu" type="number" inputmode="decimal" step="any" min="0" value="' + (+m0.nu.toPrecision(4)) + '"><span class="u"></span></label>' +
       '<label class="field"><span>Density (for Modes and weight)</span><input data-mat="rho" type="number" inputmode="decimal" step="any" min="0" value="' + (+(m0.rho0 !== undefined ? m0.rho0 : m0.rho).toPrecision(6)) + '"><span class="u">kg/m&sup3;</span></label>';
+    }
     $('matS').innerHTML = h;
     $('bSReset').disabled = sameAsStart();
+  }
+  /* The materials of the example, those of one part that start alike together: the walls of a hull share one steel, the layers of a blade are each their own.
+     With one such group a value typed is that of every material; with more, each group has boxes of its own. */
+  function matGroups() {
+    var out = [], by = {};
+    EX.mats.forEach(function (m, i) { var k = [m.part || '', m.E, m.nu, m.rho0 !== undefined ? m.rho0 : m.rho].join('|'); if (!by[k]) out.push(by[k] = { part: m.part || '', ix: [] }); by[k].ix.push(i); });
+    return out;
+  }
+  function groupOf(i) { return matGroups().filter(function (g) { return g.ix.indexOf(i) >= 0; })[0]; }
+  function matRows() {
+    var h = '', part = null;
+    function box(key, label, v) { return '<label><span>' + label + '</span><input data-mat="' + key + '" type="number" inputmode="decimal" step="any" min="0" value="' + v + '"></label>'; }
+    matGroups().forEach(function (g, gi) {
+      var i = g.ix[0], m = CFG.mats[i], many = g.ix.filter(function (j) { return CFG.mats[j].t !== undefined && !CFG.mats[j].fixed; });
+      if (g.part !== part) { h += (part ? '</details>' : '') + (g.part ? '<details class="mpart"' + (gi ? '' : ' open') + '><summary>' + esc(g.part) + '</summary>' : ''); part = g.part; if (EX.model.lam && !gi) h += '<p class="note">E of a layer is its stiffness along the blade; its other stiffnesses keep their share of it. A thickness is the largest the layer has, and the rest of it follows in proportion.</p>'; }
+      h += '<div class="mat"><b>' + g.ix.map(function (j) { return esc(CFG.mats[j].name); }).join(', ') + '</b>';
+      if (g.ix.length > 1) many.forEach(function (j) { h += '<div class="wide">' + box('t' + j, esc(CFG.mats[j].name) + ', mm', +(CFG.mats[j].t * 1e3).toPrecision(6)) + '</div>'; });
+      h += '<div class="boxes">' + (many.length && g.ix.length === 1 ? box('t' + many[0], 'Thick, mm', +(CFG.mats[many[0]].t * 1e3).toPrecision(6)) : many.length ? '' : '<label><span>Thick</span><i>as drawn</i></label>') +
+        box('E' + i, 'E, GPa', +(m.E / 1e9).toPrecision(6)) + box('nu' + i, 'Poisson', +m.nu.toPrecision(4)) + box('rho' + i, 'kg/m&sup3;', +(m.rho0 !== undefined ? m.rho0 : m.rho).toPrecision(6)) + '</div></div>';
+    });
+    return h + (part ? '</details>' : '');
   }
   function syncInfo() { $('meshSInfo').textContent = countLine() + '.'; $('bSReset').disabled = sameAsStart(); }
   /* the water of a floater: its draft, keel to waterline, and the ballast that lets it float there */
@@ -1599,15 +1630,16 @@
     changed(2); syncInfo(); syncWaterS(); if (was) solve(hot ? { heat: 1 } : undefined);
   }
   function setMat(key, val, box) {
-    var v = parseFloat(val), ok = false, m0 = CFG.mats[0], cur, msg = 'That value is outside what this model can use.';
+    var v = parseFloat(val), ok = false, own = /^(E|nu|rho)(\d+)$/.exec(key), m0 = CFG.mats[own ? +own[2] : 0], set = CFG.mats, cur, msg = 'That value is outside what this model can use.';
+    if (own) { key = own[1]; set = groupOf(+own[2]).ix.map(function (i) { return CFG.mats[i]; }); }   // the boxes of one group of materials
     if (key.charAt(0) === 't') {
       var m = CFG.mats[+key.slice(1)], top = tMax(EX) * 1e3; cur = m ? +(m.t * 1e3).toPrecision(6) : '';
       if (m && isFinite(v) && v >= 0.1 && v <= top) { m.t = v / 1e3; ok = true; } else msg = 'The thickness must be between 0.1 and ' + grp(top) + ' mm here. Thicker than that, it is a solid and not a shell.';
     }
-    else if (key === 'E') { cur = +(m0.E / 1e9).toPrecision(6); if (isFinite(v) && v >= 0.001 && v <= 10000) { CFG.mats.forEach(function (q) { q.E = v * 1e9; }); ok = true; } }
-    else if (key === 'nu') { cur = +m0.nu.toPrecision(4); msg = 'The Poisson ratio must be between 0 and 0.49.'; if (isFinite(v) && v >= 0 && v <= 0.49) { CFG.mats.forEach(function (q) { q.nu = v; }); ok = true; } }
+    else if (key === 'E') { cur = +(m0.E / 1e9).toPrecision(6); if (isFinite(v) && v >= 0.001 && v <= 10000) { set.forEach(function (q) { q.E = v * 1e9; }); ok = true; } }
+    else if (key === 'nu') { cur = +m0.nu.toPrecision(4); msg = 'The Poisson ratio must be between 0 and 0.49.'; if (isFinite(v) && v >= 0 && v <= 0.49) { set.forEach(function (q) { q.nu = v; }); ok = true; } }
     /* a material that keeps rho0 (the density typed) carries a little more or less where its mesh needs it to weigh what is drawn: it keeps that share */
-    else if (key === 'rho') { cur = +(m0.rho0 !== undefined ? m0.rho0 : m0.rho).toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { CFG.mats.forEach(function (q) { if (q.rho0 !== undefined) { q.rho *= v / q.rho0; q.rho0 = v; } else q.rho = v; }); ok = true; } }
+    else if (key === 'rho') { cur = +(m0.rho0 !== undefined ? m0.rho0 : m0.rho).toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { set.forEach(function (q) { if (q.rho0 !== undefined) { q.rho *= v / q.rho0; q.rho0 = v; } else q.rho = v; }); ok = true; } }
     if (!ok) { toast(msg, 'warn', 5000); if (box) box.value = cur; return; }   // the box goes back to the value in use
     var was = ui.mode === 'result' && !!ui.result, hot = was && !!ui.result.heat;
     changed(2); syncInfo(); if (was) solve(hot ? { heat: 1 } : undefined);
@@ -1632,7 +1664,7 @@
     var nSol = FEMS.nSolids(m), nBeam = (m.lines || []).some(function (l) { return l.kind === 'beam' || l.kind === 'rod'; });
     h += '</table><p>' + (nBeam ? 'A beam is drawn as the tube or box it stands for, and is worked out as a line with that section: its colour is the stress along its wall from pull, bending, shear and twisting. ' : '') + (nSol ? 'The solid cells are worked out together with the plates in one model. Their stresses are brought from the cell centres to the nodes, as in the solid examples. A solid cell moves its nodes and does not turn them, so where a plate meets the cells stiff links tie its edge to the cells beside it. ' : '') + 'A stiff link holds two nodes as one rigid piece' + (nBeam ? ', a joint is a ring of such links.' : '.');
     var masses = (m.points || []).filter(function (p) { return p.m > 0 && !p.inside; }), ballast = 0, nBal = 0;
-    (m.points || []).forEach(function (p) { if (p.m > 0 && p.inside) { ballast += p.m; nBal++; } });   // inside the hull, not drawn
+    (m.points || []).forEach(function (p) { if (p.m > 0 && p.of) h += ' A mass of ' + f3(p.m / 1e3) + ' t stands for ' + esc(p.of) + ' and is not drawn.'; else if (p.m > 0 && p.inside) { ballast += p.m; nBal++; } });   // inside the hull, not drawn
     if (nBal) h += ' The ballast inside the hull, ' + grp(ballast / 1e3) + ' t in all, sits on ' + grp(nBal) + ' nodes and is not drawn.';
     if (masses.length) h += ' The dark block is a mass of ' + masses.map(function (p) { return f3(p.m / 1e3) + ' t'; }).join(', ') + ': it weighs under own weight and swings in the vibration modes.';
     return h + '</p>';
@@ -1646,7 +1678,7 @@
     h += '<p>Largest movement</p><div class="big">' + fmtR(r.maxU, 'u') + '</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
     /* a model of beams or of solid cells alone has no plate to speak of: its largest stress is the beams' or the cells' */
     var noPlate = SHELL && !EX.model.conn.length, sv0 = noPlate && !(r.maxVmAt >= 0) ? skinVm(r) : null;
-    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(sv0 ? sv0.top : r.maxVm, 's') + '</div><p>' + (sv0 ? 'in the wall of a beam, where the picture is reddest' : 'at ' + where(r.maxVmAt) + (noPlate ? ', in the solid cells' : SHELL ? ', the worse of the two faces of the plate' : '')) + '. Tap a point of the picture to read its values.</p>' + (r.maxVmSharp ? '<p>That point is at or right next to a corner of the mesh where a plate runs out to a sharp point, as where the side of a pontoon touches the round wall of its column. The stress there has no finite answer: it grows as the mesh gets finer, so take the stress a little way off that point as the one to judge by.</p>' : '');
+    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(sv0 ? sv0.top : r.maxVm, 's') + '</div><p>' + (sv0 ? 'in the wall of a beam, where the picture is reddest' : 'at ' + where(r.maxVmAt) + (noPlate ? ', in the solid cells' : SHELL ? EX.model.lam ? ', the largest of the two faces of a plate and, in the blades, of the three layers shown' : ', the worse of the two faces of the plate' : '')) + '. Tap a point of the picture to read its values.</p>' + (r.maxVmSharp ? '<p>That point is at or right next to a corner of the mesh where a plate runs out to a sharp point, as where the side of a pontoon touches the round wall of its column. The stress there has no finite answer: it grows as the mesh gets finer, so take the stress a little way off that point as the one to judge by.</p>' : '');
     if (!noPlate) {
     h += '<h3>Stress components</h3><table><tr><th>' + su + '</th><th>Lowest</th><th>Highest</th></tr>';
     FS.forEach(function (f) {
@@ -1806,12 +1838,13 @@
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     var o = Object.assign({}, EX.opt); o[key] = val; S.opt[S.id] = o;
     function set(c) { return (c.pts || []).length + (c.psup || []).length + c.loads.filter(function (l) { return l.v; }).length + Object.keys(c.sup).length; }
-    var had = set(CFG), old = {}, dOld = FEMSX.defaults(EX).sup, supOld = CFG.sup;
+    var had = set(CFG), kept = store(), old = {}, dOld = FEMSX.defaults(EX).sup, supOld = CFG.sup;
     EX.regions.forEach(function (r) { old[r.name] = 1; });
     ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
     ui.dropped = 0; clearSel(); remodel();
     // a part that comes with the choice brings its own hold: the foot of a tower that no longer floats is held again,
     // and so does a part built anew that cannot take the hold it had
+    if (store() !== kept) { save(); sync(); syncSheet(); drawNow(); if (was) solve(); return; }   // the same part in another size: it has its own loads and supports
     var dNew = FEMSX.defaults(EX), came = 0, went = 0;
     EX.regions.forEach(function (r) { if ((!old[r.name] || supOld[r.name]) && dNew.sup[r.name] && !CFG.sup[r.name]) { CFG.sup[r.name] = dNew.sup[r.name]; came++; } });
     Object.keys(dOld).forEach(function (n) { if (supOld[n] === dOld[n] && !EX.byName[n]) went++; });   // and the hold of a part that went with the choice is no loss
@@ -1989,7 +2022,7 @@
     on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('bSReset', 'click', function () {
       var was = ui.mode === 'result' && !!ui.result;
-      S.cfg[S.id] = null; CFG = S.cfg[S.id] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (was) solve(); else toast('The starting set-up is back.');
+      CFG = S.cfg[store()] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (was) solve(); else toast('The starting set-up is back.');
     });
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new ResizeObserver(function () { resize(); }).observe(stage);

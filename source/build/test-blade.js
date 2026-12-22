@@ -27,7 +27,7 @@ const B = X.BLADE;
 // ---------- 2. the mesh at the three levels ----------
 const want = [[6, 16, 2], [12, 40, 3], [16, 56, 4]];
 [0, 1, 2].forEach((lv) => {
-  const ex = X.build('blade', lv), m = ex.model, nn = m.X.length / 3, ne = m.conn.length / 4, [n, nL, nw] = want[lv];
+  const ex = X.build('blade', lv, { blade: 'plain' }), m = ex.model, nn = m.X.length / 3, ne = m.conn.length / 4, [n, nL, nw] = want[lv];
   ok(ex.kind === 'shell' && ne === (2 * n + nw) * nL, 'level ' + lv + ': ' + ne + ' elements, two skins and the web');
   ok(nn === (2 * n + nw - 1) * (nL + 1), 'level ' + lv + ': ' + nn + ' nodes, so nose, tail and web edges are shared', nn + ' want ' + (2 * n + nw - 1) * (nL + 1));
   // every element: positive area, and its four corners nearly in one plane compared with the wall
@@ -51,7 +51,7 @@ const want = [[6, 16, 2], [12, 40, 3], [16, 56, 4]];
 
 // ---------- 3. size, loads and answers ----------
 {
-  const ex = X.build('blade', 1), m = ex.model, cfg = X.defaults(ex);
+  const ex = X.build('blade', 1, { blade: 'plain' }), m = ex.model, cfg = X.defaults(ex);
   let ymin = Infinity, ymax = -Infinity, ytmin = Infinity, ytmax = -Infinity;
   for (let i = 0; i < m.X.length / 3; i++) {
     if (Math.abs(m.X[3 * i]) < 1e-9) { ymin = Math.min(ymin, Math.hypot(m.X[3 * i + 1], m.X[3 * i + 2]) * Math.sign(m.X[3 * i + 1])); ymax = Math.max(ymax, Math.hypot(m.X[3 * i + 1], m.X[3 * i + 2]) * Math.sign(m.X[3 * i + 1])); }
@@ -86,7 +86,7 @@ const want = [[6, 16, 2], [12, 40, 3], [16, 56, 4]];
 // ---------- 4. on the page ----------
 (async () => {
   const toast = (t) => t.text('toastText');
-  let t = H.open({ hash: '#blade' }); await t.wait(20);
+  let t = H.open({ hash: '#blade', storage: { 'femmobile3s.v1': JSON.stringify({ v: 1, ov: 3, opt: { blade: { blade: 'plain' } } }) } }); await t.wait(20);
   ok(t.errors.length === 0 && t.S().id === 'blade' && t.ui().on, 'the link ending in #blade opens the blade', t.errors);
   ok(Array.from(t.doc.querySelectorAll('#menu [data-exo]')).some((b) => b.textContent === 'Turbine blade'), 'the menu lists Turbine blade');
   t.click('#toolsS [data-ms="support"]'); t.frame();

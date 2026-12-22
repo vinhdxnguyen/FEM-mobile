@@ -332,7 +332,7 @@ var FLOATIN = (function () {
     return { groups: g, plates: plates, beams: beams, total: plates + beams };
   }
 
-  return { STEEL: STEEL, HULL: HULL, THICK: THICK, LEVELS: LEVELS, SECTIONS: SECTIONS, PROPS: PROPS, DEEP: DEEP, SPACING: SPACING,
+  return { STEEL: STEEL, HULL: HULL, THICK: THICK, LEVELS: LEVELS, SECTIONS: SECTIONS, PROPS: PROPS, props: props, DEEP: DEEP, SPACING: SPACING,
     longU: longU, sideV: sideV, stations: stations, partials: partials, longFrom: longFrom, longTo: longTo, hubCorner: hubCorner,
     outerAngles: outerAngles, centreAngles: centreAngles, placeAngles: placeAngles, build: build, steel: steel, measureOf: measureOf, turned: turned };
 })();
