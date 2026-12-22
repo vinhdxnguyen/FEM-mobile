@@ -174,10 +174,12 @@ function says(t, what, name, extra) {
       Object.defineProperty(w.HTMLElement.prototype, 'clientWidth', { configurable: true, get() { return this.id === 'mMesh' ? room : 0; } });
       Object.defineProperty(w.HTMLElement.prototype, 'scrollWidth', { configurable: true, get() { return this.id === 'mMesh' ? Math.max(room, this.textContent.length * 5) : 0; } }); } });
     await t.wait(60); t.api().level(1); const see = async (w) => { room = w; t.win.dispatchEvent(new t.win.Event('resize')); await t.wait(45); return [t.text('mMesh').replace(/\u00a0/g, ' '), t.doc.getElementById('mMesh').className]; };
-    const full = '9,960 shells · 5,820 beams · 192 cells · 9,839 nodes · 59,034 unknowns', a = await see(1000), n = full.length * 5;
+    const m = await mesh(t), names = ['shell', 'beam', 'cell', 'node', 'unknown'], put = (f) => names.map((k) => f(m[k]) + ' ' + k + 's').join(' · ');
+    const k1 = (v) => (v < 1000 ? '' + v : v < 99950 ? (v / 1000).toFixed(1) + 'k' : Math.round(v / 1000) + 'k'), k0 = (v) => (v < 9950 ? k1(v) : Math.round(v / 1000) + 'k');
+    const full = put((v) => v.toLocaleString('en-US')), a = await see(1000), n = full.length * 5; ok(names.every((k) => m[k] > 0) && m.shell > 1000 && m.unknown > 10000, 'the turbine has shells, beams and cells', JSON.stringify(m));
     ok(a[0] === full && a[1] === '', 'the turbine, with room', a.join());
-    const b = await see(n - 1); ok(b[0] === '10.0k shells · 5.8k beams · 192 cells · 9.8k nodes · 59.0k unknowns' && b[1] === '', 'with a little less, in thousands', b.join());
-    const c = await see(b[0].length * 5 - 1); ok(c[0] === '10k shells · 5.8k beams · 192 cells · 9.8k nodes · 59k unknowns' && c[1] === '', 'with less again, without the decimal', c.join());
+    const b = await see(n - 1); ok(b[0] === put(k1) && b[1] === '', 'with a little less, in thousands', b.join());
+    const c = await see(b[0].length * 5 - 1); ok(c[0] === put(k0) && c[1] === '', 'with less again, without the decimal', c.join());
     const d = await see(100); ok(d[0] === full && d[1] === 'two', 'with none, in full on two lines', d.join());
     const e = await see(1000); ok(e[0] === full && e[1] === '', 'and back', e.join()); ok(meter(t).meshText().replace(/\u00a0/g, ' ') === full, 'the full numbers stay known'); t.close();
   }
