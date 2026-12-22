@@ -18,7 +18,7 @@ var FEMMLUI = (function () {
   function clock() { return window.performance && performance.now ? performance.now() : Date.now(); }
   function on() { var k = K(); return !!k && k.ui.on && !!ex() && ex().id === ID; }
   function n3(v) { return String(+(+v).toPrecision(3)); }
-  function pct(a, b) { var v = 100 * (a / b - 1), s = Math.abs(v); return (v < 0 ? '\u2212' : '+') + (s < 0.005 ? '0' : s < 0.095 ? s.toFixed(2) : s.toFixed(1)) + ' %'; }
+  function pct(a, b) { var v = 100 * (a / b - 1), s = Math.abs(v); return s < 0.005 ? '0 %' : (v < 0 ? '\u2212' : '+') + (s < 0.095 ? s.toFixed(2) : s.toFixed(1)) + ' %'; }
   function ms(t) { return t < 0.095 ? t.toFixed(2) : t < 9.95 ? t.toFixed(1) : String(Math.round(t)); }
 
   /* ---------- the model file ---------- */

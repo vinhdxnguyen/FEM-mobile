@@ -10,5 +10,5 @@ for (const level of only === undefined ? [0, 1, 2] : [+only]) {
     ML.result(p.ex, p.cfg, U); const t3 = ms(); if (i >= 10) { fe.push(t1 - t0); ml.push(t2 - t1); st.push(t3 - t2); all += t1 - t0; }   // the first ten warm the engine up
   });
   const sum = (v) => v.reduce((a, b) => a + b, 0), a = middle(fe.slice()), b = middle(ml.slice()), c = middle(st.slice());
-  console.log(['Coarse', 'Normal', 'Fine'][level] + ', ' + plates[0].ex.model.X.length * 2 + ' unknowns: movements ' + a.toFixed(1) + ' ms by the solver, ' + b.toFixed(2) + ' ms by the model (' + (a / b).toFixed(0) + ' times faster); stresses ' + c.toFixed(1) + ' ms after either, so with them ' + ((a + c) / (b + c)).toFixed(1) + ' times. ' + n + ' plates, movements only: ' + (sum(fe) / 1000).toFixed(1) + ' s against ' + (sum(ml) / 1000).toFixed(2) + ' s');
+  console.log(['Coarse', 'Normal', 'Fine'][level] + ', ' + plates[0].ex.model.X.length / 3 + ' nodes: movements ' + a.toFixed(1) + ' ms by the solver, ' + b.toFixed(2) + ' ms by the model (' + (a / b).toFixed(0) + ' times faster); stresses ' + c.toFixed(1) + ' ms after either, so with them ' + ((a + c) / (b + c)).toFixed(1) + ' times. ' + n + ' plates, movements only: ' + (sum(fe) / 1000).toFixed(1) + ' s against ' + (sum(ml) / 1000).toFixed(2) + ' s');
 }

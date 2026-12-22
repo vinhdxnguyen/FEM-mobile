@@ -134,13 +134,13 @@ The two turns of every node come from the slopes of the shapes in the same way, 
 
 That is the error against the solver; the mesh has its own on top. Against Navier's series the plate the example opens with is 0.1% low in movement and 0.9% low in stress on Normal, 0.02% high and 0.2% low on Fine. The largest errors come with a small load beside an edge or in a corner. With a load on more than a tenth of the plate the largest movement was never more than 1.0% off.
 
-**How fast it is.** On a four-core cloud machine with Node, one processor, plates drawn at random (`plate-time.js`; not measured on a phone):
+**How fast it is.** On a four-core cloud machine with Node, one processor, plates drawn at random (`plate-time.js`; not measured on a phone). The unknowns are those of a plate simply supported all round; fixed edges leave fewer:
 
 | Mesh | Unknowns | Movements, solver | Movements, model | With the stresses, solver | With the stresses, model |
 |---|---|---|---|---|---|
-| Coarse, 16 × 16 | 1,734 | 5.4 ms | 0.4 ms | 8.4 ms | 3.4 ms |
-| Normal, 32 × 32 | 6,534 | 32 ms | 0.75 ms | 49 ms | 18 ms |
-| Fine, 64 × 64 | 25,350 | 200 ms | 1.2 ms | 260 ms | 58 ms |
+| Coarse, 16 × 16 | 1,474 | 5.4 ms | 0.4 ms | 8.4 ms | 3.4 ms |
+| Normal, 32 × 32 | 6,018 | 32 ms | 0.75 ms | 49 ms | 18 ms |
+| Fine, 64 × 64 | 24,322 | 200 ms | 1.2 ms | 260 ms | 58 ms |
 
 A plate is a small job for the solver, so on the screen the two feel alike. The gain shows where many plates are asked for at once: the movements of 1,000 plates on Normal take 0.7 s with the model and 30 s with the solver. The stresses take the same time after either. Making the plates and training took 6½ minutes on that machine, as long as about 12,000 solves, so a model like this pays for itself only where the same kind of part is asked for again and again.
 
