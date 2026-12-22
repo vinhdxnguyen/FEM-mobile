@@ -51,8 +51,8 @@ fn gp() -> f64 { 1.0 / 3f64.sqrt() }
 const DIRECT_WORK: f64 = 6e8;
 const DIRECT_WORK_REST: f64 = 1e8;
 const DIRECT_WORK_SOLID: f64 = 3e7;
-/// Up to this many nodes both orderings are tried and the lighter one kept.
-const TRY_BOTH: usize = 3000;
+/// At rest a factor of a solid is only looked at up to this many nodes.
+const TRY_FACTOR: usize = 3000;
 /// A solid stepped in time: with this many rounds in a step or more the factor is looked at after all, and taken
 /// when it earns back the work of making it within this many steps.
 const MANY_ROUNDS: f64 = 25.0;
@@ -252,14 +252,10 @@ fn cg1(a: &BlockCsr, dinv: &[f64], r: &mut [f64], x: &mut [f64], w: &mut [f64], 
 enum HFac { Sparse(SparseChol), Cg(BlockCsr, Vec<f64>) }
 /// What a second look at the solver needs: the nodes' places and the memory allowed.
 struct Later { x: Vec<f64>, mem: f64 }
-/// The structure of the factor. Nested dissection is worked out in a few thousandths of a second and gives the lighter factor on every
-/// mesh of some size. Minimum degree can win on a small, ragged mesh, where it is cheap to try; on a large solid it alone takes longer
-/// than the whole solve.
+/// The structure of the factor, on whichever order needs less work: nested dissection by coordinates or minimum degree.
 fn plan_factor(nn: usize, g: &Graph, x: &[f64]) -> SparseChol {
-    let probe = BlockCsr { nn, b: 1, ptr: g.ptr.clone(), col: g.list.clone(), val: Vec::new() };
-    let mut sc: SparseChol = SparseChol::symbolic(&probe, nested_dissection(nn, g, x));
-    if nn <= TRY_BOTH { let a: SparseChol = SparseChol::symbolic(&probe, min_degree(nn, g)); if a.flops < sc.flops { sc = a; } }
-    sc
+    let (a, b): (SparseChol, SparseChol) = (SparseChol::plan(g, 1, nested_dissection(nn, g, x)), SparseChol::plan(g, 1, min_degree(nn, g)));
+    if b.flops < a.flops { b } else { a }
 }
 /// The operator of the steps in time, and of the solve at rest (s = 0). All vectors run over all the nodes; held ones stay zero.
 pub struct HeatOp { n: usize, fix: Vec<u8>, cap: Vec<f64>, fac: HFac, rtol: f64, pub its: usize, pub kind: i32, pub bytes: f64, pub cancelled: bool, last: Vec<f64>, r: Vec<f64>, d: Vec<f64>, w: Vec<f64>, later: Option<Later>, solves: usize }
@@ -274,7 +270,7 @@ impl HeatOp {
         // A solid: conjugate gradients cost nothing to set up and need few rounds on a chunky mesh, where a factor is heavy. Stepped in
         // time it starts that way at any size and `rethink` looks again after three steps; at rest a factor is only planned on a small mesh.
         let later = kind == 0 && m.nen == 8 && s != 0.0;
-        if kind == 0 && m.nen == 8 && (later || nn > TRY_BOTH) { kind = 3; }
+        if kind == 0 && m.nen == 8 && (later || nn > TRY_FACTOR) { kind = 3; }
         if kind != 3 {
             let sc = plan_factor(nn, &g, &m.x);
             let fits = sc.bytes() + ab + vecs <= mem;
@@ -291,7 +287,7 @@ impl HeatOp {
         if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
         let (fac, bytes) = if kind == 2 {
             let mut sc = symb.take().unwrap();
-            let mut cb = |j: usize| progress(2, j as f64 / nn as f64);
+            let mut cb = |done: f64| progress(2, done);
             match sc.factor(&a, &mut cb) { Ok(()) => {}, Err(-2) => return Err((Fail::Cancelled, -1, 0.0)), Err(node) => return Err((Fail::Unstable, node, 0.0)) }
             let b = sc.bytes(); (HFac::Sparse(sc), b)
         } else {
@@ -317,7 +313,7 @@ impl HeatOp {
             let mut ptr = Vec::with_capacity(n + 1); let mut list: Vec<u32> = Vec::with_capacity(a.col.len()); ptr.push(0);
             for i in 0..n { for p in a.ptr[i]..a.ptr[i + 1] { if a.col[p] as usize != i { list.push(a.col[p]); } } ptr.push(list.len()); }
             let mut sc = plan_factor(n, &Graph { ptr, list }, &l.x);
-            let cg = avg * (a.col.len() + 6 * n) as f64; let direct = (2 * sc.rows.len() + 2 * n) as f64;
+            let cg = avg * (a.col.len() + 6 * n) as f64; let direct = (2 * sc.fill + 2 * n) as f64;
             if 3.0 * direct > cg || sc.flops > PAYBACK * (cg - direct) || sc.bytes() > SOFT_MEM || self.bytes + sc.bytes() > l.mem { return; }
             if sc.factor(a, &mut |_| true).is_err() { return; }
             self.bytes += sc.bytes() - a.bytes() - (n * 8) as f64;

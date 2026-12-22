@@ -40,9 +40,12 @@ var FEM3 = (function () {
   }
 
   /* ---------- element matrices ---------- */
+  /* The four functions below fill the array given as their last argument, when there is one, so that a model of twenty thousand beams
+     does not leave a hundred thousand small arrays behind. */
+  function room(a) { if (!a) return new Float64Array(144); a.fill(0); return a; }
   /* Local 12x12 stiffness, DOF order u v w rx ry rz at end 1 then end 2. Exact for a Timoshenko beam. */
-  function kLocal(L, E, G, s) {
-    var k = new Float64Array(144);
+  function kLocal(L, E, G, s, into) {
+    var k = room(into);
     function set(i, j, v) { k[i * 12 + j] = v; k[j * 12 + i] = v; }
     var ea = E * s.A / L, gj = G * s.J / L;
     set(0, 0, ea); set(0, 6, -ea); set(6, 6, ea);
@@ -60,22 +63,23 @@ var FEM3 = (function () {
   }
   /* Local 12x12 consistent mass with rotary inertia, from the same shape functions as the stiffness (so shear is in them: py, pz as in kLocal). */
   var GX = [0.0694318442029737, 0.3300094782075719, 0.6699905217924281, 0.9305681557970263], GW = [0.1739274225687269, 0.3260725774312731, 0.3260725774312731, 0.1739274225687269];
-  function mLocal(L, rho, s, py, pz) {
-    var m = new Float64Array(144), mt = rho * s.A * L;
-    function add(i2, j2, v) { m[i2 * 12 + j2] += v; if (i2 !== j2) m[j2 * 12 + i2] += v; }
-    add(0, 0, mt / 3); add(0, 6, mt / 6); add(6, 6, mt / 3);
-    var jp = rho * (s.Iy + s.Iz) * L;
-    add(3, 3, jp / 3); add(3, 9, jp / 6); add(9, 9, jp / 3);
-    function plane(phi, dof, sg, I) {
-      for (var g = 0; g < 4; g++) {
-        var x = GX[g], x2 = x * x, x3 = x2 * x, d = 1 + phi, w = GW[g] * L * rho, i, j;
-        var Nv = [(1 - 3 * x2 + 2 * x3 + phi * (1 - x)) / d, L * (x - 2 * x2 + x3 + phi * (x - x2) / 2) / d, (3 * x2 - 2 * x3 + phi * x) / d, L * (-x2 + x3 - phi * (x - x2) / 2) / d];
-        var Nt = [6 * (x2 - x) / L / d, (1 - 4 * x + 3 * x2 + phi * (1 - x)) / d, 6 * (x - x2) / L / d, (3 * x2 - 2 * x + phi * x) / d];
-        for (i = 0; i < 4; i++) for (j = i; j < 4; j++) add(dof[i], dof[j], w * (s.A * Nv[i] * Nv[j] + I * Nt[i] * Nt[j]) * sg[i] * sg[j]);
+  var MV = new Float64Array(4), MT = new Float64Array(4), D_Z = [1, 5, 7, 11], D_Y = [2, 4, 8, 10], S_Z = [1, 1, 1, 1], S_Y = [1, -1, 1, -1];
+  function mPlane(m, L, rho, A, phi, dof, sg, I) {   // bending in one plane, Gauss point by Gauss point
+    for (var g = 0; g < 4; g++) {
+      var x = GX[g], x2 = x * x, x3 = x2 * x, d = 1 + phi, w = GW[g] * L * rho, i, j;
+      MV[0] = (1 - 3 * x2 + 2 * x3 + phi * (1 - x)) / d; MV[1] = L * (x - 2 * x2 + x3 + phi * (x - x2) / 2) / d; MV[2] = (3 * x2 - 2 * x3 + phi * x) / d; MV[3] = L * (-x2 + x3 - phi * (x - x2) / 2) / d;
+      MT[0] = 6 * (x2 - x) / L / d; MT[1] = (1 - 4 * x + 3 * x2 + phi * (1 - x)) / d; MT[2] = 6 * (x - x2) / L / d; MT[3] = (3 * x2 - 2 * x + phi * x) / d;
+      for (i = 0; i < 4; i++) for (j = i; j < 4; j++) {
+        var v = w * (A * MV[i] * MV[j] + I * MT[i] * MT[j]) * sg[i] * sg[j]; m[dof[i] * 12 + dof[j]] += v; if (i !== j) m[dof[j] * 12 + dof[i]] += v;
       }
     }
-    plane(py || 0, [1, 5, 7, 11], [1, 1, 1, 1], s.Iz);
-    plane(pz || 0, [2, 4, 8, 10], [1, -1, 1, -1], s.Iy);
+  }
+  function mLocal(L, rho, s, py, pz, into) {
+    var m = room(into), mt = rho * s.A * L, jp = rho * (s.Iy + s.Iz) * L;
+    m[0] = mt / 3; m[6] = m[72] = mt / 6; m[78] = mt / 3;
+    m[39] = jp / 3; m[45] = m[111] = jp / 6; m[117] = jp / 3;
+    mPlane(m, L, rho, s.A, py || 0, D_Z, S_Z, s.Iz);
+    mPlane(m, L, rho, s.A, pz || 0, D_Y, S_Y, s.Iy);
     return m;
   }
   /* A bar carries force along its length only: its ends are pinned, so it has no bending, shear or twisting stiffness. */
@@ -99,8 +103,8 @@ var FEM3 = (function () {
     return [ex[0], ex[1], ex[2], ey[0], ey[1], ey[2], ez[0], ez[1], ez[2]];
   }
   /* Local end DOFs of the elastic part = B * global DOFs of the two nodes (rotation plus rigid end offsets). */
-  function elemB(R, ra, rb) {
-    var B = new Float64Array(144), e, i, j;
+  function elemB(R, ra, rb, into) {
+    var B = room(into), e, i, j;
     for (e = 0; e < 2; e++) {
       var r = e ? rb : ra, o = 6 * e, M = [0, r[2], -r[1], -r[2], 0, r[0], r[1], -r[0], 0];   // M*theta = theta x r
       for (i = 0; i < 3; i++) for (j = 0; j < 3; j++) {
@@ -111,10 +115,24 @@ var FEM3 = (function () {
     }
     return B;
   }
-  function btab(B, A) {   // B' * A * B for 12x12 arrays
-    var T = new Float64Array(144), out = new Float64Array(144), i, j, k, s;
-    for (i = 0; i < 12; i++) for (j = 0; j < 12; j++) { s = 0; for (k = 0; k < 12; k++) s += A[i * 12 + k] * B[k * 12 + j]; T[i * 12 + j] = s; }
-    for (i = 0; i < 12; i++) for (j = 0; j < 12; j++) { s = 0; for (k = 0; k < 12; k++) s += B[k * 12 + i] * T[k * 12 + j]; out[i * 12 + j] = s; }
+  /* B' * A * B for a 12x12 array A and a B as elemB lays it out: each end by itself, its turnings after its movements. Only the terms
+     that can be other than zero are added up, in the order of the full sum, so the result is the full sum to the last bit. */
+  var TT = new Float64Array(144);
+  function btab(B, A, into) {
+    var T = TT, out = into || new Float64Array(144), i, j, o, a, q;
+    for (i = 0; i < 144; i += 12) for (o = 0; o < 12; o += 6) {
+      a = i + o; var a0 = A[a], a1 = A[a + 1], a2 = A[a + 2], a3 = A[a + 3], a4 = A[a + 4], a5 = A[a + 5];
+      for (j = o; j < o + 3; j++) { q = 12 * o + j; T[i + j] = 0 + a0 * B[q] + a1 * B[q + 12] + a2 * B[q + 24]; }
+      for (; j < o + 6; j++) { q = 12 * o + j; T[i + j] = 0 + a0 * B[q] + a1 * B[q + 12] + a2 * B[q + 24] + a3 * B[q + 36] + a4 * B[q + 48] + a5 * B[q + 60]; }
+    }
+    for (o = 0; o < 12; o += 6) {
+      a = 12 * o;
+      for (i = o; i < o + 6; i++) {
+        q = a + i; var b0 = B[q], b1 = B[q + 12], b2 = B[q + 24];
+        if (i < o + 3) for (j = 0; j < 12; j++) out[12 * i + j] = 0 + b0 * T[a + j] + b1 * T[a + 12 + j] + b2 * T[a + 24 + j];
+        else { var b3 = B[q + 36], b4 = B[q + 48], b5 = B[q + 60]; for (j = 0; j < 12; j++) out[12 * i + j] = 0 + b0 * T[a + j] + b1 * T[a + 12 + j] + b2 * T[a + 24 + j] + b3 * T[a + 36 + j] + b4 * T[a + 48 + j] + b5 * T[a + 60 + j]; }
+      }
+    }
     return out;
   }
   /* Everything the solver needs to know about each element. */

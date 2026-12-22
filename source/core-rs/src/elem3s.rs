@@ -126,6 +126,89 @@ pub fn shell_k(x: &[f64], e: f64, nu: f64, t: f64, kd: f64) -> ShellK {
     rotate(&mut k, 24, &f.r);
     ShellK { k, mm, area, f, ok }
 }
+/// The area of a shell element, the same sum as in `shell_k`; below zero where the element is badly shaped.
+pub fn shell_area(x: &[f64]) -> f64 {
+    let f = frame4(x); let gpv = gp(); let mut area = 0.0;
+    for g in 0..4 { let w = sh4(XI[g] * gpv, ET[g] * gpv, &f.x, &f.y).det; if !(w > 0.0) { return -1.0; } area += w; }
+    area
+}
+/// The same shell stiffness as `shell_k`, several times faster: a flat element keeps its movements in the plane (with the turn about
+/// the normal) apart from its bending, so two 12 x 12 tables are worked out in place of one of 24 x 24 full of zeros, and only
+/// one half of the symmetric result is turned to the global axes. The sums are taken in another order, so the numbers differ
+/// from `shell_k` in their last digits: it serves the sparse and iterative solvers and leaves the profile solver its bit-for-bit results.
+/// `k`: 24 x 24, row by row. Returns (usable, warp).
+pub fn shell_k_fast(x: &[f64], e: f64, nu: f64, t: f64, kd: f64, k: &mut [f64]) -> (bool, f64) {
+    let f = frame4(x); let (xs, ys) = (f.x, f.y); let d = shell_d(e, nu, t); let gpv = gp();
+    let s0 = sh4(0.0, 0.0, &xs, &ys); let (j0, jj0) = (s0.det, s0.j);
+    let ga = tie(0.0, 1.0, 0, &xs, &ys); let gc = tie(0.0, -1.0, 0, &xs, &ys); let gb = tie(-1.0, 0.0, 1, &xs, &ys); let gd = tie(1.0, 0.0, 1, &xs, &ys);
+    // in the plane: u, v and the turn about the normal of every corner; across it: w and the two turns. The upper halves are summed.
+    let mut kp = [[0.0f64; 12]; 12]; let mut kb = [[0.0f64; 12]; 12]; let mut kma = [[0.0f64; 4]; 12]; let mut kaa = [0.0f64; 16];
+    let (dm0, dm1, dm2) = (d.dm[0], d.dm[1], d.dm[8]); let (db0, db1, db2) = (d.db[0], d.db[1], d.db[8]);
+    for g in 0..4 {
+        let (xi, et) = (XI[g] * gpv, ET[g] * gpv); let s = sh4(xi, et, &xs, &ys); let w = s.det; let j = s.j;
+        let (mut rd, mut sx, mut sy) = ([0.0f64; 12], [0.0f64; 12], [0.0f64; 12]);
+        for i in 0..4 { rd[3 * i] = 0.5 * s.ny[i]; rd[3 * i + 1] = -0.5 * s.nx[i]; rd[3 * i + 2] = s.n[i]; }
+        for i in 0..4 { for c in 0..3 {
+            let q = 6 * i + 2 + c; let gx = 0.5 * (1.0 + et) * ga[q] + 0.5 * (1.0 - et) * gc[q]; let ge = 0.5 * (1.0 + xi) * gd[q] + 0.5 * (1.0 - xi) * gb[q];
+            sx[3 * i + c] = (j[3] * gx - j[1] * ge) / w; sy[3 * i + c] = (-j[2] * gx + j[0] * ge) / w;
+        } }
+        let (wd, ws) = (w * kd * d.g * t, w * d.ks); let (m0, m1, m2) = (w * dm0, w * dm1, w * dm2); let (b0, b1, b2) = (w * db0, w * db1, w * db2);
+        for a in 0..4 {
+            let (nx, ny) = (s.nx[a], s.ny[a]); let (axx, axy, ayx, ayy, asx, asy) = (m0 * nx, m1 * nx, m1 * ny, m0 * ny, m2 * ny, m2 * nx);
+            // the turn about x bends along y with a minus sign, the turn about y along x
+            let (bxx, bxy, byx, byy, bsx, bsy) = (b0 * nx, b1 * nx, b1 * ny, b0 * ny, b2 * ny, b2 * nx);
+            for b in a..4 {
+                let (px, py) = (s.nx[b], s.ny[b]); let (r, c) = (3 * a, 3 * b);
+                kp[r][c] += axx * px + asx * py; kp[r][c + 1] += axy * py + asx * px; kp[r + 1][c] += ayx * px + asy * py; kp[r + 1][c + 1] += ayy * py + asy * px;
+                kb[r + 1][c + 1] += byy * py + bsy * px; kb[r + 1][c + 2] -= byx * px + bsy * py; kb[r + 2][c + 1] -= bxy * py + bsx * px; kb[r + 2][c + 2] += bxx * px + bsx * py;
+            }
+        }
+        for r in 0..12 {
+            let (fd, fx, fy) = (wd * rd[r], ws * sx[r], ws * sy[r]);
+            for c in r..12 { kp[r][c] += fd * rd[c]; kb[r][c] += fx * sx[c] + fy * sy[c]; }
+        }
+        // the four extra shapes of the membrane: strains (d1, 0, s1), (d2, 0, s2), (0, e1, t1), (0, e2, t2)
+        let q = j0 / w; let q1 = -2.0 * xi * q / j0; let q2 = -2.0 * et * q / j0; let (d1x, d2x, d1y, d2y) = (jj0[3] * q1, -jj0[1] * q2, -jj0[2] * q1, jj0[0] * q2);
+        let ba = [[d1x, 0.0, d1y], [d2x, 0.0, d2y], [0.0, d1y, d1x], [0.0, d2y, d2x]];
+        for h in 0..4 {
+            let (sa, sb, sc) = (m0 * ba[h][0] + m1 * ba[h][1], m1 * ba[h][0] + m0 * ba[h][1], m2 * ba[h][2]);
+            for a in 0..4 { kma[3 * a][h] += s.nx[a] * sa + s.ny[a] * sc; kma[3 * a + 1][h] += s.ny[a] * sb + s.nx[a] * sc; }
+            for i in 0..4 { kaa[i * 4 + h] += ba[i][0] * sa + ba[i][1] * sb + ba[i][2] * sc; }
+        }
+    }
+    // take the extra shapes out: with Kaa = L L' and Y = Kma L'^-1, K -= Y Y'
+    if !chol(&mut kaa, 4) { return (false, f.warp); }
+    for r in 0..12 { if r % 3 == 2 { continue; } let y = &mut kma[r]; for h in 0..4 { let mut v = y[h]; for q in 0..h { v -= kaa[h * 4 + q] * y[q]; } y[h] = v / kaa[h * 4 + h]; } }
+    for r in 0..12 { if r % 3 == 2 { continue; } let yr = kma[r]; for c in r..12 { let yc = &kma[c]; kp[r][c] -= yr[0] * yc[0] + yr[1] * yc[1] + yr[2] * yc[2] + yr[3] * yc[3]; } }
+    for r in 0..12 { for c in 0..r { kp[r][c] = kp[c][r]; kb[r][c] = kb[c][r]; } }
+    let r = &f.r; let ax = [[r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]]];
+    if f.flat {
+        for a in 0..4 { for b in a..4 {
+            let (p, q) = (3 * a, 3 * b);
+            // movements against movements, movements against turns, turns against movements, turns against turns, in the element's axes
+            let mm = [[kp[p][q], kp[p][q + 1], 0.0], [kp[p + 1][q], kp[p + 1][q + 1], 0.0], [0.0, 0.0, kb[p][q]]];
+            let mt = [[0.0, 0.0, kp[p][q + 2]], [0.0, 0.0, kp[p + 1][q + 2]], [kb[p][q + 1], kb[p][q + 2], 0.0]];
+            let tm = [[0.0, 0.0, kb[p + 1][q]], [0.0, 0.0, kb[p + 2][q]], [kp[p + 2][q], kp[p + 2][q + 1], 0.0]];
+            let tt = [[kb[p + 1][q + 1], kb[p + 1][q + 2], 0.0], [kb[p + 2][q + 1], kb[p + 2][q + 2], 0.0], [0.0, 0.0, kp[p + 2][q + 2]]];
+            turn3(&mm, &ax, k, 6 * a, 6 * b); turn3(&mt, &ax, k, 6 * a, 6 * b + 3); turn3(&tm, &ax, k, 6 * a + 3, 6 * b); turn3(&tt, &ax, k, 6 * a + 3, 6 * b + 3);
+        } }
+    } else {
+        k[..576].fill(0.0);
+        const IN: [usize; 3] = [0, 1, 5]; const ACROSS: [usize; 3] = [2, 3, 4];
+        for a in 0..4 { for c in 0..3 { for b in 0..4 { for h in 0..3 { k[(6 * a + IN[c]) * 24 + 6 * b + IN[h]] = kp[3 * a + c][3 * b + h]; k[(6 * a + ACROSS[c]) * 24 + 6 * b + ACROSS[h]] = kb[3 * a + c][3 * b + h]; } } } }
+        arms_k(k, &f.z); let mut l = [0.0f64; 576]; l.copy_from_slice(&k[..576]);
+        for a in 0..8 { for b in a..8 { let mut m = [[0.0; 3]; 3]; for i in 0..3 { for j in 0..3 { m[i][j] = l[(3 * a + i) * 24 + 3 * b + j]; } } turn3(&m, &ax, k, 3 * a, 3 * b); } }
+    }
+    for i in 0..24 { for j in 0..i { k[i * 24 + j] = k[j * 24 + i]; } }
+    (true, f.warp)
+}
+/// k at (o, p) = R' m R for one 3 x 3 block, R with the local axes in its rows.
+#[inline(always)]
+fn turn3(m: &[[f64; 3]; 3], r: &[[f64; 3]; 3], k: &mut [f64], o: usize, p: usize) {
+    let mut t = [[0.0f64; 3]; 3];
+    for i in 0..3 { for j in 0..3 { t[i][j] = m[i][0] * r[0][j] + m[i][1] * r[1][j] + m[i][2] * r[2][j]; } }
+    for i in 0..3 { let row = &mut k[(o + i) * 24 + p..(o + i) * 24 + p + 3]; for j in 0..3 { row[j] = r[0][i] * t[0][j] + r[1][i] * t[1][j] + r[2][i] * t[2][j]; } }
+}
 /// Membrane forces N, moments M, shear Q at the element centre (local axes) and the axes R.
 pub fn shell_centre(x: &[f64], ue: &[f64], e: f64, nu: f64, t: f64) -> ([f64; 3], [f64; 3], [f64; 2], [f64; 9]) {
     let f = frame4(x); let r = f.r; let s = sh4(0.0, 0.0, &f.x, &f.y); let d = shell_d(e, nu, t); let mut ul = [0.0; 24];
@@ -254,6 +337,19 @@ pub fn solid_mm(x: &[f64]) -> [f64; 64] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fast_shell_matches() {
+        // a square, a flat trapezium turned in space, and one with its corners off its plane; thick, thin and very thin
+        let sq = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0f64];
+        let trap: Vec<f64> = [[0.0, 0.0], [2.0, 0.1], [1.6, 0.9], [0.2, 0.7]].iter().flat_map(|p| [0.6 * p[0] - 0.8 * p[1] * 0.6, 0.8 * p[0] + 0.6 * p[1] * 0.6, p[1] * 0.8 + 3.0]).collect();
+        let mut warped = trap.clone(); warped[2] += 0.05; warped[8] += 0.07; warped[4] -= 0.03;
+        for x in [sq.to_vec(), trap, warped] { for t in [0.2, 0.01, 0.0005] {
+            let a = shell_k(&x, 210e9, 0.3, t, 0.02); let mut k = vec![0.0; 576]; let (ok, warp) = shell_k_fast(&x, 210e9, 0.3, t, 0.02, &mut k);
+            assert!(a.ok && ok && warp == a.f.warp);
+            let top = a.k.iter().fold(0f64, |m, v| m.max(v.abs())); let d = a.k.iter().zip(k.iter()).fold(0f64, |m, (p, q)| m.max((p - q).abs()));
+            assert!(d <= 1e-12 * top, "difference {:e} of {:e}", d, top);
+        } }
+    }
     #[test]
     fn fast_brick_matches() {
         // a cube, a stretched brick and a skewed one

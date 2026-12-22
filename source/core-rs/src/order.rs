@@ -70,75 +70,92 @@ pub fn rcm(nn: usize, g: &Graph) -> Vec<u32> {
     order
 }
 
-/// Minimum degree on the node graph (quotient graph with element absorption, exact external degree,
-/// mass elimination of indistinguishable nodes is not needed for correctness). Returns the elimination order.
+/// Minimum degree on the node graph. Returns the elimination order.
+///
+/// Works on the quotient graph: an eliminated node becomes an element that stands for the clique it leaves behind, so nothing
+/// ever takes more room than the graph itself. Three things keep it quick (Amestoy, Davis and Duff, 1996):
+/// - a node's degree is bounded from above by sums over its elements instead of being counted;
+/// - nodes that have become alike (the same elements and the same neighbours) are taken as one from there on;
+/// - an element all of whose nodes lie in the newest one is dropped, and a node left with nothing but the newest one goes with it.
 pub fn min_degree(nn: usize, g: &Graph) -> Vec<u32> {
-    // adjacency without self
-    let mut adj: Vec<Vec<u32>> = (0..nn).map(|i| g.list[g.ptr[i]..g.ptr[i + 1]].iter().cloned().filter(|&m| m as usize != i).collect()).collect();
-    // element lists: for each node, the eliminated nodes (elements) it touches; for each element, its node set
-    let mut elems_of: Vec<Vec<u32>> = vec![Vec::new(); nn];
-    let mut evars: Vec<Vec<u32>> = vec![Vec::new(); nn];
-    let mut gone = vec![false; nn];
-    let mut absorbed = vec![false; nn];
-    let mut deg: Vec<usize> = adj.iter().map(|a| a.len()).collect();
-    // bucket queue on degree
-    let maxd = nn + 1;
-    let mut head = vec![u32::MAX; maxd + 1];
-    let mut next = vec![u32::MAX; nn];
-    let mut prev = vec![u32::MAX; nn];
-    let ins = |v: usize, d: usize, head: &mut [u32], next: &mut [u32], prev: &mut [u32]| {
-        let h = head[d]; next[v] = h; prev[v] = u32::MAX; if h != u32::MAX { prev[h as usize] = v as u32; } head[d] = v as u32;
-    };
-    let del = |v: usize, d: usize, head: &mut [u32], next: &mut [u32], prev: &mut [u32]| {
-        let (p, n) = (prev[v], next[v]);
-        if p != u32::MAX { next[p as usize] = n; } else { head[d] = n; }
-        if n != u32::MAX { prev[n as usize] = p; }
-    };
-    for v in 0..nn { ins(v, deg[v], &mut head, &mut next, &mut prev); }
-    let mut order = Vec::with_capacity(nn);
-    let mut mind = 0usize;
-    let mut mark = vec![0u32; nn];
-    let mut stamp = 1u32;
-    let mut reach: Vec<u32> = Vec::new();
-    while order.len() < nn {
-        while head[mind] == u32::MAX { mind += 1; }
-        let p = head[mind] as usize;
-        del(p, deg[p], &mut head, &mut next, &mut prev);
-        gone[p] = true; order.push(p as u32);
-        // the new element p: its variables are the union of p's live neighbours and the variables of p's elements
-        stamp += 1; reach.clear(); mark[p] = stamp;
-        for &m in adj[p].iter() { let m = m as usize; if !gone[m] && mark[m] != stamp { mark[m] = stamp; reach.push(m as u32); } }
-        let pe = std::mem::take(&mut elems_of[p]);
-        for &e in pe.iter() {
-            let e = e as usize; if absorbed[e] { continue; }
-            for &m in evars[e].iter() { let m = m as usize; if !gone[m] && mark[m] != stamp { mark[m] = stamp; reach.push(m as u32); } }
-            absorbed[e] = true; evars[e] = Vec::new();
+    const NONE: u32 = u32::MAX;
+    // the list of node i: first elem[i] elements, then nodes, len[i] in all, from at[i] on; it only ever gets shorter
+    let mut list: Vec<u32> = Vec::with_capacity(g.list.len()); let mut at = Vec::with_capacity(nn); let mut len = vec![0u32; nn]; let mut elem = vec![0u32; nn];
+    for i in 0..nn { at.push(list.len()); for &m in &g.list[g.ptr[i]..g.ptr[i + 1]] { if m as usize != i { list.push(m); } } len[i] = (list.len() - at[i]) as u32; }
+    let mut size = vec![1i32; nn];              // how many nodes it stands for; 0: gone; below 0 while it is in the element being made
+    let mut deg: Vec<i32> = len.iter().map(|&l| l as i32).collect();   // of a node: its degree; of an element: the nodes in it
+    let mut clique: Vec<Vec<u32>> = vec![Vec::new(); nn];              // of an element: its nodes
+    let mut left = vec![0i32; nn];              // of an element: nodes of it outside the newest one, plus `mark` (0: dropped)
+    let (mut same, mut last) = (vec![NONE; nn], (0..nn as u32).collect::<Vec<u32>>());   // nodes taken as one, chained
+    // nodes by degree
+    let (mut head, mut next, mut prev) = (vec![NONE; nn + 1], vec![NONE; nn], vec![NONE; nn]);
+    for i in (0..nn).rev() { let d = deg[i] as usize; next[i] = head[d]; if head[d] != NONE { prev[head[d] as usize] = i as u32; } head[d] = i as u32; }
+    let mut bucket = vec![NONE; nn]; let mut chain = vec![NONE; nn]; let mut hash = vec![0u32; nn];
+    let mut order: Vec<u32> = Vec::with_capacity(nn); let mut low = 0usize; let mut mark = 1i32; let mut top = 0i32; let mut out = 0usize;
+    let mut kept: Vec<u32> = Vec::new(); let mut stamp = vec![0u32; nn]; let mut tag = 0u32;
+    while out < nn {
+        while head[low] == NONE { low += 1; }
+        let p = head[low] as usize; head[low] = next[p]; if next[p] != NONE { prev[next[p] as usize] = NONE; }
+        let stands = size[p]; out += stands as usize; size[p] = -stands;
+        // the new element: every live node of p's elements and of p's own list
+        let mut nodes: Vec<u32> = Vec::new(); let mut total = 0i32;
+        {
+            let mut take = |i: u32, size: &mut [i32]| { let v = i as usize; let s = size[v]; if s <= 0 { return; }
+                total += s; size[v] = -s; nodes.push(i);
+                let (a, b) = (prev[v], next[v]); if a != NONE { next[a as usize] = b; } else { head[deg[v] as usize] = b; } if b != NONE { prev[b as usize] = a; } };
+            let (o, ne, l) = (at[p], elem[p] as usize, len[p] as usize);
+            for k in 0..ne { let e = list[o + k] as usize; if left[e] == 0 { continue; } for i in std::mem::take(&mut clique[e]) { take(i, &mut size); } left[e] = 0; }
+            for k in ne..l { take(list[o + k], &mut size); }
         }
-        evars[p] = reach.clone();
-        adj[p] = Vec::new();
-        // update the neighbours: drop absorbed elements and edges now covered by the element, recompute degree
-        let mut st2 = stamp;
-        for &v in reach.iter() {
-            let v = v as usize;
-            elems_of[v].retain(|&e| !absorbed[e as usize]);
-            elems_of[v].push(p as u32);
-            adj[v].retain(|&m| { let m = m as usize; !gone[m] && mark[m] != stamp });
-            // external degree: union of adj[v] and all its elements' variables, minus v
-            st2 += 1; let mut d = 0usize;
-            for &m in adj[v].iter() { let m = m as usize; if mark[m] != st2 && mark[m] != stamp { mark[m] = st2; d += 1; } }
-            // reach itself counts (excluding v)
-            d += reach.len() - 1;
-            for &e in elems_of[v].iter() {
-                let e = e as usize; if e == p { continue; }
-                for &m in evars[e].iter() { let m = m as usize; if m != v && !gone[m] && mark[m] != st2 && mark[m] != stamp { mark[m] = st2; d += 1; } }
+        if mark > i32::MAX / 2 { for v in left.iter_mut() { if *v != 0 { *v = 1; } } mark = 2; }
+        left[p] = mark; deg[p] = total;
+        // how much of every other element lies outside the new one
+        for &i in &nodes { let i = i as usize; let s = -size[i]; for k in 0..elem[i] as usize { let e = list[at[i] + k] as usize; if left[e] == 0 { continue; } if left[e] >= mark { left[e] -= s; } else { left[e] = deg[e] + mark - s; } } }
+        // the lists and degrees of its nodes
+        kept.clear();
+        for &iu in &nodes {
+            let i = iu as usize; let o = at[i]; let (ne, l) = (elem[i] as usize, len[i] as usize); let mut w = o; let mut d = 0i32; let mut h = 0u32;
+            for k in 0..ne { let e = list[o + k]; let x = left[e as usize]; if x == 0 { continue; } let over = x - mark; if over > 0 { d += over; list[w] = e; w += 1; h = h.wrapping_add(e); } else { left[e as usize] = 0; clique[e as usize] = Vec::new(); } }
+            let e1 = w;
+            for k in ne..l { let j = list[o + k]; let s = size[j as usize]; if s <= 0 { continue; } d += s; h = h.wrapping_add(j); list[w] = j; w += 1; }
+            if d == 0 {
+                // nothing but the new element: it goes out together with p
+                let s = -size[i]; total -= s; out += s as usize; size[i] = 0; same[last[p] as usize] = iu; last[p] = last[i];
+                continue;
             }
-            del(v, deg[v], &mut head, &mut next, &mut prev);
-            deg[v] = d; ins(v, d, &mut head, &mut next, &mut prev);
-            if d < mind { mind = d; }
+            deg[i] = deg[i].min(d);
+            // the new element comes in as the first of the list; there is room, for p or an element with p in it has gone from it
+            if w > e1 { list[w] = list[e1]; } if e1 > o { list[e1] = list[o]; } list[o] = p as u32; w += 1;
+            elem[i] = (e1 - o + 1) as u32; len[i] = (w - o) as u32;
+            h = h.wrapping_mul(2654435761) % nn as u32; hash[i] = h; chain[i] = bucket[h as usize]; bucket[h as usize] = iu; kept.push(iu);
         }
-        // the marks above re-used reach's stamp; move the stamp past every value handed out
-        stamp = st2 + 1;
-        // restore reach marks for later rounds (not needed: stamps only grow)
+        top = top.max(total); mark += top + 1;
+        // nodes that have become alike: the same number of elements and nodes, and the same ones
+        for &iu in &kept {
+            let h = hash[iu as usize] as usize; let mut i = bucket[h]; bucket[h] = NONE;
+            while i != NONE && chain[i as usize] != NONE {
+                let a = i as usize; let (ne, l) = (elem[a], len[a] as usize); tag += 1;
+                for &x in &list[at[a] + 1..at[a] + l] { stamp[x as usize] = tag; }   // the first of every list is p
+                let mut before = a; let mut j = chain[a];
+                while j != NONE {
+                    let b = j as usize;
+                    if elem[b] == ne && len[b] as usize == l && list[at[b] + 1..at[b] + l].iter().all(|&x| stamp[x as usize] == tag) {
+                        size[a] += size[b]; size[b] = 0; same[last[a] as usize] = j; last[a] = last[b]; j = chain[b]; chain[before] = j;
+                    } else { before = b; j = chain[b]; }
+                }
+                i = chain[a];
+            }
+        }
+        // back into the lists by degree
+        let mut stay: Vec<u32> = Vec::with_capacity(kept.len());
+        for &iu in &nodes {
+            let i = iu as usize; let s = -size[i]; if s <= 0 { continue; } size[i] = s;
+            let d = (deg[i] + total - s).min((nn - out) as i32 - s).max(0); deg[i] = d; let d = d as usize;
+            next[i] = head[d]; prev[i] = NONE; if head[d] != NONE { prev[head[d] as usize] = iu; } head[d] = iu; if d < low { low = d; }
+            stay.push(iu);
+        }
+        deg[p] = total; size[p] = 0; if stay.is_empty() { left[p] = 0; } clique[p] = stay;
+        let mut i = p as u32; while i != NONE { order.push(i); i = same[i as usize]; }
     }
     order
 }
@@ -178,4 +195,25 @@ pub fn nested_dissection(nn: usize, g: &Graph, x: &[f64]) -> Vec<u32> {
     }
     split((0..nn as u32).collect(), g, x, &mut side, &mut order);
     order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spchol::SparseChol;
+    /// Every node comes once, and on a square sheet the fill stays close to what nested dissection gives; also with every node doubled.
+    #[test]
+    fn minimum_degree_orders_a_sheet() {
+        let n = 40usize; let id = |i: usize, j: usize| (j * (n + 1) + i) as u32; let nn = (n + 1) * (n + 1);
+        let (mut conn, mut twin, mut x) = (Vec::new(), Vec::new(), Vec::new());
+        for j in 0..=n { for i in 0..=n { x.extend_from_slice(&[i as f64, j as f64, 0.0]); } }
+        for j in 0..n { for i in 0..n { let e = [id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)]; conn.extend_from_slice(&e); for k in e { twin.push(2 * k); twin.push(2 * k + 1); } } }
+        let g = neighbours(nn, 4, &conn); let o = min_degree(nn, &g);
+        let mut seen = vec![false; nn]; for &v in &o { assert!(!seen[v as usize]); seen[v as usize] = true; } assert!(seen.iter().all(|&s| s));
+        let (a, b): (SparseChol, SparseChol) = (SparseChol::plan(&g, 6, o), SparseChol::plan(&g, 6, nested_dissection(nn, &g, &x)));
+        assert!(a.flops < 1.6 * b.flops, "{:e} {:e}", a.flops, b.flops);
+        let g2 = neighbours(2 * nn, 8, &twin); let o2 = min_degree(2 * nn, &g2); let c: SparseChol = SparseChol::plan(&g2, 3, o2);
+        assert!(c.flops < 1.6 * b.flops, "{:e} {:e}", c.flops, b.flops);
+        for bad in [0usize, 1, 2] { let g = Graph { ptr: (0..=bad).map(|_| 0).collect(), list: Vec::new() }; assert_eq!(min_degree(bad, &g).len(), bad); }
+    }
 }

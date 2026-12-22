@@ -36,6 +36,8 @@ pub(crate) fn report(stage: i32, v: f64) -> bool { unsafe { progress(stage, v) !
     let mut m = vec![s.area, s.f.warp, if s.ok { 1.0 } else { 0.0 }]; m.extend_from_slice(&s.f.r); m.extend_from_slice(&s.f.x); m.extend_from_slice(&s.f.y); m.extend_from_slice(&s.f.c);
     put(2, m);
 }
+/// Areas of n shell elements, twelve coordinates each: slot 0, below zero for one that is badly shaped.
+#[no_mangle] pub unsafe extern "C" fn shell_areas(x: *const f64, n: usize) { clear_out(); put(0, sl(x, 12 * n).chunks(12).map(crate::elem3s::shell_area).collect()); }
 #[no_mangle] pub unsafe extern "C" fn solid_k(x: *const f64, e: f64, nu: f64) {
     clear_out(); let s = crate::elem3s::solid_k(sl(x, 24), e, nu);
     put(0, s.k); put(1, s.mm.to_vec()); put(2, vec![s.vol, 0.0, if s.ok { 1.0 } else { 0.0 }]);
@@ -119,7 +121,7 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
 #[no_mangle] pub unsafe extern "C" fn m3s_assemble(h: usize, eq: *const f64, first: *const f64, ptr: *const f64, n: usize, shift: f64, has_shift: i32) {
     clear_out(); with_m(h, |m| {
         let nt = m.nn() * m.nd(); let num = num_from(sl(eq, nt), sl(first, n), sl(ptr, n + 1), n);
-        let (val, warp, _) = m.assemble_skyline(&num, if has_shift != 0 { Some(shift) } else { None }, None);
+        let (val, warp) = m.assemble_skyline(&num, if has_shift != 0 { Some(shift) } else { None }, None);
         put(0, val); put(1, vec![warp]);
     })
 }

@@ -26,9 +26,10 @@ fn main() {
     let t = Instant::now(); let perm = min_degree(nn, &g); println!("min degree {:?}", t.elapsed());
     let t = Instant::now(); let pnd = nested_dissection(nn, &g, &model.x); println!("nested dissection {:?}", t.elapsed());
     let perm = if a.len() > 3 && a[3] == "nd" { pnd } else { perm };
-    let t = Instant::now(); let (a, _) = model.assemble_block(&g, &fix, None, &mut None, None); println!("assemble {:?}", t.elapsed());
-    let t = Instant::now(); let mut sc: SparseChol = SparseChol::symbolic(&a, perm); println!("symbolic {:?}  fill blocks {} flops {:.2e} MB {:.0}", t.elapsed(), sc.rows.len(), sc.flops, sc.bytes() / 1e6);
-    let t = Instant::now(); sc.factor(&a, &mut |_| true).unwrap(); println!("factor {:?}", t.elapsed());
+    let t = Instant::now(); let (a, _) = { let v: Vec<u32> = (0..nn as u32).collect(); model.assemble_sym(&g, &fix, &v, &v, None, None) }; println!("assemble {:?}", t.elapsed()); drop(a);
+    let t = Instant::now(); let mut sc: SparseChol = SparseChol::plan(&g, nd, perm); println!("symbolic {:?}  fill blocks {} flops {:.2e} MB {:.0}", t.elapsed(), sc.fill, sc.flops, sc.bytes() / 1e6);
+    let t = Instant::now(); model.assemble_factor(&mut sc, &fix, None, &|_, _| 0.0, None); println!("assemble into the factor {:?}", t.elapsed());
+    let t = Instant::now(); sc.factor_own(&fix, &mut |_| true).unwrap(); println!("factor {:?}", t.elapsed());
     let mut f = vec![1.0; nn * nd]; for i in 0..nn * nd { if fix[i] != 0 { f[i] = 0.0; } }
     let t = Instant::now(); sc.solve(&mut f); println!("solve {:?}", t.elapsed());
 }

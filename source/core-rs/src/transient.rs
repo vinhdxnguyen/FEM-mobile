@@ -8,10 +8,11 @@
 //! and solids (profile factor, sparse factor or conjugate gradients, whichever fits). A first-order problem in time
 //! (heat conduction: C T' + K T = Q) needs the same two things from an `Op`, a solve with K + s C and a product with C.
 use crate::band::Band;
-use crate::bcsr::{Precond, pcg, BlockCsr, BlockJacobi};
+use crate::amg::SymBlocks;
+use crate::bcsr::{Precond, pcg, BlockJacobi};
 use crate::dense::{chol_solve, chol_tol};
-use crate::model3s::{Fail, MassEl, Model3s, CAP, SOFT_MEM};
-use crate::order::Graph;
+use crate::mass::MassSym;
+use crate::model3s::{Fail, Model3s, CAP, PROFILE_WORK, SOFT_MEM};
 use crate::skyline::{Numbering, Skyline};
 use crate::spchol::SparseChol;
 
@@ -76,62 +77,18 @@ impl Op for DenseOp {
 }
 
 /* ---------- plates, shells and solids ---------- */
-/// The mass matrix over nodes: one number per pair of neighbours for the movements (the same in x, y and z), and for shells
-/// a 3 x 3 block for the turns (no mass on the turn about the element normal). Rows of held unknowns give zero.
-pub struct MassCsr { nn: usize, nd: usize, ptr: Vec<usize>, col: Vec<u32>, mt: Vec<f64>, mr: Vec<f64> }
-impl MassCsr {
-    pub fn new(g: &Graph, nn: usize, nd: usize) -> MassCsr {
-        let mut ptr = vec![0usize; nn + 1]; let mut col: Vec<u32> = Vec::with_capacity(g.list.len() + nn);
-        for i in 0..nn {
-            let s = col.len();
-            col.push(i as u32); col.extend_from_slice(&g.list[g.ptr[i]..g.ptr[i + 1]]);
-            col[s..].sort_unstable();
-            ptr[i + 1] = col.len();
-        }
-        let nnz = col.len();
-        MassCsr { nn, nd, ptr, col, mt: vec![0.0; nnz], mr: if nd == 6 { vec![0.0; nnz * 9] } else { Vec::new() } }
-    }
-    pub fn add(&mut self, nodes: &[u32], me: &MassEl) {
-        let nen = nodes.len();
-        for a in 0..nen {
-            let ra = nodes[a] as usize; let row = &self.col[self.ptr[ra]..self.ptr[ra + 1]];
-            for b in 0..nen {
-                let m = me.mm[a * nen + b]; if m == 0.0 { continue; }
-                let p = self.ptr[ra] + row.binary_search(&nodes[b]).unwrap();
-                self.mt[p] += m * me.mt;
-                if self.nd == 6 { for c in 0..3 { for d in 0..3 { self.mr[p * 9 + c * 3 + d] += m * me.mr * ((if c == d { 1.0 } else { 0.0 }) - me.nz[c] * me.nz[d]); } } }
-            }
-        }
-    }
-    pub fn mul(&self, x: &[f64], y: &mut [f64], fix: &[u8]) {
-        let nd = self.nd;
-        for i in 0..self.nn {
-            let mut acc = [0.0f64; 6];
-            for p in self.ptr[i]..self.ptr[i + 1] {
-                let j = self.col[p] as usize * nd; let m = self.mt[p];
-                acc[0] += m * x[j]; acc[1] += m * x[j + 1]; acc[2] += m * x[j + 2];
-                if nd == 6 {
-                    let r = &self.mr[p * 9..p * 9 + 9]; let (t0, t1, t2) = (x[j + 3], x[j + 4], x[j + 5]);
-                    acc[3] += r[0] * t0 + r[1] * t1 + r[2] * t2; acc[4] += r[3] * t0 + r[4] * t1 + r[5] * t2; acc[5] += r[6] * t0 + r[7] * t1 + r[8] * t2;
-                }
-            }
-            for c in 0..nd { y[i * nd + c] = if fix[i * nd + c] != 0 { 0.0 } else { acc[c] }; }
-        }
-    }
-    pub fn bytes(&self) -> f64 { (self.mt.len() * 8 + self.mr.len() * 8 + self.col.len() * 4 + self.ptr.len() * 8) as f64 }
-}
-
 enum Fac {
     Sky(Numbering, Vec<f64>, Vec<f64>),
     Sparse(SparseChol),
     /// matrix, preconditioner, earlier answers made conjugate to one another (the next answer starts from its best mix of them), work vectors
-    Cg(BlockCsr, Box<dyn Precond>, Vec<Vec<f64>>, Vec<f64>, Vec<f64>, Vec<f64>),
+    /// (all in the numbering `order` of the nodes, the factor's own where there is one)
+    Cg { a: SymBlocks<f64>, pre: Box<dyn Precond>, order: Vec<u32>, basis: Vec<Vec<f64>>, b: Vec<f64>, x0: Vec<f64>, r: Vec<f64>, d: Vec<f64> },
 }
 /// How many earlier answers the iterative solver keeps to start the next one from.
 const KEEP: usize = 8;
-/// The profile factor of a solid is kept up to this size; above it the time run of a solid is iterative.
-const FACTOR_MEM: f64 = 160e6;
-pub struct M3sOp { nt: usize, fix: Vec<u8>, mass: MassCsr, fac: Fac, rtol: f64, its: usize, solves: usize, kind: i32, bytes: f64 }
+/// The factor of a solid is kept up to this size; above it the time run of a solid is iterative: slower, on a small part of the memory.
+const FACTOR_MEM: f64 = 64e6;
+pub struct M3sOp { nt: usize, fix: Vec<u8>, mass: MassSym, fac: Fac, rtol: f64, its: usize, solves: usize, kind: i32, bytes: f64 }
 impl M3sOp {
     /// K + s M of the model, ready to solve with. method 0 picks: the factor with the fewest numbers that fits `mem`
     /// (a solve per step costs what the factor holds), else conjugate gradients. 1 profile, 2 sparse, 3 conjugate gradients.
@@ -142,71 +99,66 @@ impl M3sOp {
         let g = m.graph();
         let num = Numbering::best(nn, nd, nen, &m.conn, fix, &g);
         if num.n == 0 { return Err((Fail::Held, -1, 0.0)); }
-        let mut mass = MassCsr::new(&g, nn, nd);
-        let ab = ((g.list.len() + nn) * nd * nd * 8) as f64;
+        let ab = ((g.list.len() / 2 + nn) * nd * nd * 8) as f64;   // the matrix, kept as one half
         let sky_bytes = num.size() as f64 * 8.0;
         let mut symb: Option<SparseChol> = None;
         let mut kind = method;
         let mut symb32: Option<SparseChol<f32>> = None;
+        let vecs = (nt * 8 * (KEEP + 9)) as f64;
         if kind == 0 {
             let sky_ok = num.work <= CAP && sky_bytes <= mem;
-            if nd == 3 {
-                // a solid: the profile factor while it is small; beyond that a factor costs too much to build and to hold on a phone,
-                // and conjugate gradients with block Jacobi suit K + s M, which is far better conditioned than K alone
-                kind = if sky_ok && sky_bytes <= FACTOR_MEM { 1 } else { 3 };
-            } else {
-                // a shell: the factor with the fewest numbers (block Jacobi alone needs thousands of steps on a shell). If the sparse factor
-                // does not fit comfortably in double precision it is kept in single, and conjugate gradients take each answer to full precision.
-                let sc: SparseChol = m.sparse_symbolic(&g); let sb = sc.bytes();
-                let sp_ok = sb + ab <= mem.min(SOFT_MEM.max(sky_bytes.min(mem)));
-                kind = if sky_ok && (!sp_ok || sky_bytes <= sb) { 1 } else if sp_ok { 2 } else { 4 };
-                if kind == 2 { symb = Some(sc); }
-                else if kind == 4 {
-                    let s32: SparseChol<f32> = sc.restore();
-                    if s32.bytes() + 2.0 * ab + (nt * 8 * (KEEP + 8)) as f64 <= mem { symb32 = Some(s32); } else { kind = 3; }
-                }
+            // the factor with the fewest numbers, for a step reads all of them: the profile while the model is small, the sparse factor beyond.
+            // A solid whose factor would be large is stepped with conjugate gradients and block Jacobi, which suit K + s M: it is far better
+            // conditioned than K alone. A shell takes thousands of their steps, so if its factor does not fit comfortably in double precision
+            // it is kept in single, and conjugate gradients take each answer to full precision.
+            let sc: SparseChol = m.sparse_symbolic(&g); let sb = sc.bytes();
+            let sp_ok = sb <= mem.min(if nd == 3 { FACTOR_MEM } else { SOFT_MEM });
+            kind = if sky_ok && (sky_bytes <= sb || num.work <= PROFILE_WORK) { 1 } else if sp_ok { 2 } else if nd == 3 { 3 } else { 4 };
+            if kind == 2 { symb = Some(sc); }
+            else if kind == 4 {
+                let s32: SparseChol<f32> = sc.restore();
+                if s32.bytes() + ab + vecs <= mem { symb32 = Some(s32); } else { kind = 3; }
             }
         }
         progress(1, 0.0);
-        let (fac, bytes) = if kind == 1 {
+        let natural: Vec<u32> = (0..nn as u32).collect();
+        let (fac, mass, bytes) = if kind == 1 {
             if sky_bytes > mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
-            let (mut val, _, cache) = m.assemble_skyline(&num, Some(s), None);
-            for (e, me) in cache.iter().enumerate() { mass.add(&m.conn[e * nen..e * nen + nen], me); }
-            drop(cache);
+            let mass = m.mass_sym(&g, natural);
+            let (mut val, _) = m.assemble_skyline(&num, Some(s), None);
             if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
             if let Err(bad) = Skyline::factor(&mut val, &num) { return Err((Fail::Unstable, crate::model3s::eq_node(&num.eq, bad, nd), 0.0)); }
             let n = num.n;
-            (Fac::Sky(num, val, vec![0.0; n]), sky_bytes)
+            (Fac::Sky(num, val, vec![0.0; n]), mass, sky_bytes)
         } else {
-            let mut cache = Some(Vec::new());
+            let failed = |e: i64| if e == -2 { (Fail::Cancelled, -1, 0.0) } else { (Fail::Unstable, e, 0.0) };
             if kind == 2 {
                 let mut sc: SparseChol = match symb.take() { Some(sc) => sc, None => m.sparse_symbolic(&g) };
-                if sc.bytes() + ab > mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
-                let (a, _) = m.assemble_block(&g, fix, Some(s), &mut cache, None);
-                for (e, me) in cache.take().unwrap().iter().enumerate() { mass.add(&m.conn[e * nen..e * nen + nen], me); }
+                if sc.bytes() > mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
+                let mass = m.mass_sym(&g, sc.perm.clone()); drop(g);
+                m.assemble_factor(&mut sc, fix, Some(&mass), &|_, _| s, None);
                 if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
-                let mut cb = |j: usize| progress(2, j as f64 / nn as f64);
-                match sc.factor(&a, &mut cb) { Ok(()) => {}, Err(-2) => return Err((Fail::Cancelled, -1, 0.0)), Err(node) => return Err((Fail::Unstable, node, 0.0)) }
+                sc.factor_own(fix, &mut |done| progress(2, done)).map_err(failed)?;
                 let b = sc.bytes();
-                (Fac::Sparse(sc), b)
+                (Fac::Sparse(sc), mass, b)
             } else {
-                let vecs = (nt * 8 * (KEEP + 8)) as f64;
                 if ab + vecs > mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
-                let (a, _) = m.assemble_block(&g, fix, Some(s), &mut cache, None);
-                for (e, me) in cache.take().unwrap().iter().enumerate() { mass.add(&m.conn[e * nen..e * nen + nen], me); }
-                let (pre, pb): (Box<dyn Precond>, f64) = if kind == 4 {
-                    let mut sc: SparseChol<f32> = match symb32.take() { Some(sc) => sc, None => m.sparse_symbolic(&g).restore() };
-                    if sc.bytes() + a.bytes() + vecs > mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
-                    if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
-                    let mut cb = |j: usize| progress(2, j as f64 / nn as f64);
-                    match sc.factor(&a, &mut cb) { Ok(()) => {}, Err(-2) => return Err((Fail::Cancelled, -1, 0.0)), Err(node) => return Err((Fail::Unstable, node, 0.0)) }
-                    let b = sc.bytes(); (Box::new(sc), b)
+                let mut sc: Option<SparseChol<f32>> = if kind == 4 { Some(match symb32.take() { Some(sc) => sc, None => m.sparse_symbolic(&g).restore() }) } else { None };
+                if let Some(f) = &sc { if f.bytes() + ab + vecs > mem { return Err((Fail::TooBig, num.n as i64, num.work)); } }
+                let (order, place) = match &sc { Some(f) => (f.perm.clone(), f.place.clone()), None => (natural.clone(), natural) };
+                let mass = m.mass_sym(&g, order.clone());
+                let fp: Vec<u8> = order.iter().flat_map(|&v| fix[v as usize * nd..v as usize * nd + nd].iter().copied()).collect();
+                let (a, _) = m.assemble_sym(&g, &fp, &order, &place, Some((&mass, s)), None); drop(g); drop(place);
+                if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
+                let (pre, pb): (Box<dyn Precond>, f64) = if let Some(mut f) = sc.take() {
+                    f.factor_sym(&a, &mut |done| progress(2, done)).map_err(failed)?;
+                    let b = f.bytes(); (Box::new(f), b)
                 } else {
                     kind = 3;
-                    match BlockJacobi::new(&a) { Some(p) => { let b = p.bytes(); (Box::new(p), b) } None => return Err((Fail::Unstable, -1, 0.0)) }
+                    match BlockJacobi::new(&a) { Some(p) => (Box::new(p), (nn * nd * nd * 4) as f64), None => return Err((Fail::Unstable, -1, 0.0)) }
                 };
-                let b = a.bytes() + pb + vecs;
-                (Fac::Cg(a, pre, Vec::new(), vec![0.0; nt], vec![0.0; nt], vec![0.0; nt]), b)
+                let b = a.bytes() + pb + vecs; let w = || vec![0.0; nt];
+                (Fac::Cg { a, pre, order, basis: Vec::new(), b: w(), x0: w(), r: w(), d: w() }, mass, b)
             }
         };
         if m.bad.get() { return Err((Fail::BadElem, -1, 0.0)); }
@@ -226,20 +178,21 @@ impl Op for M3sOp {
                 for i in 0..nt { let q = num.eq[i]; x[i] = if q >= 0 { w[q as usize] } else { 0.0 }; }
             }
             Fac::Sparse(sc) => { for i in 0..nt { if self.fix[i] != 0 { x[i] = 0.0; } } sc.solve(x); }
-            Fac::Cg(a, pre, basis, x0, r, d) => {
+            Fac::Cg { a, pre, order, basis, b: x_in, x0, r, d } => {
+                let (out, nd) = (x, nt / order.len()); let x = x_in;
+                for (k, &v) in order.iter().enumerate() { let v = v as usize; x[k * nd..k * nd + nd].copy_from_slice(&out[v * nd..v * nd + nd]); for c in 0..nd { if self.fix[v * nd + c] != 0 { x[k * nd + c] = 0.0; } } }
                 // Loads change smoothly from step to step, so the answers do too. The kept answers p_i are conjugate (p_i' A p_j = 0, p_i' A p_i = 1):
                 // the best start in their span is the sum of (p_i' b) p_i, and conjugate gradients are asked only for what is missing (Fischer, 1998).
-                for i in 0..nt { if self.fix[i] != 0 { x[i] = 0.0; } }
                 let bn = x.iter().map(|v| v * v).sum::<f64>().sqrt();
-                if bn == 0.0 { return true; }
+                if bn == 0.0 { out.fill(0.0); return true; }
                 for v in x0.iter_mut() { *v = 0.0; }
                 for p in basis.iter() { let c: f64 = p.iter().zip(x.iter()).map(|(a, b)| a * b).sum(); for i in 0..nt { x0[i] += c * p[i]; } }
                 if basis.is_empty() { r.copy_from_slice(x); } else { a.mul(x0, r); for i in 0..nt { r[i] = x[i] - r[i]; } }
                 let rn = r.iter().map(|v| v * v).sum::<f64>().sqrt();
                 if rn > self.rtol * bn {
-                    let out = pcg(a, pre.as_ref(), r, d, self.rtol * bn / rn, 20 * nt + 1000, &mut |_, _| true);
-                    self.its += out.iterations;
-                    if !out.ok { return false; }
+                    let res = pcg(a, pre.as_ref(), r, d, self.rtol * bn / rn, 20 * nt + 1000, &mut |_, _| true);
+                    self.its += res.iterations;
+                    if !res.ok { return false; }
                     // what was missing joins the kept answers; it is conjugate to them already, up to the tolerance
                     let dad: f64 = d.iter().zip(r.iter()).map(|(a, b)| a * b).sum();
                     for i in 0..nt { x0[i] += d[i]; }
@@ -252,7 +205,7 @@ impl Op for M3sOp {
                         let k = 1.0 / dad.sqrt(); basis.push(d.iter().map(|v| v * k).collect());
                     }
                 }
-                x.copy_from_slice(x0);
+                for (k, &v) in order.iter().enumerate() { let v = v as usize; out[v * nd..v * nd + nd].copy_from_slice(&x0[k * nd..k * nd + nd]); }
                 self.solves += 1;
             }
         }

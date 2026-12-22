@@ -36,7 +36,7 @@
      its points at rest and moved, on the screen both ways, their colour values and movements, and which nodes carry a part */
   var SK = null, SW0, SW1, SX0, SY0, SZ0, SX1, SY1, SZ1, ST, SD, LN = null, BN = null, SKID = 30000;
   var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
-  var cv, ov, rctx, ctx, stage, img, zb, idb, em, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, rx0, ry0, rx1, ry1, zeps = 0;
+  var cv, ov, rctx, ctx, stage, img, zb, idb, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, zeps = 0, PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
   var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, bgJob = null, workTick = 0, hits = [];
   var ghost = null, ghostKey = '', insL = 0, insR = 0;
   var C = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
@@ -197,6 +197,17 @@
   /* the named edges and faces that the tool in hand lets you tap */
   function offer(r) { return ui.mode === 'heat' ? true : ui.mode === 'support' ? ui.pk === 'part' && r.sup.length > 0 : ui.mode === 'load' ? ui.pk === 'part' && r.loads.length > 0 : ui.mode === 'erase' ? carries(r) : false; }
   function lower(s) { return s.charAt(0).toLowerCase() + s.slice(1); }
+  /* the sides of all the faces, each once: a side is kept in the list of the lower of its two nodes */
+  function edgesOf(F, n, count) {
+    var first = new Int32Array(count).fill(-1), next = new Int32Array(4 * n), out = new Int32Array(8 * n), m = 0;
+    for (var i = 0; i < n; i++) for (var k = 0; k < 4; k++) {
+      var a = F[4 * i + k], b = F[4 * i + (k + 1) % 4], lo = a < b ? a : b, hi = a < b ? b : a, q = first[lo]; if (a === b) continue;
+      while (q >= 0 && out[2 * q] !== hi && out[2 * q + 1] !== hi) q = next[q];
+      if (q >= 0) continue;
+      out[2 * m] = a; out[2 * m + 1] = b; next[m] = first[lo]; first[lo] = m; m++;
+    }
+    return out.slice(0, 2 * m);
+  }
   function remodel() {
     EX = FEMSX.build(S.id, S.level, S.opt[S.id]) || FEMSX.build((S.id = 'plate'), S.level);
     CFG = S.cfg[S.id] = clean(EX, S.cfg[S.id]);
@@ -246,9 +257,7 @@
     FT = new Float32Array(4 * nF);
     RF = EX.regions.map(function () { return []; });
     for (i = 0; i < nF; i++) if (FR[i] >= 0) RF[FR[i]].push(i);
-    var seen = {}, list = [];
-    for (i = 0; i < nF; i++) for (k = 0; k < 4; k++) { var a = FN[4 * i + k], b = FN[4 * i + (k + 1) % 4], key = a < b ? a * nn + b : b * nn + a; if (a !== b && !seen[key]) { seen[key] = 1; list.push(a, b); } }
-    EL = new Int32Array(list);
+    EL = edgesOf(FN, nF, nn);
     setClip();
     refreshLoads();
   }
@@ -290,23 +299,25 @@
     if (TM === 2) { var cv = ui.cv; return ui.cmap(cv[q.la] + q.t * (cv[q.lb] - cv[q.la])); }
     return TM === 1 ? NT[q.a] + q.t * (NT[q.b] - NT[q.a]) : 0;
   }
+  var QX = new Float64Array(12), QY = new Float64Array(12), QZ = new Float64Array(12), QT = new Float64Array(12);   // the corners of one cut face: a plane cuts at most twelve sides of a brick
+  function capAt(k, q, X, Y, Z) { var a = q.a, b = q.b, t = q.t; QX[k] = X[a] + t * (X[b] - X[a]); QY[k] = Y[a] + t * (Y[b] - Y[a]); QZ[k] = Z[a] + t * (Z[b] - Z[a]); }
   function caps(X, Y, Z, B, style) {
     var col = style === 1 ? pal.ghost : pal.cap, sh = style === 1 ? 0.92 : 0.94, n = B.d[S.clip.axis] * S.clip.sgn;
     if (style === 0) sh = 0.78 + 0.2 * Math.abs(n);
+    PIC.clip(null, 0); if (style === 2) PIC.toned(LUT, sh, 255, CAPID); else PIC.flat(col[0] * sh, col[1] * sh, col[2] * sh, 255, CAPID);
     for (var i = 0; i < CAPS.length; i++) {
-      var P = CAPS[i], m = P.length, xs = [], ys = [], zs = [], ts = [], k;
-      for (k = 0; k < m; k++) { var q = P[k], a = q.a, b = q.b, t = q.t; xs.push(X[a] + t * (X[b] - X[a])); ys.push(Y[a] + t * (Y[b] - Y[a])); zs.push(Z[a] + t * (Z[b] - Z[a])); ts.push(style === 2 ? capT(q) : 0); }
-      for (k = 1; k < m - 1; k++) tri(xs[0], ys[0], zs[0], ts[0], xs[k], ys[k], zs[k], ts[k], xs[k + 1], ys[k + 1], zs[k + 1], ts[k + 1], col[0] * sh, col[1] * sh, col[2] * sh, CAPID, style === 2, sh, -1, -1, -1);
+      var P = CAPS[i], m = P.length, k;
+      for (k = 0; k < m; k++) { capAt(k, P[k], X, Y, Z); QT[k] = style === 2 ? capT(P[k]) : 0; }
+      for (k = 1; k < m - 1; k++) PIC.tri(QX, QY, QZ, 0, k, k + 1, QT, 0, k, k + 1);
     }
   }
   /* the edges of the bricks on the cut faces */
   function capLines(X, Y, Z) {
+    PIC.clip(null, 0);
     for (var i = 0; i < CAPS.length; i++) {
-      var P = CAPS[i], m = P.length;
-      for (var k = 0; k < m; k++) {
-        var p = P[k], q = P[(k + 1) % m];
-        markLine(X[p.a] + p.t * (X[p.b] - X[p.a]), Y[p.a] + p.t * (Y[p.b] - Y[p.a]), Z[p.a] + p.t * (Z[p.b] - Z[p.a]), X[q.a] + q.t * (X[q.b] - X[q.a]), Y[q.a] + q.t * (Y[q.b] - Y[q.a]), Z[q.a] + q.t * (Z[q.b] - Z[q.a]), -1, -1);
-      }
+      var P = CAPS[i], m = P.length, k;
+      for (k = 0; k < m; k++) capAt(k, P[k], X, Y, Z);
+      for (k = 0; k < m; k++) PIC.line(QX, QY, QZ, k, (k + 1) % m, zeps);
     }
   }
   /* The nodal forces of each load by itself, for the arrows. */
@@ -366,34 +377,11 @@
     }
   }
 
-  /* ---------- drawing: a small depth-buffer renderer, then labels and symbols on top ---------- */
+  /* ---------- drawing: the picture (draw3.js), then labels and symbols on top ---------- */
   function palette() {
     var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113], cap: [150, 128, 104] }
       : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38], cap: [196, 172, 140] };
-  }
-  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, id, useT, shade, ka, kb, kc) {
-    var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    if (!(area > 1e-9 || area < -1e-9)) return;
-    var minx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxx = Math.min(bw - 1, Math.ceil(Math.max(ax, bx, cx)));
-    var miny = Math.max(0, Math.floor(Math.min(ay, by, cy))), maxy = Math.min(bh - 1, Math.ceil(Math.max(ay, by, cy)));
-    if (minx > maxx || miny > maxy) return;
-    if (minx < rx0) rx0 = minx; if (maxx > rx1) rx1 = maxx; if (miny < ry0) ry0 = miny; if (maxy > ry1) ry1 = maxy;
-    var inv = 1 / area, d0 = -(cy - by) * inv, d1 = -(ay - cy) * inv, d2 = -d0 - d1, data = img.data, px = minx + 0.5, E = -1e-5;
-    for (var y = miny; y <= maxy; y++) {
-      var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1, o = y * bw + minx;
-      for (var x = minx; x <= maxx; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
-        if (w0 < E || w1 < E || w2 < E) continue;
-        if (CL && w0 * ka + w1 * kb + w2 * kc > 0) continue;   // beyond the section plane
-        var z = w0 * az + w1 * bz + w2 * cz;
-        if (z <= zb[o]) continue;
-        zb[o] = z; idb[o] = id;
-        var q = o << 2;
-        if (useT) { var t = w0 * at + w1 * bt + w2 * ct, k = 3 * (t <= 0 ? 0 : t >= 1 ? 255 : (t * 255) | 0); data[q] = LUT[k] * shade; data[q + 1] = LUT[k + 1] * shade; data[q + 2] = LUT[k + 2] * shade; }
-        else { data[q] = r; data[q + 1] = g; data[q + 2] = b; }
-        data[q + 3] = 255;
-      }
-    }
   }
   /* the colour of each named face in the plain picture: picked, held, loaded, or offered for a tap */
   function tints() {
@@ -416,7 +404,8 @@
   /* style: 0 plain, 1 ghost of the original shape, 2 coloured by the result */
   function raster(W, X, Y, Z, B, style) {
     var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
-    var RC = style === 0 ? tints() : null, i;
+    var RC = style === 0 ? tints() : null, i, t = style === 2;
+    PIC.clip(CL ? C : null, 0);
     for (i = 0; i < nF; i++) {
       var o = 4 * i, a = FN[o], b = FN[o + 1], c = FN[o + 2], e = FN[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
       var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
@@ -425,10 +414,9 @@
       if (back) { if (!SHELL && !CL) continue; nx = -nx; ny = -ny; nz = -nz; }   // a shell is seen from both sides; a cut solid shows the inside of its skin round the cut
       var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : style === 0 ? RC[FR[i] + 1] : pal.dry;
       if (style === 1) sh = 0.86 + 0.14 * sh; else if (style === 2) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;   // result colours are shaded only lightly, so they still match the scale
-      var r = col[0] * sh, g = col[1] * sh, bl = col[2] * sh, id = FID[i], t = style === 2;
       if (CL && C[a] > 0 && C[b] > 0 && C[c] > 0 && C[e] > 0) continue;   // all of it cut away
-      tri(X[a], Y[a], Z[a], FT[o], X[b], Y[b], Z[b], FT[o + 1], X[c], Y[c], Z[c], FT[o + 2], r, g, bl, id, t, sh, C[a], C[b], C[c]);
-      tri(X[a], Y[a], Z[a], FT[o], X[c], Y[c], Z[c], FT[o + 2], X[e], Y[e], Z[e], FT[o + 3], r, g, bl, id, t, sh, C[a], C[c], C[e]);
+      if (t) PIC.toned(LUT, sh, 255, FID[i]); else PIC.flat(col[0] * sh, col[1] * sh, col[2] * sh, 255, FID[i]);
+      PIC.tri(X, Y, Z, a, b, c, FT, o, o + 1, o + 2); PIC.tri(X, Y, Z, a, c, e, FT, o, o + 2, o + 3);
     }
     if (CL && !SHELL) caps(X, Y, Z, B, style);
     if (SK) { if (W === W1) rasterSkin(SW1, SX1, SY1, SZ1, B, style); else rasterSkin(SW0, SX0, SY0, SZ0, B, style); }
@@ -438,6 +426,7 @@
   function rasterSkin(W, X, Y, Z, B, style) {
     var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
     var Q = SK.quad, KC = [[pal.dry[0] * 0.9 + pal.acc3[0] * 0.1, pal.dry[1] * 0.9 + pal.acc3[1] * 0.1, pal.dry[2] * 0.9 + pal.acc3[2] * 0.1], pal.cap, pal.acc3, [96, 102, 116], pal.sup3, pal.dry], q;
+    PIC.clip(null, 0);   // the parts are drawn whole: the plane cuts the mesh alone
     for (q = 0; q < SK.ql.length; q++) {
       var o = 4 * q, a = Q[o], b = Q[o + 1], c = Q[o + 2], e = Q[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
       var ux = W[c3] - W[a3], uy = W[c3 + 1] - W[a3 + 1], uz = W[c3 + 2] - W[a3 + 2], vx = W[e3] - W[b3], vy = W[e3 + 1] - W[b3 + 1], vz = W[e3 + 2] - W[b3 + 2];
@@ -447,47 +436,21 @@
       var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : KC[SK.kind[q]];
       var t = style === 2 && ST[a] === ST[a] && ST[b] === ST[b] && ST[c] === ST[c] && ST[e] === ST[e];   // NaN: no value there
       if (style === 1) sh = 0.86 + 0.14 * sh; else if (t) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;
-      var r = col[0] * sh, g = col[1] * sh, bl = col[2] * sh;
-      tri(X[a], Y[a], Z[a], ST[a], X[b], Y[b], Z[b], ST[b], X[c], Y[c], Z[c], ST[c], r, g, bl, SKID, t, sh, -1, -1, -1);
-      tri(X[a], Y[a], Z[a], ST[a], X[c], Y[c], Z[c], ST[c], X[e], Y[e], Z[e], ST[e], r, g, bl, SKID, t, sh, -1, -1, -1);
+      if (t) PIC.toned(LUT, sh, 255, SKID); else PIC.flat(col[0] * sh, col[1] * sh, col[2] * sh, 255, SKID);
+      PIC.tri(X, Y, Z, a, b, c, ST, a, b, c); PIC.tri(X, Y, Z, a, c, e, ST, a, c, e);
     }
   }
   /* the element edges, kept only where they lie on what is in front */
   function meshLines(X, Y, Z) {
-    for (var q = 0; q < EL.length; q += 2) { var a = EL[q], b = EL[q + 1]; if (CL && C[a] > 0 && C[b] > 0) continue; markLine(X[a], Y[a], Z[a], X[b], Y[b], Z[b], CL ? C[a] : -1, CL ? C[b] : -1); }
+    PIC.clip(CL ? C : null, 0);
+    for (var q = 0; q < EL.length; q += 2) { if (CL && C[EL[q]] > 0 && C[EL[q + 1]] > 0) continue; PIC.line(X, Y, Z, EL[q], EL[q + 1], zeps); }
     if (CL && !SHELL) capLines(X, Y, Z);
     if (SK && SK.edge.length) {   // the edges of the solid cells drawn with the parts
       var mv = X === X1, sx = mv ? SX1 : SX0, sy2 = mv ? SY1 : SY0, sz = mv ? SZ1 : SZ0, E2 = SK.edge;
-      for (q = 0; q < E2.length; q += 2) markLine(sx[E2[q]], sy2[E2[q]], sz[E2[q]], sx[E2[q + 1]], sy2[E2[q + 1]], sz[E2[q + 1]], -1, -1);
+      PIC.clip(null, 0);
+      for (q = 0; q < E2.length; q += 2) PIC.line(sx, sy2, sz, E2[q], E2[q + 1], zeps);
     }
   }
-  function markLine(x0, y0, z0, x1, y1, z1, k0, k1) {
-    var dx = x1 - x0, dy = y1 - y0, n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)));
-    if (n < 1) n = 1; if (n > 6000) return;
-    var sx1 = dx / n, sy1 = dy / n, sz1 = (z1 - z0) / n;
-    for (var i = 0; i <= n; i++) {
-      if (k0 + (k1 - k0) * i / n > 0) continue;   // beyond the section plane
-      var x = (x0 + sx1 * i) | 0, y = (y0 + sy1 * i) | 0; if (x < 0 || y < 0 || x >= bw || y >= bh) continue;
-      var o = y * bw + x; if (idb[o] && z0 + sz1 * i >= zb[o] - zeps) em[o] |= 1;
-    }
-  }
-  function outline() {
-    var x, y, o, id, xa = Math.max(1, rx0), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(1, ry0), yb = Math.min(bh - 1, ry1 + 1);
-    if (xa > xb || ya > yb) return;
-    for (y = ya; y <= yb; y++) {
-      o = y * bw + xa;
-      for (x = xa; x <= xb; x++, o++) { id = idb[o]; if (id !== idb[o - 1]) em[id ? o : o - 1] |= 2; if (id !== idb[o - bw]) em[id ? o : o - bw] |= 2; }
-    }
-  }
-  /* darken the marked pixels: 1 an element edge, 2 an outline */
-  function marks(kMesh, kOut) {
-    var data = img.data, x, y, o, xa = Math.max(0, rx0 - 1), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(0, ry0 - 1), yb = Math.min(bh - 1, ry1 + 1);
-    for (y = ya; y <= yb; y++) {
-      o = y * bw + xa;
-      for (x = xa; x <= xb; x++, o++) if (em[o]) { var k = em[o] & 2 ? kOut : kMesh, q = o << 2; em[o] = 0; data[q] *= k; data[q + 1] *= k; data[q + 2] *= k; if (data[q + 3] < 200) data[q + 3] = 200; }
-    }
-  }
-  function box0() { rx0 = bw; ry0 = bh; rx1 = -1; ry1 = -1; }
   function showing() { return !!D && ((ui.mode === 'result' && !!ui.result) || (ui.mode === 'modes' && !!ui.modes)); }
   function draw() { if (raf < 0) stopRaf(); if (raf || !ui.on) return; if (window.requestAnimationFrame) raf = window.requestAnimationFrame(frame); else raf = setTimeout(frame, 16); }
   function stopRaf() { if (raf < 0) clearTimeout(-raf); else if (raf) { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); else clearTimeout(raf); } raf = 0; }
@@ -508,22 +471,17 @@
     if (def && !hot) {
       /* the grey original does not change while the shape moves over it, so its picture is kept until the view changes */
       var key = [S.id, S.level, cam.az, cam.el, cam.s, cam.ox, cam.oy, bw, bh, pal.ghost[0], CL, S.clip.axis, S.clip.f, S.clip.sgn].join(',');
-      if (ghost && ghostKey === key && ghost.length === img.data.length) img.data.set(ghost);
-      else {
-        img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0();
-        raster(W0, X0, Y0, Z0, B, 1); outline(); marks(1, 0.8);
-        if (!ghost || ghost.length !== img.data.length) ghost = new Uint8ClampedArray(img.data.length);
-        ghost.set(img.data); ghostKey = key;
-      }
-      zb.fill(-Infinity); idb.fill(0); box0();
+      if (ghost && ghostKey === key) PIC.put(ghost);
+      else { PIC.clear(); raster(W0, X0, Y0, Z0, B, 1); PIC.outline(); PIC.marks(1, 0.8); ghost = PIC.keep(); ghostKey = key; }
+      PIC.layer();
       var k = f * (ui.mode === 'modes' ? size * 0.05 * ui.amp : ui.scale);
       for (i = 0; i < 3 * nn; i++) W1[i] = W0[i] + k * D[i];
       project(W1, B, X1, Y1, Z1);
       if (SK) { for (i = 0; i < 3 * SK.nv; i++) SW1[i] = SW0[i] + k * SD[i]; project(SW1, B, SX1, SY1, SZ1, SK.nv); }
-      raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); outline(); marks(0.8, 0.55);
+      raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); PIC.outline(); PIC.marks(0.8, 0.55);
       XS = X1; YS = Y1; ZS = Z1;
-    } else { img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0(); raster(W0, X0, Y0, Z0, B, hot ? 2 : 0); if (S.mesh) meshLines(X0, Y0, Z0); outline(); marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
-    rctx.putImageData(img, 0, 0);
+    } else { PIC.clear(); raster(W0, X0, Y0, Z0, B, hot ? 2 : 0); if (S.mesh) meshLines(X0, Y0, Z0); PIC.outline(); PIC.marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
+    PIC.show(rctx);
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
     ctx.setTransform(os, 0, 0, os, 0, 0);
     overlays(B, def);
@@ -2033,10 +1991,12 @@
     if (cw && !refit) { cam.ox += (w - cw) / 2; cam.oy += (h - ch) / 2; }
     cw = w; ch = h; rs = d; os = o; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
     cv.width = bw; cv.height = bh; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
-    img = rctx.createImageData(bw, bh); zb = new Float32Array(bw * bh); idb = new Int16Array(bw * bh); em = new Uint8Array(bw * bh);
+    ghost = null; var pic = PIC.size(rctx, bw, bh); img = pic.img; zb = pic.zb; idb = pic.idb;
     if (refit) fitView();
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
+  /* a closed screen gives its pictures back to the phone; opening it again makes new ones */
+  function rest() { img = zb = idb = ghost = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
   function open(id) {
     if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
     if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; S.level = 1; EX = null; camSaved = false; }
@@ -2050,7 +2010,7 @@
   function close() {
     if (!ui.on) return;
     timeOff(); cancelJob(); hideToast(); closeSheets();
-    ui.on = false; $('app').classList.remove('m3s');
+    ui.on = false; $('app').classList.remove('m3s'); rest();
     var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
     S.open = false; save();
     try { if (hashId() && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the link keeps its ending */ }

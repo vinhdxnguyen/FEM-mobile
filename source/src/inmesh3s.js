@@ -14,16 +14,29 @@ var FLOATMESH = (function (I, B3) {
   var MATS = [0.032, 0.028, 0.020];   // the plate thicknesses: one material each
 
   /* ---------- nodes, elements and beams ---------- */
-  function Store() { this.P = []; this.map = new Map(); }
+  /* Points a millionth of a metre apart are one node. The nodes are looked up by their place in millionths, in a table of whole numbers. */
+  function Store() { this.P = []; this.K = []; this.T = new Int32Array(4096).fill(-1); }
+  function slot(x, y, z, mask) { var h = Math.imul(x, 0x9E3779B1) ^ Math.imul(y, 0x85EBCA77) ^ Math.imul(z, 0xC2B2AE3D); h ^= h >>> 15; h = Math.imul(h, 0x2C1B3C6D); return (h ^ (h >>> 13)) & mask; }
+  Store.prototype.find = function (x, y, z) {   // the node at these millionths, or -1
+    var T = this.T, K = this.K, mask = T.length - 1, h = slot(x, y, z, mask), i;
+    while ((i = T[h]) >= 0) { if (K[3 * i] === x && K[3 * i + 1] === y && K[3 * i + 2] === z) return i; h = (h + 1) & mask; }
+    return -1;
+  };
+  Store.prototype.grow = function () {
+    var T = this.T = new Int32Array(2 * this.T.length).fill(-1), K = this.K, mask = T.length - 1;
+    for (var i = 0; i < K.length / 3; i++) { var h = slot(K[3 * i], K[3 * i + 1], K[3 * i + 2], mask); while (T[h] >= 0) h = (h + 1) & mask; T[h] = i; }
+  };
   Store.prototype.node = function (p) {
-    var kx = Math.round(p[0] * 1e6), ky = Math.round(p[1] * 1e6), kz = Math.round(p[2] * 1e6), i = this.map.get(kx + ',' + ky + ',' + kz);
-    if (i !== undefined) return i;
+    var kx = Math.round(p[0] * 1e6) + 0, ky = Math.round(p[1] * 1e6) + 0, kz = Math.round(p[2] * 1e6) + 0, i = this.find(kx, ky, kz), P = this.P;
+    if (i >= 0) return i;
     for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) for (var dz = -1; dz <= 1; dz++) {
       if (!dx && !dy && !dz) continue;
-      i = this.map.get((kx + dx) + ',' + (ky + dy) + ',' + (kz + dz));
-      if (i !== undefined && Math.hypot(this.P[3 * i] - p[0], this.P[3 * i + 1] - p[1], this.P[3 * i + 2] - p[2]) < 2e-6) return i;
+      i = this.find(kx + dx, ky + dy, kz + dz);
+      if (i >= 0 && Math.hypot(P[3 * i] - p[0], P[3 * i + 1] - p[1], P[3 * i + 2] - p[2]) < 2e-6) return i;
     }
-    i = this.P.length / 3; this.P.push(p[0], p[1], p[2]); this.map.set(kx + ',' + ky + ',' + kz, i);
+    i = P.length / 3; P.push(p[0], p[1], p[2]); this.K.push(kx, ky, kz);
+    if (2 * i >= this.T.length) this.grow();
+    else { var T = this.T, mask = T.length - 1, h = slot(kx, ky, kz, mask); while (T[h] >= 0) h = (h + 1) & mask; T[h] = i; }
     return i;
   };
   Store.prototype.at = function (i) { return [this.P[3 * i], this.P[3 * i + 1], this.P[3 * i + 2]]; };

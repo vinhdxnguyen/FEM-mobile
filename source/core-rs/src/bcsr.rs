@@ -1,5 +1,6 @@
 //! Block sparse storage over nodes (b x b blocks, b = unknowns per node), held unknowns replaced by identity rows.
 //! Used by the iterative solver (conjugate gradients) and the sparse direct solver.
+use crate::amg::SymBlocks;
 use crate::order::Graph;
 
 pub struct BlockCsr { pub nn: usize, pub b: usize, pub ptr: Vec<usize>, pub col: Vec<u32>, pub val: Vec<f64> }
@@ -66,18 +67,8 @@ impl BlockCsr {
 /// Inverse of each diagonal block (block Jacobi), kept in single precision to halve its memory.
 pub struct BlockJacobi { b: usize, inv: Vec<f32> }
 impl BlockJacobi {
-    pub fn new(a: &BlockCsr) -> Option<BlockJacobi> {
-        let b = a.b; let bb = b * b; let mut inv = vec![0f32; a.nn * bb]; let mut m = vec![0.0f64; bb];
-        for i in 0..a.nn {
-            let p = a.find(i, i as u32);
-            m.copy_from_slice(&a.val[p * bb..p * bb + bb]);
-            if !crate::dense::chol(&mut m, b) { return None; }
-            let mut e = vec![0.0; bb];
-            for c in 0..b { for r in 0..b { e[r * b + c] = if r == c { 1.0 } else { 0.0 }; } crate::dense::chol_solve(&m, b, &mut e, c, b); }
-            for t in 0..bb { inv[i * bb + t] = e[t] as f32; }
-        }
-        Some(BlockJacobi { b, inv })
-    }
+    /// None when a diagonal block is not positive definite.
+    pub fn new(a: &SymBlocks<f64>) -> Option<BlockJacobi> { a.diag_inverse().map(|inv| BlockJacobi { b: a.b, inv }) }
 }
 /// What conjugate gradients solve with: y = A x.
 pub trait Operator { fn mul(&self, x: &[f64], y: &mut [f64]); }

@@ -71,7 +71,7 @@
   var ui = { wMore: false, on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, vec: [1, 1, 0], useVec: false, wat: null, val: { F: 2.5, M: 100, q: 50, p: 1 }, pw: false, wvec: [1, 0, 0], sel3: { on: 'p', way: 'tap', L: { p: [], m: [], f: [] } }, box3: null, rm: { way: 'tap', what: 'both', items: null, src: '' }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
     modes: null, modeIx: 0, amp: 1, field: 'u', ss: null, sc: null, ranges: {}, uLo: 0, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
-  var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, em = null, pal, brand0 = '', rx0 = 0, ry0 = 0, rx1 = -1, ry1 = -1;
+  var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, pal, brand0 = '', PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
   var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), fIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null, C = null, CL = false, BB = [[0, 0], [0, 0], [0, 0]];
   var toastTimer = null, raf = 0, animT0 = 0, saveTimer = null, ptrs = {}, gest = null, paused = false, calm = false, busy = false, bgJob = null, glyphCol = null;
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -256,57 +256,18 @@
     }
   }
 
-  /* ---------- drawing: a small depth-buffer renderer, then labels and symbols on top ---------- */
+  /* ---------- drawing: the picture (draw3.js), then labels and symbols on top ---------- */
   function palette() {
     var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     pal = dark ? { dry: [168, 175, 188], wet: [58, 128, 212], inner: [112, 104, 92], bulk: [188, 158, 96], stiff: [226, 204, 150], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', node: '#e6e8ec' }
       : { dry: [205, 210, 218], wet: [66, 142, 224], inner: [170, 160, 142], bulk: [226, 196, 128], stiff: [112, 90, 52], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', node: '#ffffff' };
   }
-  /* For a value v + dv*k that must stay at or above e (k = 0, 1, ... along a row): the first (first = 1) or last usable k, one pixel to spare. */
-  function span(v, dv, e, lo, hi, first) {
-    if (lo > hi) return first ? lo : hi;
-    if (dv > 0) { if (first) { var k = Math.ceil((e - v) / dv) - 1; return k > lo ? k : lo; } return hi; }
-    if (dv < 0) { if (!first) { var k2 = Math.floor((e - v) / dv) + 1; return k2 < hi ? k2 : hi; } return lo; }
-    if (v < e) return first ? hi + 1 : lo - 1;
-    return first ? lo : hi;
-  }
-  function tri(ax, ay, az, at, bx, by, bz, bt, cx, cy, cz, ct, r, g, b, a, id, useT, shade, ka, kb, kc) {
-    var area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-    if (!(area > 1e-9 || area < -1e-9)) return;
-    var minx = Math.max(0, Math.floor(Math.min(ax, bx, cx))), maxx = Math.min(bw - 1, Math.ceil(Math.max(ax, bx, cx)));
-    var miny = Math.max(0, Math.floor(Math.min(ay, by, cy))), maxy = Math.min(bh - 1, Math.ceil(Math.max(ay, by, cy)));
-    if (minx > maxx || miny > maxy) return;
-    if (minx < rx0) rx0 = minx; if (maxx > rx1) rx1 = maxx; if (miny < ry0) ry0 = miny; if (maxy > ry1) ry1 = maxy;
-    var inv = 1 / area, d0 = -(cy - by) * inv, d1 = -(ay - cy) * inv, d2 = -d0 - d1, data = img.data, px = minx + 0.5, E = -1e-5;
-    var dk = CL ? d0 * ka + d1 * kb + d2 * kc : 0;
-    for (var y = miny; y <= maxy; y++) {
-      var py = y + 0.5, w0 = ((cx - bx) * (py - by) - (cy - by) * (px - bx)) * inv, w1 = ((ax - cx) * (py - cy) - (ay - cy) * (px - cx)) * inv, w2 = 1 - w0 - w1;
-      /* only the pixels of this row that can be inside the triangle (and on the kept side of the plane), one spare pixel each side */
-      var lo = 0, hi = maxx - minx;
-      lo = span(w0, d0, E, lo, hi, 1); hi = span(w0, d0, E, lo, hi, 0); lo = span(w1, d1, E, lo, hi, 1); hi = span(w1, d1, E, lo, hi, 0);
-      lo = span(w2, d2, E, lo, hi, 1); hi = span(w2, d2, E, lo, hi, 0);
-      if (CL) { var kv = -(w0 * ka + w1 * kb + w2 * kc); lo = span(kv, -dk, -CEPS, lo, hi, 1); hi = span(kv, -dk, -CEPS, lo, hi, 0); }
-      if (lo > hi) continue;
-      w0 += d0 * lo; w1 += d1 * lo; w2 = 1 - w0 - w1;
-      var o = y * bw + minx + lo;
-      for (var x = minx + lo, xe = minx + hi; x <= xe; x++, o++, w0 += d0, w1 += d1, w2 += d2) {
-        if (w0 < E || w1 < E || w2 < E) continue;
-        if (CL && w0 * ka + w1 * kb + w2 * kc > CEPS) continue;   // beyond the section plane
-        var z = w0 * az + w1 * bz + w2 * cz;
-        if (z <= zb[o]) continue;
-        zb[o] = z; idb[o] = id;
-        var q = o << 2;
-        if (useT) { var t = w0 * at + w1 * bt + w2 * ct, k = 3 * (t <= 0 ? 0 : t >= 1 ? 255 : (t * 255) | 0); data[q] = LUT[k] * shade; data[q + 1] = LUT[k + 1] * shade; data[q + 2] = LUT[k + 2] * shade; }
-        else { data[q] = r; data[q + 1] = g; data[q + 2] = b; }
-        data[q + 3] = a;
-      }
-    }
-  }
   /* style: 0 plain (blue under water, grey above), 1 ghost of the original shape, 2 coloured by movement.
      With a section plane the hull is open: the inside of its wall is drawn too, in its own colour, with the bulkheads and stiffeners. */
   function raster(W, X, Y, Z, B, style) {
     var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
-    var alpha = S.mesh && !CL ? (style === 1 ? 46 : 92) : 255, faces = SK.faces, i, q, n;
+    var alpha = S.mesh && !CL ? (style === 1 ? 46 : 92) : 255, faces = SK.faces, i, q, n, tone = style === 2;
+    PIC.clip(CL ? C : null, CEPS);
     for (i = 0; i < faces.length; i++) {
       var f = faces[i], v = f.v, nx = 0, ny = 0, nz = 0, plate = f.kind === 'bulk'; n = v.length;
       if (plate && !CL) continue;
@@ -317,31 +278,23 @@
       var lit = (nx * lx + ny * ly + nz * lz) / nl; if (back) lit = -lit;
       var sh = 0.56 + 0.44 * Math.max(0, lit), c = style === 1 ? pal.ghost : plate ? pal.bulk : back ? pal.inner : f.wet ? pal.wet : pal.dry, v0 = v[0], id = back && !plate ? f.oid | INS : f.oid;
       if (style === 1) sh = (back || plate ? 0.8 : 0.86) + 0.14 * sh; else if (style === 2 && (back || plate)) sh *= 0.82;
-      for (q = 1; q < n - 1; q++) { var v1 = v[q], v2 = v[q + 1]; tri(X[v0], Y[v0], Z[v0], T[v0], X[v1], Y[v1], Z[v1], T[v1], X[v2], Y[v2], Z[v2], T[v2], c[0] * sh, c[1] * sh, c[2] * sh, alpha, id, style === 2, sh, C[v0], C[v1], C[v2]); }
+      if (tone) PIC.toned(LUT, sh, alpha, id); else PIC.flat(c[0] * sh, c[1] * sh, c[2] * sh, alpha, id);
+      for (q = 1; q < n - 1; q++) PIC.tri(X, Y, Z, v0, v[q], v[q + 1], T, v0, v[q], v[q + 1]);
     }
     var L = SK.lines;
     for (i = 0; i < L.length; i++) {
       var inn = !!L[i].inner; if (inn && !CL) continue;
       var p = L[i].v[0], p2 = L[i].v[1], dx = X[p2] - X[p], dy = Y[p2] - Y[p], dl = Math.sqrt(dx * dx + dy * dy); if (!(dl > 1e-6)) continue;
       var hw = Math.max((inn ? 0.6 : 0.8) * rs, L[i].w / 2 * cam.s * rs), cs = style === 1 ? pal.ghost : inn ? pal.stiff : pal.dry, k9 = inn ? 1 : 0.9;
-      var ox = -dy / dl * hw, oy = dx / dl * hw, lid = (inn ? 3000 : 300) + L[i].member, zo = inn ? 0 : 0.5, kp = C[p], kq = C[p2];
-      tri(X[p] + ox, Y[p] + oy, Z[p] + zo, T[p], X[p] - ox, Y[p] - oy, Z[p] + zo, T[p], X[p2] + ox, Y[p2] + oy, Z[p2] + zo, T[p2], cs[0] * k9, cs[1] * k9, cs[2] * k9, alpha, lid, style === 2, 0.92, kp, kp, kq);
-      tri(X[p2] + ox, Y[p2] + oy, Z[p2] + zo, T[p2], X[p] - ox, Y[p] - oy, Z[p] + zo, T[p], X[p2] - ox, Y[p2] - oy, Z[p2] + zo, T[p2], cs[0] * k9, cs[1] * k9, cs[2] * k9, alpha, lid, style === 2, 0.92, kq, kp, kq);
+      var ox = -dy / dl * hw, oy = dx / dl * hw, lid = (inn ? 3000 : 300) + L[i].member, zo = inn ? 0 : 0.5;
+      BXY[0][0] = X[p] + ox; BXY[1][0] = Y[p] + oy; BXY[0][1] = X[p] - ox; BXY[1][1] = Y[p] - oy; BXY[0][2] = X[p2] + ox; BXY[1][2] = Y[p2] + oy; BXY[0][3] = X[p2] - ox; BXY[1][3] = Y[p2] - oy;
+      BXY[2][0] = BXY[2][1] = Z[p] + zo; BXY[2][2] = BXY[2][3] = Z[p2] + zo; BXY[3][0] = BXY[3][1] = T[p]; BXY[3][2] = BXY[3][3] = T[p2];
+      if (CL) { BXY[4][0] = BXY[4][1] = C[p]; BXY[4][2] = BXY[4][3] = C[p2]; PIC.clip(BXY[4], CEPS); }
+      if (tone) PIC.toned(LUT, 0.92, alpha, lid); else PIC.flat(cs[0] * k9, cs[1] * k9, cs[2] * k9, alpha, lid);
+      PIC.tri(BXY[0], BXY[1], BXY[2], 0, 1, 2, BXY[3], 0, 1, 2); PIC.tri(BXY[0], BXY[1], BXY[2], 2, 1, 3, BXY[3], 2, 1, 3);
     }
   }
-  function outline(k) {
-    var data = img.data, x, y, o, id, xa = Math.max(1, rx0), xb = Math.min(bw - 1, rx1 + 1), ya = Math.max(1, ry0), yb = Math.min(bh - 1, ry1 + 1);
-    if (xa > xb || ya > yb) return;
-    for (y = ya; y <= yb; y++) {
-      o = y * bw + xa;
-      for (x = xa; x <= xb; x++, o++) { id = idb[o]; if (id !== idb[o - 1]) em[id ? o : o - 1] = 1; if (id !== idb[o - bw]) em[id ? o : o - bw] = 1; }
-    }
-    for (y = ya - 1; y <= yb; y++) {
-      o = y * bw + xa - 1;
-      for (x = xa - 1; x <= xb; x++, o++) if (em[o]) { em[o] = 0; var q = o << 2; data[q] *= k; data[q + 1] *= k; data[q + 2] *= k; if (data[q + 3] < 200) data[q + 3] = 200; }
-    }
-  }
-  function box0() { rx0 = bw; ry0 = bh; rx1 = -1; ry1 = -1; }
+  var BXY = [0, 1, 2, 3, 4].map(function () { return new Float64Array(4); });   // the four corners of a member drawn as a band: x, y, depth, colour value, side of the section plane
   function showing() { return (ui.mode === 'result' && ui.result && D) || (ui.mode === 'modes' && ui.modes && D); }
   function draw() { if (raf || !ui.on) return; if (window.requestAnimationFrame) raf = window.requestAnimationFrame(frame); else raf = setTimeout(frame, 16); }
   function drawNow() { if (raf) { if (window.cancelAnimationFrame) window.cancelAnimationFrame(raf); else clearTimeout(raf); raf = 0; } frame(clock()); }
@@ -353,18 +306,18 @@
       if (ui.mode === 'modes') { if (!calm) { f = Math.sin(2 * PI * (now - animT0) / 1700); more = true; } }
       else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = ui.anim < 1; }
     }
-    img.data.fill(0); zb.fill(-Infinity); idb.fill(0); box0();
+    PIC.clear();
     project(W0, B, X0, Y0, Z0);
     if (def) {
-      raster(W0, X0, Y0, Z0, B, 1); outline(0.8);
-      zb.fill(-Infinity); idb.fill(0); box0();
+      raster(W0, X0, Y0, Z0, B, 1); PIC.outline(); PIC.marks(0.8, 0.8);
+      PIC.layer();
       var k = f * (ui.mode === 'modes' ? ui.modes.size * 0.045 * ui.amp : ui.scale);
       for (i = 0; i < 3 * nV; i++) W1[i] = W0[i] + k * D[i];
       project(W1, B, X1, Y1, Z1);
-      raster(W1, X1, Y1, Z1, B, 2); outline(0.55);
+      raster(W1, X1, Y1, Z1, B, 2); PIC.outline(); PIC.marks(0.55, 0.55);
       XS = X1; YS = Y1;
-    } else { raster(W0, X0, Y0, Z0, B, 0); outline(0.55); XS = X0; YS = Y0; }
-    rctx.putImageData(img, 0, 0);
+    } else { raster(W0, X0, Y0, Z0, B, 0); PIC.outline(); PIC.marks(0.55, 0.55); XS = X0; YS = Y0; }
+    PIC.show(rctx);
     /* labels and symbols go on their own canvas at the full sharpness of the screen */
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ov.width, ov.height);
     ctx.setTransform(os, 0, 0, os, 0, 0);
@@ -1537,7 +1490,7 @@
     if (cw && !refit) { cam.ox += (w - cw) / 2; cam.oy += (h - ch) / 2; }
     cw = w; ch = h; rs = d; os = o; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
     cv.width = bw; cv.height = bh; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
-    img = rctx.createImageData(bw, bh); zb = new Float32Array(bw * bh); idb = new Int16Array(bw * bh); em = new Uint8Array(bw * bh);
+    var pic = PIC.size(rctx, bw, bh); img = pic.img; zb = pic.zb; idb = pic.idb;
     if (refit) fitView();
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
@@ -1551,10 +1504,12 @@
     S.open = true; save(); sync(); resize(); draw();
     resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
   }
+  /* a closed screen gives its pictures back to the phone; opening it again makes new ones */
+  function rest() { img = zb = idb = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
   function close() {
     if (!ui.on) return;
     hideToast(); closeSheets();
-    ui.on = false; $('app').classList.remove('m3d');
+    ui.on = false; $('app').classList.remove('m3d'); rest();
     var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
     S.open = false; save();
     try { if (/^#floater/i.test(location.hash || '') && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the link keeps its ending */ }

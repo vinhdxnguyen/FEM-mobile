@@ -1,10 +1,11 @@
-/* Loader for the WebAssembly core (femcore.wasm, built from core-rs/ and embedded as base64 in femcore-wasm.js).
+/* Loader for the WebAssembly core (femcore.wasm, built from core-rs/ and embedded as base64 in femcore-wasm.js; see femcore-pick.js for older browsers).
    Gives small helpers to copy arrays in and results out. Works in a browser page, a Worker and Node. */
 var FEMW = (function () {
   'use strict';
   /* A background worker is handed the core already compiled (FEMCORE_MOD), or its bytes, so it carries no second copy of the base64 text. */
   var given = typeof FEMCORE_MOD !== 'undefined' ? FEMCORE_MOD : null;
-  var b64 = given ? '' : typeof FEMCORE_WASM !== 'undefined' ? FEMCORE_WASM : require('./femcore-wasm.js');
+  var simd = given ? true : typeof FEMCORE_SIMD !== 'undefined' ? FEMCORE_SIMD : require('./femcore-pick.js');   // the core with vector instructions, or the one without
+  var b64 = given ? '' : simd ? (typeof FEMCORE_WASM !== 'undefined' ? FEMCORE_WASM : require('./femcore-wasm.js')) : (typeof FEMCORE_BASIC !== 'undefined' ? FEMCORE_BASIC : require('./femcore-basic.js'));
   function bytesOf(s) {
     if (typeof Buffer !== 'undefined' && Buffer.from) return new Uint8Array(Buffer.from(s, 'base64'));
     var bin = atob(s), out = new Uint8Array(bin.length);

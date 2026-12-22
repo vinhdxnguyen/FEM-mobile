@@ -75,7 +75,8 @@ var FEMSX = (function (F, H) {
   /* A surface of a shell model: whole sheets. up: +1 if a positive pressure should push along the elements' normal, -1 against it. */
   function surface(model, name, blocks, up, extra) {
     var elems = [], set = new Set(), area = 0, i, k;
-    blocks.forEach(function (b) { for (i = 0; i < b.ne; i++) { var e = b.e0 + i; elems.push(e); for (k = 0; k < 4; k++) set.add(model.conn[4 * e + k]); area += F.shellK(F.elemX(model, e, 4), 1, 0, 1, 0).area; } });
+    blocks.forEach(function (b) { for (i = 0; i < b.ne; i++) { var e = b.e0 + i; elems.push(e); for (k = 0; k < 4; k++) set.add(model.conn[4 * e + k]); } });
+    F.shellAreas(model, elems).forEach(function (a) { area += a; });
     var r = { name: name, type: 'face', nodes: Array.from(set), elems: elems, size: area, up: up, sup: [], loads: [] };
     if (extra) for (var q in extra) r[q] = extra[q];
     return r;

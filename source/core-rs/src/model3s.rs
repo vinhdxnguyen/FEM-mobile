@@ -1,8 +1,10 @@
 //! Plates, shells and solids: the model, linear static analysis and vibration modes.
 use crate::amg::{thin_runs, Amg, RunSweep, Runs, SymBlocks};
-use crate::bcsr::{pcg, BlockCsr, BlockJacobi};
+use crate::bcsr::{pcg, BlockJacobi};
 use crate::dense::{chol, jacobi, Lcg};
 use crate::element::{by_kind, Element, ElemOut, Mat};
+use crate::kern::{sub_atx_many, sub_ax_many};
+use crate::mass::MassSym;
 use crate::order::{min_degree, nested_dissection, neighbours, Graph};
 use crate::skyline::{Numbering, Skyline};
 use crate::spchol::SparseChol;
@@ -14,6 +16,10 @@ pub const SOFT_MEM: f64 = 300e6;
 /// from there on it is several times quicker than the profile solver and takes a fraction of its memory. Below it the
 /// profile solver stays: it takes a fraction of a second there, and gives the app's own examples the numbers they always had.
 pub const SOLID_PROFILE: usize = 4_000_000;
+/// A model whose profile factor takes more multiplications than this is factored by the sparse solver, which then needs a fraction
+/// of the time and of the memory. Under it the profile solver answers within a few hundredths of a second, and gives small
+/// models the numbers they always had, to the last bit.
+pub const PROFILE_WORK: f64 = 2e7;
 /// A static solve needs every element matrix twice: to build K, and for the forces that go with the answer (residual and reactions).
 /// Up to this many bytes the matrices of the first pass are kept for the second instead of being worked out again.
 pub const KEEP_MEM: usize = 16_000_000;
@@ -47,6 +53,10 @@ pub enum Fail { Empty = 1, NoSupport = 2, NoLoad = 3, Held = 4, Unstable = 5, Il
 
 pub struct Opts { pub cap: f64, pub method: i32, pub mem: f64, pub rtol: f64 }
 
+/// Rows of the trial shapes taken together in the small products of a round.
+const SLICE: usize = 48;
+/// Numbers in one half of a 24 x 24 element matrix.
+const HALF: usize = 300;
 /// What `solve_mg` hands back: the answer, the forces K U that go with it, and what it took.
 struct Mg { u: Vec<f64>, fi: Vec<f64>, warp: f64, its: usize, bytes: f64 }
 /// Memory the levels of the multigrid may take, as a share of the model's own matrix (they take about half of it).
@@ -58,13 +68,11 @@ pub struct SolveOut { pub u: Vec<f64>, pub r: Vec<f64>, pub residual: f64, pub n
 
 pub enum Factored { Sky(Numbering, Vec<f64>), Sparse(SparseChol) }
 
-pub struct MassEl { pub mm: Vec<f64>, pub mt: f64, pub mr: f64, pub nz: [f64; 3] }
-
 /// What the rounds of the vibration modes keep. The q trial shapes are held row by row (row r, shape c at r * q + c) so that
 /// one pass over the factor, the mass or the rows serves all of them. `row` gives the row of every unknown (-1 when held):
 /// the equation number with the profile factor, the factor's own order with the sparse one, so nothing is renumbered in a round.
 pub struct ModesState {
-    pub fac: Factored, pub row: Vec<i32>, pub nr: usize, pub n: usize, pub work: f64, pub mass: Vec<MassEl>, pub eqs: Vec<i32>, pub total: f64, pub sig: f64,
+    pub fac: Factored, pub row: Vec<i32>, pub nr: usize, pub n: usize, pub work: f64, pub mass: MassSym, pub total: f64, pub sig: f64,
     pub want: usize, pub q: usize, pub y: Vec<f64>, pub z: Vec<f64>, pub w: Vec<f64>,
     pub mu: Vec<f64>, pub last: Option<Vec<f64>>, pub it: usize, pub conv: bool, pub tol: f64, pub max_it: usize, pub nt: usize,
     pub fix: Vec<u8>, pub moved: usize, pub moved_at: usize,
@@ -101,29 +109,64 @@ impl Model3s {
     /// The unknowns keep their numbers either way: unknown i sits in block i / bd at place i % bd.
     pub fn bd(&self) -> usize { if self.kind == 2 { 3 } else { self.nd() } }
     pub fn bn(&self) -> usize { if self.kind == 2 { 2 * self.nn() } else { self.nn() } }
-    /// Which blocks every element and part joins, eight a row (a joined model only).
-    fn block_rows(&self) -> Vec<u32> {
-        let mut c: Vec<u32> = Vec::with_capacity((self.ne() + self.ext.len()) * 8);
-        for e in 0..self.ne() {
-            let r = &self.conn[e * 8..e * 8 + 8];
-            if self.mat(e).t > 0.0 { for i in 0..4 { c.push(2 * r[i]); c.push(2 * r[i] + 1); } } else { for i in 0..8 { c.push(2 * r[i]); } }
-        }
-        for x in &self.ext { for i in 0..8 { c.push(2 * x.nodes[(i / 2).min(x.nodes.len() - 1)] + (i % 2) as u32); } }
-        c
+    /// The blocks an element joins, in the order of the rows of its `compact` matrix. Returns how many (4 or 8, 24 unknowns in all).
+    fn elem_blocks(&self, e: usize, out: &mut [u32; 8]) -> usize {
+        let nen = self.nen(); let r = &self.conn[e * nen..e * nen + nen];
+        if self.kind != 2 { out[..nen].copy_from_slice(r); return nen; }
+        if self.mat(e).t > 0.0 { for i in 0..4 { out[2 * i] = 2 * r[i]; out[2 * i + 1] = 2 * r[i] + 1; } } else { for i in 0..8 { out[i] = 2 * r[i]; } }
+        8
     }
+    /// The blocks a part joins, in the order of the rows of its table.
+    fn ext_blocks(&self, x: &Ext) -> Vec<u32> { if self.kind == 2 { x.nodes.iter().flat_map(|&n| [2 * n, 2 * n + 1]).collect() } else { x.nodes.clone() } }
     /// The graph of the blocks: the node graph, or for a joined model the graph of its split nodes.
-    pub fn block_graph(&self) -> Graph { if self.kind == 2 { neighbours(self.bn(), 8, &self.block_rows()) } else { self.graph() } }
-    /// Add an element matrix of a joined model (48 x 48) to the matrix of split nodes.
-    fn add_split(&self, a: &mut BlockCsr, e: usize, k: &[f64]) {
-        let r = &self.conn[e * 8..e * 8 + 8]; let mut pn = [0u32; 8]; let mut k24 = [0.0; 576];
-        if self.mat(e).t > 0.0 {
-            for i in 0..4 { pn[2 * i] = 2 * r[i]; pn[2 * i + 1] = 2 * r[i] + 1; }
-            for i in 0..24 { k24[i * 24..i * 24 + 24].copy_from_slice(&k[i * 48..i * 48 + 24]); }
-        } else {
-            for i in 0..8 { pn[i] = 2 * r[i]; }
-            for i in 0..8 { for c in 0..3 { for j in 0..8 { let (q, s) = ((i * 3 + c) * 24 + j * 3, (i * 6 + c) * 48 + j * 6); k24[q..q + 3].copy_from_slice(&k[s..s + 3]); } } }
+    pub fn block_graph(&self) -> Graph {
+        if self.kind != 2 { return self.graph(); }
+        let mut c: Vec<u32> = Vec::with_capacity((self.ne() + self.ext.len()) * 8); let mut r = [0u32; 8];
+        for e in 0..self.ne() { self.elem_blocks(e, &mut r); c.extend_from_slice(&r); }
+        for x in &self.ext { let p = self.ext_blocks(x); for i in 0..8 { c.push(p[i % p.len()]); } }
+        neighbours(self.bn(), 8, &c)
+    }
+    /// The 24 x 24 stiffness of an element over its own unknowns, by the short way. Returns the warp.
+    fn elem_compact(&self, e: usize, k: &mut [f64; 576]) -> f64 { let mut xe = [0.0; 24]; self.elem_x(e, &mut xe); let (ok, warp) = self.elem.compact(&xe[..3 * self.nen()], self.mat(e), self.kd, k); if !ok { self.bad.set(true); } warp }
+    /// The mass over nodes, with its rows in the given order of the nodes.
+    pub fn mass_sym(&self, g: &Graph, order: Vec<u32>) -> MassSym {
+        let turns: Option<Vec<u8>> = if self.kind == 2 { let mut t = vec![0u8; self.nn()]; for e in 0..self.ne() { if self.mat(e).t > 0.0 { for i in 0..4 { t[self.conn[e * 8 + i] as usize] = 1; } } } Some(t) } else { None };
+        let mut m = MassSym::new(g, self.nd(), order, turns.as_deref()); let place = m.places(); let nen = self.nen(); let mut xe = [0.0; 24]; let mut mm = [0.0; 64];
+        for e in 0..self.ne() { self.elem_x(e, &mut xe); let (n, mt, mr, nz) = self.elem.mass(&xe[..3 * nen], self.mat(e), &mut mm); m.add(&self.conn[e * nen..e * nen + n], &mm[..n * n], mt, mr, &nz, &place); }
+        m
+    }
+    /// K + shift M straight into the room of a sparse factor, the held unknowns left out. With a mass matrix and `shift` a function, the
+    /// shift is asked for once the stiffness is in, from the sum of its free diagonal (of the elements and the parts with mass; of the parts without).
+    /// `keep` gathers the element matrices, one half each. Returns the warp and the shift used.
+    pub fn assemble_factor(&self, sc: &mut SparseChol, fix: &[u8], mass: Option<&MassSym>, shift: &dyn Fn(f64, f64) -> f64, mut keep: Option<&mut Vec<f64>>) -> (f64, f64) {
+        let b = self.bd(); let of = sc.owners(); let mut k = [0.0f64; 576]; let mut r = [0u32; 8]; let (mut warp, mut tk, mut light) = (0f64, 0.0, 0.0);
+        sc.begin();
+        for e in 0..self.ne() {
+            let w = self.elem_compact(e, &mut k); if w > warp { warp = w; }
+            let n = self.elem_blocks(e, &mut r); sc.add(&r[..n], &k, fix, &of);
+            if mass.is_some() { for a in 0..24 { if fix[r[a / b] as usize * b + a % b] == 0 { tk += k[a * 25]; } } }
+            if let Some(v) = keep.as_mut() { for a in 0..24 { v.extend_from_slice(&k[a * 24 + a..a * 24 + 24]); } }
         }
-        a.add(&pn, &k24);
+        for x in &self.ext {
+            let p = self.ext_blocks(x); sc.add(&p, &x.k, fix, &of); let nx = p.len() * b;
+            for a in 0..nx { if fix[p[a / b] as usize * b + a % b] == 0 { if x.m.is_empty() { light += x.k[a * (nx + 1)]; } else { tk += x.k[a * (nx + 1)]; } } }
+        }
+        let mass = match mass { Some(m) => m, None => return (warp, 0.0) }; let sig = shift(tk, light); if sig == 0.0 { return (warp, sig); }
+        let split = self.kind == 2; let place = sc.place.clone(); let later = |i: u32, j: u32| place[i as usize] >= place[j as usize];
+        mass.each(|i, j, mt, mr| {
+            // a block of the mass is symmetric, so it does not matter which of the two nodes gives the rows
+            let mut m = [0.0f64; 36]; let mut t = [0.0f64; 9]; let mt = mt * sig;
+            if let Some(r) = mr { t = [r[0], r[1], r[2], r[1], r[3], r[4], r[2], r[4], r[5]]; for v in t.iter_mut() { *v *= sig; } }
+            if split {
+                let (p, q) = if later(2 * i, 2 * j) { (2 * i, 2 * j) } else { (2 * j, 2 * i) }; let d = [mt, 0.0, 0.0, 0.0, mt, 0.0, 0.0, 0.0, mt]; if mt != 0.0 { sc.block(p, q, &d, 3, fix, &of); }
+                if t.iter().any(|&v| v != 0.0) { let (p, q) = if later(2 * i + 1, 2 * j + 1) { (2 * i + 1, 2 * j + 1) } else { (2 * j + 1, 2 * i + 1) }; sc.block(p, q, &t, 3, fix, &of); }
+            } else {
+                for c in 0..3 { m[c * (b + 1)] = mt; } if b == 6 { for c in 0..3 { for h in 0..3 { m[(3 + c) * 6 + 3 + h] = t[c * 3 + h]; } } }
+                let (p, q) = if later(i, j) { (i, j) } else { (j, i) }; sc.block(p, q, &m, b, fix, &of);
+            }
+        });
+        for x in &self.ext { if !x.m.is_empty() { let km: Vec<f64> = x.m.iter().map(|m| m * sig).collect(); sc.add(&self.ext_blocks(x), &km, fix, &of); } }
+        (warp, sig)
     }
     /// K U of the parts that are not elements, added to f; with `only`, in the held unknowns alone.
     fn ext_forces(&self, u: &[f64], f: &mut [f64], only: Option<&[u8]>) {
@@ -141,11 +184,10 @@ impl Model3s {
     /// Structure of the sparse factor, on whichever order needs less work: minimum degree, or nested dissection by coordinates.
     pub fn sparse_symbolic(&self, g: &Graph) -> SparseChol {
         let (nn, nd) = (self.bn(), self.bd());
-        let probe = BlockCsr { nn, b: nd, ptr: g.ptr.clone(), col: g.list.clone(), val: Vec::new() };
-        let a = SparseChol::symbolic(&probe, min_degree(nn, g));
+        let a = SparseChol::plan(g, nd, min_degree(nn, g));
         // a joined model: the two blocks of a node sit at the node's place
         let xs: std::borrow::Cow<'_, [f64]> = if self.kind == 2 { let mut v = Vec::with_capacity(2 * self.x.len()); for c in self.x.chunks(3) { v.extend_from_slice(c); v.extend_from_slice(c); } std::borrow::Cow::Owned(v) } else { std::borrow::Cow::Borrowed(&self.x[..]) };
-        let b = SparseChol::symbolic(&probe, nested_dissection(nn, g, &xs));
+        let b = SparseChol::plan(g, nd, nested_dissection(nn, g, &xs));
         if b.flops < a.flops { b } else { a }
     }
     pub fn numbering(&self, fix: &[u8]) -> Numbering { Numbering::best(self.nn(), self.nd(), self.nen(), &self.conn_all(), fix, &self.graph()) }
@@ -159,10 +201,10 @@ impl Model3s {
             if nd == 6 { for c in 0..3 { for d in 0..3 { el.k[(a * nd + 3 + c) * ned + b * nd + 3 + d] += m * el.mr * ((if c == d { 1.0 } else { 0.0 }) - el.nz[c] * el.nz[d]); } } }
         } }
     }
-    /// Profile matrix for a numbering, with K + shift*M when shift is given. Returns (values, warp, mass cache).
-    pub fn assemble_skyline(&self, num: &Numbering, shift: Option<f64>, mut keep: Option<&mut Vec<f64>>) -> (Vec<f64>, f64, Vec<MassEl>) {
+    /// Profile matrix for a numbering, with K + shift*M when shift is given. Returns (values, warp).
+    pub fn assemble_skyline(&self, num: &Numbering, shift: Option<f64>, mut keep: Option<&mut Vec<f64>>) -> (Vec<f64>, f64) {
         let (nen, nd) = (self.nen(), self.nd()); let ned = nen * nd;
-        let mut val = vec![0.0; num.size()]; let mut idx = vec![0i32; ned]; let mut warp = 0f64; let mut cache = Vec::new();
+        let mut val = vec![0.0; num.size()]; let mut idx = vec![0i32; ned]; let mut warp = 0f64;
         for e in 0..self.ne() {
             let mut el = self.elem_k(e);
             if el.warp > warp { warp = el.warp; }
@@ -173,7 +215,6 @@ impl Model3s {
                 let ia = idx[a]; if ia < 0 { continue; } let ia = ia as usize; let base = num.ptr[ia] - num.first[ia];
                 for b in 0..ned { let ib = idx[b]; if ib >= 0 && (ib as usize) <= ia { val[base + ib as usize] += el.k[a * ned + b]; } }
             }
-            if shift.is_some() { cache.push(MassEl { mm: el.mm, mt: el.mt, mr: el.mr, nz: el.nz }); }
         }
         for x in &self.ext {
             let nx = x.nodes.len() * nd;
@@ -185,37 +226,26 @@ impl Model3s {
                 }
             }
         }
-        (val, warp, cache)
+        (val, warp)
     }
-    /// Block sparse matrix of K (+ shift M) with the held unknowns replaced by identity rows.
-    pub fn assemble_block(&self, g: &Graph, fix: &[u8], shift: Option<f64>, cache: &mut Option<Vec<MassEl>>, mut keep: Option<&mut Vec<f64>>) -> (BlockCsr, f64) {
-        let nen = self.nen(); let split = self.kind == 2;
-        let mut a = BlockCsr::from_graph(g, self.bn(), self.bd()); let mut warp = 0f64;
+    /// K (+ shift M) over the blocks with the held unknowns replaced by identity rows, upper triangle only, in another numbering of the
+    /// blocks: `order[new] = old`, `place[old] = new`; `fix` goes by the new numbers. `keep` gathers the element matrices, one half each.
+    pub fn assemble_sym(&self, g: &Graph, fix: &[u8], order: &[u32], place: &[u32], shift: Option<(&MassSym, f64)>, mut keep: Option<&mut Vec<f64>>) -> (SymBlocks<f64>, f64) {
+        let mut k = [0.0f64; 576]; let mut r = [0u32; 8]; let mut a = SymBlocks::from_graph(g, self.bn(), self.bd(), order, place); let mut warp = 0f64;
         for e in 0..self.ne() {
-            let mut el = self.elem_k(e);
-            if el.warp > warp { warp = el.warp; }
-            if let Some(v) = keep.as_mut() { v.extend_from_slice(&el.k); }
-            if let Some(s) = shift { if s != 0.0 { self.add_mass(&mut el, s); } }
-            if split { self.add_split(&mut a, e, &el.k); } else { a.add(&self.conn[e * nen..e * nen + nen], &el.k); }
-            if let Some(c) = cache.as_mut() { c.push(MassEl { mm: el.mm, mt: el.mt, mr: el.mr, nz: el.nz }); }
+            let w = self.elem_compact(e, &mut k); if w > warp { warp = w; }
+            let n = self.elem_blocks(e, &mut r); for v in r[..n].iter_mut() { *v = place[*v as usize]; }
+            a.add(&r[..n], &k);
+            if let Some(v) = keep.as_mut() { for a in 0..24 { v.extend_from_slice(&k[a * 24 + a..a * 24 + 24]); } }
         }
-        for x in &self.ext {
-            let pn: Vec<u32> = if split { x.nodes.iter().flat_map(|&n| [2 * n, 2 * n + 1]).collect() } else { x.nodes.clone() };
-            match shift { Some(s) if s != 0.0 && !x.m.is_empty() => { let km: Vec<f64> = x.k.iter().zip(&x.m).map(|(k, m)| k + s * m).collect(); a.add(&pn, &km); } _ => a.add(&pn, &x.k) }
-        }
-        a.hold(fix);
-        (a, warp)
-    }
-    /// K with the held unknowns replaced by identity rows, upper triangle only (half the memory of `assemble_block`),
-    /// in another numbering of the nodes: `order[new] = old`, `place[old] = new`; `fix` goes by the new numbers.
-    pub fn assemble_sym(&self, g: &Graph, fix: &[u8], order: &[u32], place: &[u32]) -> (SymBlocks<f64>, f64) {
-        let nen = self.nen(); let ned = nen * self.nd(); let mut k = vec![0.0; ned * ned]; let mut nodes = [0u32; 8];
-        let mut a = SymBlocks::from_graph(g, self.nn(), self.nd(), order, place); let mut warp = 0f64;
-        for e in 0..self.ne() {
-            let w = self.elem_stiff(e, &mut k);
-            if w > warp { warp = w; }
-            for i in 0..nen { nodes[i] = place[self.conn[e * nen + i] as usize]; }
-            a.add(&nodes[..nen], &k);
+        for x in &self.ext { let p: Vec<u32> = self.ext_blocks(x).iter().map(|&v| place[v as usize]).collect(); a.add(&p, &x.k); }
+        if let Some((m, s)) = shift {   // no part has mass here, and no model is joined: those are always factored in full
+            let (nd, bb) = (self.nd(), self.nd() * self.nd());
+            m.each(|i, j, mt, mr| {
+                let (i, j) = (place[i as usize], place[j as usize]); let (i, j) = if i <= j { (i, j) } else { (j, i) }; let p = a.find(i as usize, j) * bb;
+                for c in 0..3 { a.val[p + c * (nd + 1)] += s * mt; }
+                if let Some(r) = mr { let t = [r[0], r[1], r[2], r[1], r[3], r[4], r[2], r[4], r[5]]; for c in 0..3 { for h in 0..3 { a.val[p + (3 + c) * 6 + 3 + h] += s * t[c * 3 + h]; } } }
+            });
         }
         a.hold(fix);
         (a, warp)
@@ -235,7 +265,7 @@ impl Model3s {
         let mut place = vec![0u32; nn]; for (new, &old) in order.iter().enumerate() { place[old as usize] = new as u32; }
         let mut fx = vec![0u8; nt]; let mut fp = vec![0.0; nt]; let mut xp = vec![0.0; nt];
         for new in 0..nn { let old = order[new] as usize; for d in 0..3 { fx[new * 3 + d] = fix[old * 3 + d]; if fix[old * 3 + d] == 0 { fp[new * 3 + d] = f[old * 3 + d]; } xp[new * 3 + d] = self.x[old * 3 + d]; } }
-        let (a, warp) = self.assemble_sym(&g, &fx, &order, &place);
+        let (a, warp) = self.assemble_sym(&g, &fx, &order, &place, None, None);
         drop(g); drop(place);
         if !progress(2, 0.0) { return Err(Fail::Cancelled); }
         let runs = match Runs::new(&a, &runs) { Some(r) => r, None => return Err(Fail::Unstable) };
@@ -303,6 +333,22 @@ impl Model3s {
         self.ext_forces(u, &mut f, None);
         f
     }
+    /// K U by the short way of the element matrices, or from the halves kept from the assembly.
+    fn internal_compact(&self, u: &[f64], kept: Option<&[f64]>) -> Vec<f64> {
+        let b = self.bd(); let mut f = vec![0.0; u.len()]; let mut r = [0u32; 8]; let (mut idx, mut ue) = ([0usize; 24], [0.0f64; 24]); let mut k = [0.0f64; 576];
+        for e in 0..self.ne() {
+            self.elem_blocks(e, &mut r); for a in 0..24 { idx[a] = r[a / b] as usize * b + a % b; ue[a] = u[idx[a]]; }
+            if ue.iter().all(|&v| v == 0.0) { continue; }
+            let mut fe = [0.0f64; 24];
+            match kept {
+                Some(v) => { let v = &v[e * HALF..e * HALF + HALF]; let mut o = 0; for a in 0..24 { let row = &v[o..o + 24 - a]; let ua = ue[a]; let mut s = row[0] * ua; for (h, &kv) in row.iter().enumerate().skip(1) { s += kv * ue[a + h]; fe[a + h] += kv * ua; } fe[a] += s; o += 24 - a; } }
+                None => { self.elem_compact(e, &mut k); for a in 0..24 { let row = &k[a * 24..a * 24 + 24]; let mut s = 0.0; for h in 0..24 { s += row[h] * ue[h]; } fe[a] = s; } }
+            }
+            for a in 0..24 { f[idx[a]] += fe[a]; }
+        }
+        self.ext_forces(u, &mut f, None);
+        f
+    }
     pub fn centres(&self, u: &[f64]) -> Vec<f64> {
         let (nen, nd) = (self.nen(), self.nd()); let mut out = vec![0.0; 6 * self.ne()]; let mut ue = vec![0.0; nen * nd]; let mut xe = [0.0; 24];
         for e in 0..self.ne() {
@@ -335,23 +381,25 @@ impl Model3s {
         let mut method = o.method; let mut auto5 = false; let mut g = g;
         if method == 5 && nd != 3 { method = 0; }   // multigrid is for solids; anything else gets the automatic choice
         // beams, rods, springs and links make the matrix far stiffer in places: such a model is always factored, never iterated
-        if !self.ext.is_empty() && method != 1 && method != 2 { method = if num.work <= CAP { 1 } else { 2 }; }
+        if !self.ext.is_empty() && method != 1 && method != 2 { method = if num.work <= PROFILE_WORK { 1 } else { 2 }; }
+        let half = |g: &Graph| ((g.list.len() / 2 + bn) * bd * bd * 8) as f64;   // memory of the matrix, kept as one half
         let mut symb = None;
         if method == 0 {
-            method = if nd == 3 && num.size() > SOLID_PROFILE { auto5 = num.work <= CAP; 5 } else if num.work <= CAP { 1 } else if nd == 3 { 5 } else { 2 };
-            if method == 2 {
+            method = if nd == 3 && num.size() > SOLID_PROFILE { auto5 = num.work <= CAP; 5 } else if num.work <= PROFILE_WORK { 1 } else if num.work <= CAP { 2 } else if nd == 3 { 5 } else { 4 };
+            if method == 4 {
                 // a shell model whose sparse factor would not fit a phone comfortably goes to the iterative solver instead
                 // big shell models: the sparse factor kept in single precision (half the memory) preconditions conjugate gradients,
                 // which take it back to full precision in a few steps; if even that does not fit a phone comfortably, block Jacobi instead
                 let gb = gs.as_ref().unwrap_or(&g);
-                let sc = self.sparse_symbolic(gb); let ab = ((gb.list.len() + bn) * bd * bd * 8) as f64;
+                let sc = self.sparse_symbolic(gb); let ab = half(gb);
                 let s32: SparseChol<f32> = sc.restore();
                 method = if s32.bytes() + ab + (nt * 8 * 5) as f64 <= SOFT_MEM.min(o.mem) { symb = Some(s32); 4 } else { 3 };
             }
         }
         let mut u; let warp; let mut its = 0; let bytes; let mut fi5: Option<Vec<f64>> = None;
-        let ksize = self.ne() * (self.nen() * nd) * (self.nen() * nd);
-        let mut kept: Option<Vec<f64>> = if method != 5 && ksize * 8 <= KEEP_MEM { Some(Vec::with_capacity(ksize)) } else { None };
+        // the profile solver keeps whole matrices, the others one half of each
+        let room = |method: i32| { let k = self.ne() * if method == 1 { (self.nen() * nd) * (self.nen() * nd) } else { HALF }; if method != 5 && k * 8 <= KEEP_MEM { Some(Vec::with_capacity(k)) } else { None } };
+        let mut kept: Option<Vec<f64>> = room(method);
         let mut mg = None;
         // the factor of a model with parts is kept for a step of refinement: stiff links beside soft springs cost a direct solve digits
         let (mut sky, mut sp): (Option<Vec<f64>>, Option<SparseChol>) = (None, None);
@@ -360,7 +408,7 @@ impl Model3s {
             // chosen automatically for a model the profile solver can also do, it hands over to that solver if it gets nowhere
             let gg = if auto5 { Graph { ptr: g.ptr.clone(), list: g.list.clone() } } else { std::mem::replace(&mut g, Graph { ptr: Vec::new(), list: Vec::new() }) };
             mg = match self.solve_mg(gg, fix, f, o, !auto5, progress) { Ok(m) => m, Err(e) => return Err(if e == Fail::TooBig { (e, num.n as i64, num.work) } else { (e, -1, 0.0) }) };
-            if mg.is_none() { method = 1; }
+            if mg.is_none() { method = if num.work <= PROFILE_WORK { 1 } else { 2 }; kept = room(method); }
         }
         if let Some(m) = mg {
             u = m.u; warp = m.warp; its = m.its; bytes = m.bytes; fi5 = Some(m.fi);
@@ -369,7 +417,7 @@ impl Model3s {
             bytes = num.size() as f64 * 8.0;
             if bytes > o.mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
             progress(1, 0.0);
-            let (mut val, w, _) = self.assemble_skyline(&num, None, kept.as_mut()); warp = w;
+            let (mut val, w) = self.assemble_skyline(&num, None, kept.as_mut()); warp = w;
             if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
             if let Err(bad) = Skyline::factor(&mut val, &num) { return Err((Fail::Unstable, eq_node(&num.eq, bad, nd), 0.0)); }
             let mut x = vec![0.0; num.n];
@@ -378,49 +426,45 @@ impl Model3s {
             for i in 0..nt { if num.eq[i] >= 0 { u[i] = x[num.eq[i] as usize]; } }
             if !self.ext.is_empty() { sky = Some(val); }
         } else {
-            u = vec![0.0; nt];
             let mut ff = f.to_vec(); for i in 0..nt { if fix[i] != 0 { ff[i] = 0.0; } }
-            let gb = gs.as_ref().unwrap_or(&g); let per = (bn / nn.max(1)).max(1) as i64;
             progress(1, 0.0);
+            let gb = gs.unwrap_or(g); let per = (bn / nn.max(1)).max(1) as i64; let mut cb = |done: f64| progress(2, done);
+            let failed = |e: i64| if e == -2 { (Fail::Cancelled, -1, 0.0) } else { (Fail::Unstable, e / per, 0.0) };
             if method == 2 {
-                let mut sc: SparseChol = self.sparse_symbolic(gb);
-                let est = sc.bytes() + ((gb.list.len() + bn) * bd * bd * 8) as f64;
-                if est > o.mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
-                let (a, w) = self.assemble_block(gb, fix, None, &mut None, kept.as_mut()); warp = w;
-                bytes = sc.bytes() + a.bytes();
-                if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
-                let mut cb = |j: usize| progress(2, j as f64 / bn as f64);
-                match sc.factor(&a, &mut cb) { Ok(()) => {}, Err(-2) => return Err((Fail::Cancelled, -1, 0.0)), Err(node) => return Err((Fail::Unstable, node / per, 0.0)) }
-                drop(a);
-                u.copy_from_slice(&ff); sc.solve(&mut u);
+                let mut sc: SparseChol = self.sparse_symbolic(&gb); drop(gb);
+                bytes = sc.bytes(); if bytes > o.mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
+                warp = self.assemble_factor(&mut sc, fix, None, &|_, _| 0.0, kept.as_mut()).0;
+                if self.bad.get() { return Err((Fail::Unstable, -1, 0.0)); }
+                if !cb(0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
+                sc.factor_own(fix, &mut cb).map_err(failed)?;
+                u = ff; sc.solve(&mut u);
                 if !self.ext.is_empty() { sp = Some(sc); }
-            } else if method == 4 {
-                let mut sc: SparseChol<f32> = match symb.take() { Some(sc) => sc, None => self.sparse_symbolic(gb).restore() };
-                let est = sc.bytes() + ((gb.list.len() + bn) * bd * bd * 8) as f64 + (nt * 8 * 5) as f64;
-                if est > o.mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
-                let (a, w) = self.assemble_block(gb, fix, None, &mut None, kept.as_mut()); warp = w;
-                bytes = est;
-                if !progress(2, 0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
-                let mut cb = |j: usize| progress(2, j as f64 / bn as f64);
-                match sc.factor(&a, &mut cb) { Ok(()) => {}, Err(-2) => return Err((Fail::Cancelled, -1, 0.0)), Err(node) => return Err((Fail::Unstable, node / per, 0.0)) }
-                let mut cb = |it: usize, _rel: f64| progress(3, it as f64);
-                let r = pcg(&a, &sc, &ff, &mut u, o.rtol, 200, &mut cb);
-                its = r.iterations;
-                if !r.ok { return Err((if r.cancelled { Fail::Cancelled } else { Fail::IllCond }, -1, r.rel)); }
             } else {
-                let est = ((gb.list.len() + bn) * bd * bd * 8) as f64 + (nt * 8 * 6) as f64;
+                // conjugate gradients on one half of the matrix: under a sparse factor in single precision, in the factor's order, or under block Jacobi
+                let mut sc: Option<SparseChol<f32>> = if method == 4 { Some(match symb.take() { Some(sc) => sc, None => self.sparse_symbolic(&gb).restore() }) } else { None };
+                let (order, place) = match &sc { Some(sc) => (sc.perm.clone(), sc.place.clone()), None => { let v: Vec<u32> = (0..bn as u32).collect(); (v.clone(), v) } };
+                let est = half(&gb) + (nt * 8 * 6) as f64 + sc.as_ref().map_or((bn * bd * bd * 4) as f64, |s| s.bytes());
                 if est > o.mem { return Err((Fail::TooBig, num.n as i64, num.work)); }
-                let (a, w) = self.assemble_block(gb, fix, None, &mut None, kept.as_mut()); warp = w;
-                let pre = match BlockJacobi::new(&a) { Some(p) => p, None => return Err((Fail::Unstable, -1, 0.0)) };
-                bytes = a.bytes() + pre.bytes() + (nt * 8 * 5) as f64;
-                let mut cb = |it: usize, rel: f64| progress(3, (it as f64) + rel.min(1.0) * 0.0);
-                let r = pcg(&a, &pre, &ff, &mut u, o.rtol, 20 * nt + 1000, &mut cb);
+                bytes = est;
+                let turned = |v: &[u8]| -> Vec<u8> { order.iter().flat_map(|&n| v[n as usize * bd..n as usize * bd + bd].iter().copied()).collect() };
+                let (a, w) = self.assemble_sym(&gb, &turned(fix), &order, &place, None, kept.as_mut()); warp = w; drop(gb); drop(place);
+                let b: Vec<f64> = order.iter().flat_map(|&n| ff[n as usize * bd..n as usize * bd + bd].iter().copied()).collect(); drop(ff); let mut x = vec![0.0; nt];
+                let r = if let Some(sc) = sc.as_mut() {
+                    if !cb(0.0) { return Err((Fail::Cancelled, -1, 0.0)); }
+                    sc.factor_sym(&a, &mut cb).map_err(failed)?;
+                    pcg(&a, &*sc, &b, &mut x, o.rtol, 200, &mut |it, _| progress(3, it as f64))
+                } else {
+                    let pre = match BlockJacobi::new(&a) { Some(p) => p, None => return Err((Fail::Unstable, -1, 0.0)) };
+                    pcg(&a, &pre, &b, &mut x, o.rtol, 20 * nt + 1000, &mut |it, _| progress(3, it as f64))
+                };
                 its = r.iterations;
                 if !r.ok { return Err((if r.cancelled { Fail::Cancelled } else { Fail::IllCond }, -1, r.rel)); }
+                u = vec![0.0; nt]; for (k, &n) in order.iter().enumerate() { let n = n as usize; u[n * bd..n * bd + bd].copy_from_slice(&x[k * bd..k * bd + bd]); }
             }
         }
         for i in 0..nt { if !u[i].is_finite() { return Err((Fail::IllCond, -1, 0.0)); } }
-        let mut fi = match fi5 { Some(v) => v, None => self.internal_with(&u, kept.as_deref()) };
+        let forces = |u: &[f64]| if method == 1 { self.internal_with(u, kept.as_deref()) } else { self.internal_compact(u, kept.as_deref()) };
+        let mut fi = match fi5 { Some(v) => v, None => forces(&u) };
         let ndu = self.nd();
         let measure = |fi: &[f64], u: &[f64], r: &mut [f64]| -> (f64, f64) {
             let (mut res, mut scale) = (0f64, 0f64);
@@ -452,7 +496,7 @@ impl Model3s {
                 sc.solve(&mut d); for i in 0..nt { if fix[i] == 0 { u2[i] += d[i]; } }
             }
             if u2.iter().any(|v| !v.is_finite()) { break; }
-            let fi2 = self.internal_with(&u2, kept.as_deref()); let mut r2 = vec![0.0; nt];
+            let fi2 = forces(&u2); let mut r2 = vec![0.0; nt];
             let (left2, res2) = measure(&fi2, &u2, &mut r2);
             if left2 >= left { break; }
             u = u2; fi = fi2; r = r2; left = left2; residual = res2;
@@ -470,46 +514,34 @@ impl Model3s {
         let num = Numbering::best(nn, nd, nen, &self.conn_all(), fix, &g); let n = num.n;
         if n == 0 { return Err((Fail::Empty, -1, 0.0)); }
         if o.cap > 0.0 && num.work > o.cap { return Err((Fail::TooBig, n as i64, num.work)); }
-        // `massy` marks the free unknowns that carry mass: there are no more modes than those, and no more trial shapes may be used
-        let (mut tk, mut tm) = (0.0, 0.0); let mut massy = vec![false; n];
-        for e in 0..self.ne() {
-            let el = self.elem_k(e);
-            for a in 0..nen { for c in 0..nd {
-                let q0 = num.eq[self.conn[e * nen + a] as usize * nd + c];
-                if q0 >= 0 {
-                    let mv = el.mm[a * (nen + 1)] * (if c < 3 { el.mt } else { el.mr * (1.0 - el.nz[c - 3] * el.nz[c - 3]) });
-                    tk += el.k[(a * nd + c) * (ned + 1)]; tm += mv; if mv > 0.0 { massy[q0 as usize] = true; }
-                }
-            } }
-        }
+        let mut method = o.method; if method == 0 || method == 3 { method = if num.work <= PROFILE_WORK { 1 } else { 2 }; }
+        // the sparse factor first, for its order: the mass is kept in the same one
+        let mut sc: Option<SparseChol> = None;
+        if method != 1 { let gs = if self.kind == 2 { Some(self.block_graph()) } else { None }; let f = self.sparse_symbolic(gs.as_ref().unwrap_or(&g)); if f.bytes() > o.mem { return Err((Fail::TooBig, n as i64, num.work)); } sc = Some(f); }
+        else if num.size() as f64 * 8.0 > o.mem { return Err((Fail::TooBig, n as i64, num.work)); }
+        let order: Vec<u32> = match &sc { Some(f) if self.kind == 2 => f.perm.iter().filter(|&&v| v % 2 == 0).map(|&v| v / 2).collect(), Some(f) => f.perm.clone(), None => (0..nn as u32).collect() };
+        let mass = self.mass_sym(&g, order); drop(g);
+        // the mass on the diagonal of the free unknowns, and how many carry any: there are no more modes than those, and no more trial shapes may be used
+        let mut dm = mass.diagonal(); for x in &self.ext { if x.m.is_empty() { continue; } let nx = x.nodes.len() * nd; for a in 0..nx { dm[x.nodes[a / nd] as usize * nd + a % nd] += x.m[a * (nx + 1)]; } }
+        let (mut tm, mut nm) = (0.0, 0); for i in 0..nt { if fix[i] == 0 { tm += dm[i]; if dm[i] > 0.0 { nm += 1; } } } drop(dm);
+        if !(tm > 0.0) || nm == 0 { return Err((Fail::IllCond, -1, 0.0)); }
         // parts without mass (springs, stiff links) stay out of the sum that sets the shift: a link is thousands of times stiffer
         // than what it joins and would lift the shift far above the first modes. They count only when nothing else has stiffness.
-        let mut tk_light = 0.0;
-        for x in &self.ext {
-            let nx = x.nodes.len() * nd;
-            for a in 0..nx {
-                let q0 = num.eq[x.nodes[a / nd] as usize * nd + a % nd]; if q0 < 0 { continue; }
-                if x.m.is_empty() { tk_light += x.k[a * (nx + 1)]; } else { tk += x.k[a * (nx + 1)]; let mv = x.m[a * (nx + 1)]; tm += mv; if mv > 0.0 { massy[q0 as usize] = true; } }
+        let shift = |tk: f64, light: f64| 1e-7 * (if tk > 0.0 { tk } else { light }) / tm;
+        let (fac, sig) = match sc {
+            None => {
+                let (mut tk, mut light) = (0.0, 0.0);
+                for e in 0..self.ne() { let el = self.elem_k(e); for a in 0..nen { for c in 0..nd { if fix[self.conn[e * nen + a] as usize * nd + c] == 0 { tk += el.k[(a * nd + c) * (ned + 1)]; } } } }
+                for x in &self.ext { let nx = x.nodes.len() * nd; for a in 0..nx { if fix[x.nodes[a / nd] as usize * nd + a % nd] == 0 { if x.m.is_empty() { light += x.k[a * (nx + 1)]; } else { tk += x.k[a * (nx + 1)]; } } } }
+                let sig = shift(tk, light); let (mut val, _) = self.assemble_skyline(&num, Some(sig), None);
+                if Skyline::factor(&mut val, &num).is_err() { return Err((Fail::IllCond, -1, 0.0)); }
+                (Factored::Sky(Numbering { eq: num.eq.clone(), n: num.n, first: num.first.clone(), ptr: num.ptr.clone(), work: num.work }, val), sig)
             }
-        }
-        if !(tk > 0.0) { tk = tk_light; }
-        let nm = massy.iter().filter(|&&v| v).count(); drop(massy);
-        if !(tm > 0.0) || nm == 0 { return Err((Fail::IllCond, -1, 0.0)); }
-        let sig = 1e-7 * tk / tm;
-        let mut method = o.method; if method == 0 || method == 3 { method = if num.work <= CAP { 1 } else { 2 }; }
-        let (fac, mass) = if method == 1 {
-            if num.size() as f64 * 8.0 > o.mem { return Err((Fail::TooBig, n as i64, num.work)); }
-            let (mut val, _, mass) = self.assemble_skyline(&num, Some(sig), None);
-            if Skyline::factor(&mut val, &num).is_err() { return Err((Fail::IllCond, -1, 0.0)); }
-            (Factored::Sky(Numbering { eq: num.eq.clone(), n: num.n, first: num.first.clone(), ptr: num.ptr.clone(), work: num.work }, val), mass)
-        } else {
-            let gs = if self.kind == 2 { Some(self.block_graph()) } else { None }; let gb = gs.as_ref().unwrap_or(&g); let (bn, bd) = (self.bn(), self.bd());
-            let mut sc = self.sparse_symbolic(gb);
-            if sc.bytes() + ((gb.list.len() + bn) * bd * bd * 8) as f64 > o.mem { return Err((Fail::TooBig, n as i64, num.work)); }
-            let mut cache = Some(Vec::new());
-            let (a, _) = self.assemble_block(gb, fix, Some(sig), &mut cache, None);
-            if sc.factor(&a, &mut |_| true).is_err() { return Err((Fail::IllCond, -1, 0.0)); }
-            (Factored::Sparse(sc), cache.unwrap())
+            Some(mut f) => {
+                let (_, sig) = self.assemble_factor(&mut f, fix, Some(&mass), &shift, None);
+                if f.factor_own(fix, &mut |_| true).is_err() { return Err((Fail::IllCond, -1, 0.0)); }
+                (Factored::Sparse(f), sig)
+            }
         };
         // where every unknown sits in the trial shapes
         let (row, nr): (Vec<i32>, usize) = match &fac {
@@ -521,11 +553,7 @@ impl Model3s {
                 (row, nt)
             }
         };
-        let mut eqs = vec![0i32; self.ne() * ned]; let mut total = 0.0;
-        for e in 0..self.ne() { for a in 0..nen {
-            for c in 0..nd { eqs[e * ned + a * nd + c] = row[self.conn[e * nen + a] as usize * nd + c]; }
-            for b in 0..nen { total += mass[e].mm[a * nen + b] * mass[e].mt; }
-        } }
+        let mut total = mass.total();
         for x in &self.ext { total += x.mass(nd); }
         let want = want.min(n).min(nm); let q = n.min(nm).min((2 * want).max(want + 8));
         // the same starting shapes as ever: shape 0 all ones, the others from the fixed random sequence, in equation order
@@ -534,7 +562,7 @@ impl Model3s {
         for c in 0..q { for i in 0..n { y[of_eq[i] * q + c] = lcg.next(); } }
         for i in 0..n { y[of_eq[i] * q] = 1.0; }
         drop(of_eq);
-        let mut st = ModesState { fac, row, nr, n, work: num.work, mass, eqs, total, sig, want, q, y, z: vec![0.0; nr * q], w: vec![0.0; nr * q],
+        let mut st = ModesState { fac, row, nr, n, work: num.work, mass, total, sig, want, q, y, z: vec![0.0; nr * q], w: vec![0.0; nr * q],
             mu: Vec::new(), last: None, it: 0, conv: false, tol, max_it, nt, fix: fix.to_vec(), moved: 0, moved_at: 0 };
         let mut z = std::mem::take(&mut st.z); self.mul_m(&st, &st.y, &mut z); st.z = z;
         self.modes = Some(st);
@@ -542,29 +570,7 @@ impl Model3s {
     }
     /// y = M x for all the trial shapes at once (rows of q).
     fn mul_m(&self, st: &ModesState, x: &[f64], y: &mut [f64]) {
-        let (nd, nen, q) = (self.nd(), self.nen(), st.q); let ned = nd * nen;
-        for v in y.iter_mut() { *v = 0.0; }
-        let mut t = vec![0.0; 3 * q];
-        for e in 0..self.ne() {
-            let me = &st.mass[e]; let o = e * ned;
-            for a in 0..nen { for b in 0..nen {
-                let m = me.mm[a * nen + b]; if m == 0.0 { continue; }
-                let (pa, pb) = (o + a * nd, o + b * nd); let mt = m * me.mt;
-                for c in 0..3 {
-                    let (ia, ib) = (st.eqs[pa + c], st.eqs[pb + c]);
-                    if ia >= 0 && ib >= 0 { let (ya, xb) = (&mut y[ia as usize * q..ia as usize * q + q], &x[ib as usize * q..ib as usize * q + q]); for k in 0..q { ya[k] += mt * xb[k]; } }
-                }
-                if nd == 6 {
-                    let nz = me.nz; let mr = m * me.mr;
-                    for d in 0..3 { let ib = st.eqs[pb + 3 + d]; let td = &mut t[d * q..d * q + q]; if ib >= 0 { td.copy_from_slice(&x[ib as usize * q..ib as usize * q + q]); } else { for v in td.iter_mut() { *v = 0.0; } } }
-                    for d in 0..3 {
-                        let ia = st.eqs[pa + 3 + d]; if ia < 0 { continue; }
-                        let ya = &mut y[ia as usize * q..ia as usize * q + q];
-                        for k in 0..q { let dn = nz[0] * t[k] + nz[1] * t[q + k] + nz[2] * t[2 * q + k]; ya[k] += mr * (t[d * q + k] - nz[d] * dn); }
-                    }
-                }
-            } }
-        }
+        let (nd, q) = (self.nd(), st.q); st.mass.mul_many(x, y, q, &st.row);
         // the parts that are not elements: their own mass tables, straight on the rows of their unknowns
         for p in &self.ext {
             if p.m.is_empty() { continue; }
@@ -593,11 +599,12 @@ impl Model3s {
         match &st.fac { Factored::Sky(num, val) => Skyline::backsolve_many(val, num, &mut y, q), Factored::Sparse(sc) => sc.solve_many(&mut y, q) }
         self.mul_m(&st, &y, &mut w);
         let mut kr = vec![0.0; q * q]; let mut mr = vec![0.0; q * q];
-        for r in 0..nr {
-            let (yr, zr, wr) = (&y[r * q..r * q + q], &st.z[r * q..r * q + q], &w[r * q..r * q + q]);
-            for i in 0..q { let yi = yr[i]; if yi == 0.0 { continue; } let (ki, mi) = (&mut kr[i * q..i * q + q], &mut mr[i * q..i * q + q]); for j in i..q { ki[j] += yi * zr[j]; mi[j] += yi * wr[j]; } }
+        // Y' Z and Y' W, a few rows at a time so that they stay close to the processor (the loop takes the products off, hence the sign)
+        for r in (0..nr).step_by(SLICE) {
+            let m = SLICE.min(nr - r); let at = r * q..(r + m) * q; let ys = &y[at.clone()];
+            sub_atx_many(&mut kr, ys, m, q, &st.z[at.clone()], q); sub_atx_many(&mut mr, ys, m, q, &w[at], q);
         }
-        for i in 0..q { for j in i + 1..q { kr[j * q + i] = kr[i * q + j]; mr[j * q + i] = mr[i * q + j]; } }
+        for i in 0..q { for j in i..q { let (a, b) = (-kr[i * q + j], -mr[i * q + j]); kr[i * q + j] = a; kr[j * q + i] = a; mr[i * q + j] = b; mr[j * q + i] = b; } }
         // The small problem in the space of Y, kr c = mu mr c, is taken by way of kr, the side that is always firmly positive:
         // kr = L L', then the modes of L^-1 mr L'^-1, whose values are 1 / mu. A heavy mass among light parts makes the shapes
         // nearly alike as the mass sees them (mr close to singular), while as the stiffness sees them they stay apart.
@@ -619,16 +626,13 @@ impl Model3s {
             for i in (0..q).rev() { let mut s = v[i * q + src]; for k in i + 1..q { s -= kr[k * q + i] * qm[k * q + j]; } qm[i * q + j] = s / kr[i * q + i]; }
             if live(wv[src]) { let f = 1.0 / wv[src].sqrt(); for i in 0..q { qm[i * q + j] *= f; } }   // unit modal mass
         }
-        // turn the shapes and M times them, row by row: y = Y Q in place, z = (M Y) Q
-        let mut t = vec![0.0; q];
-        for r in 0..nr {
-            let yr = &mut y[r * q..r * q + q];
-            for v in t.iter_mut() { *v = 0.0; }
-            for k in 0..q { let yk = yr[k]; if yk == 0.0 { continue; } let qk = &qm[k * q..k * q + q]; for j in 0..q { t[j] += qk[j] * yk; } }
-            yr.copy_from_slice(&t);
-            let (wr, zr) = (&w[r * q..r * q + q], &mut st.z[r * q..r * q + q]);
-            for v in zr.iter_mut() { *v = 0.0; }
-            for k in 0..q { let wk = wr[k]; if wk == 0.0 { continue; } let qk = &qm[k * q..k * q + q]; for j in 0..q { zr[j] += qk[j] * wk; } }
+        // turn the shapes and M times them, a few rows at a time: y = Y Q in place, z = (M Y) Q
+        for v in qm.iter_mut() { *v = -*v; }
+        let mut t = vec![0.0; SLICE * q];
+        for r in (0..nr).step_by(SLICE) {
+            let m = SLICE.min(nr - r); let at = r * q..(r + m) * q; let t = &mut t[..m * q];
+            t.fill(0.0); sub_ax_many(t, &y[at.clone()], m, q, &qm, q); y[at.clone()].copy_from_slice(t);
+            let zr = &mut st.z[at.clone()]; zr.fill(0.0); sub_ax_many(zr, &w[at], m, q, &qm, q);
         }
         st.y = y; st.w = w;
         st.mu = ord.iter().map(|&o| if live(wv[o]) { 1.0 / wv[o] } else { 1e300 }).collect(); st.it += 1;
@@ -663,11 +667,10 @@ impl Model3s {
     /// Factor K + sig M anew for the rounds, in the factor's own kind and order. False when it cannot be factored.
     fn refactor(&self, st: &mut ModesState, sig: f64) -> bool {
         let ok = match &mut st.fac {
-            Factored::Sky(num, val) => { *val = Vec::new(); let (v, _, _) = self.assemble_skyline(num, Some(sig), None); *val = v; Skyline::factor(val, num).is_ok() }   // the old factor goes first, so the two are never held together
+            Factored::Sky(num, val) => { *val = Vec::new(); let (v, _) = self.assemble_skyline(num, Some(sig), None); *val = v; Skyline::factor(val, num).is_ok() }   // the old factor goes first, so the two are never held together
             Factored::Sparse(sc) => {
-                let g = self.block_graph(); let mut none = None;
-                let (a, _) = self.assemble_block(&g, &st.fix, Some(sig), &mut none, None);
-                sc.factor(&a, &mut |_| true).is_ok()
+                self.assemble_factor(sc, &st.fix, Some(&st.mass), &|_, _| sig, None);
+                sc.factor_own(&st.fix, &mut |_| true).is_ok()
             }
         };
         if ok { st.sig = sig; }

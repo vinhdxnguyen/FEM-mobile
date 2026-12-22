@@ -51,6 +51,14 @@ var FEMS = (function () {
     var m = W.out(2); if (m[2] !== 1) bad();
     return { K: W.out(0), mm: W.out(1), area: m[0], f: { R: Array.from(m.subarray(3, 12)), x: Array.from(m.subarray(12, 16)), y: Array.from(m.subarray(16, 20)), c: Array.from(m.subarray(20, 23)), warp: m[1] } };
   }
+  /* The areas of some elements of a shell model, in the order they are listed. */
+  function shellAreas(model, elems) {
+    var n = elems.length, x = new Float64Array(12 * n), c = model.conn, X = model.X, i, k;
+    for (i = 0; i < n; i++) for (k = 0; k < 4; k++) { var a = 3 * c[4 * elems[i] + k], o = 12 * i + 3 * k; x[o] = X[a]; x[o + 1] = X[a + 1]; x[o + 2] = X[a + 2]; }
+    W.x.shell_areas(W.put(x, 'f64'), n); W.done();
+    var A = W.out(0); for (i = 0; i < n; i++) if (!(A[i] > 0)) bad();
+    return A;
+  }
   /* Membrane forces N (N/m), moments M (N) and shear forces Q (N/m) at the centre of a shell element, in its local axes, for global nodal values ue (24). */
   function shellCentre(X, ue, E, nu, t) {
     var p = W.put(X, 'f64'), q = W.put(ue, 'f64'); W.x.shell_centre(p, q, E, nu, t); W.done();
@@ -122,7 +130,19 @@ var FEMS = (function () {
     hashWord(h, 8);
     return h;
   }
-  function hashText(v) { var h = hashOf(v, [0x811c9dc5, 0x9747b28c]); return h[0].toString(36) + '.' + h[1].toString(36); }
+  /* The parts of a model share few sections and few names, so within one text each of those is worked through once and then stands for itself. */
+  var KNOWN = null;
+  function known(v, h) { var q = KNOWN.get(v); if (!q) { q = hashOf(v, [0x811c9dc5, 0x9747b28c]); KNOWN.set(v, q); } hashWord(h, q[0]); hashWord(h, q[1]); }
+  function hashText(list) {
+    var h = [0x811c9dc5, 0x9747b28c], i, k; KNOWN = new Map();
+    for (i = 0; i < list.length; i++) {
+      var l = list[i]; hashWord(h, 7);
+      if (l === null || typeof l !== 'object') hashOf(l, h);
+      else for (k in l) { var v = l[k]; known(k, h); if (typeof v === 'string' || (v && typeof v === 'object' && !Array.isArray(v) && !ArrayBuffer.isView(v))) known(v, h); else hashOf(v, h); }
+    }
+    hashWord(h, list.length); KNOWN = null;
+    return h[0].toString(36) + '.' + h[1].toString(36);
+  }
   function signature(model) {
     var s = model.kind + '|' + model.kd + '|', i, h = 0, X = model.X, c = model.conn;
     for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
@@ -145,13 +165,16 @@ var FEMS = (function () {
     }
     W.done();
     var n = nLines(model);
-    if (n) {
-      var nx = 2 * D.nd, nodes = new Uint32Array(2 * n), ks = new Float64Array(n * nx * nx), ms = null, ref = linkRef(model);
-      for (var i = 0; i < n; i++) {
-        var q = linePart(model, model.lines[i], ref); nodes[2 * i] = q.a; nodes[2 * i + 1] = q.b; ks.set(q.K, i * nx * nx);
-        if (q.M) { if (!ms) ms = new Float64Array(n * nx * nx); ms.set(q.M, i * nx * nx); }
+    if (n) {   // a few hundred at a time, so that the stiffnesses of all of them are never held twice
+      var nx = 2 * D.nd, nq = nx * nx, ref = linkRef(model), most = Math.min(n, 256), nodes = new Uint32Array(2 * most), ks = new Float64Array(most * nq), ms = new Float64Array(most * nq), i, i0;
+      for (i0 = 0; i0 < n; i0 += most) {
+        var c = Math.min(most, n - i0), any = false;
+        for (i = 0; i < c; i++) {
+          var q = linePart(model, model.lines[i0 + i], ref, false, ROOM); nodes[2 * i] = q.a; nodes[2 * i + 1] = q.b; ks.set(q.K, i * nq);
+          if (q.M) { ms.set(q.M, i * nq); any = true; } else ms.fill(0, i * nq, (i + 1) * nq);
+        }
+        W.x.m3s_ext(h, c, 2, W.put(c < most ? nodes.subarray(0, 2 * c) : nodes, 'u32'), W.put(c < most ? ks.subarray(0, c * nq) : ks, 'f64'), any ? W.put(c < most ? ms.subarray(0, c * nq) : ms, 'f64') : 0); W.done();
       }
-      W.x.m3s_ext(h, n, 2, W.put(nodes, 'u32'), W.put(ks, 'f64'), ms ? W.put(ms, 'f64') : 0); W.done();
     }
     var np = nPoints(model);
     if (np) {
@@ -287,10 +310,13 @@ var FEMS = (function () {
   /* Everything about one line part: its length and axes, and its stiffness K over the unknowns of its two nodes in the model's axes.
      Beams and links also keep kl (the 12 by 12 in their own axes) and B (own end values = B times the nodes' values).
      A beam or a rod with a density also gives M, its mass in the layout of K; springs and links weigh nothing.
-     ref: what linkRef gives for this model, when the caller has it already. */
-  function linePart(model, l, ref, noMass) {
+     ref: what linkRef gives for this model, when the caller has it already. use: arrays to work in (ROOM), for a caller that copies K
+     and M away before it asks for the next part; without it each part has its own. */
+  var ROOM = { K: new Float64Array(144), M: new Float64Array(144), B: new Float64Array(144), kl: new Float64Array(144), ml: new Float64Array(144) }, NONE = {}, AT0 = [0, 0, 0], UPZ = [0, 0, 1];
+  function linePart(model, l, ref, noMass, use) {
     var why = lineFault(model, l); if (why) throw new Error('line part: ' + why);
-    var D = dims(model), nd = D.nd, nx = 2 * nd, X = model.X, K = new Float64Array(nx * nx), i, j;
+    var D = dims(model), nd = D.nd, nx = 2 * nd, X = model.X, beam = l.kind === 'beam' || l.kind === 'link', K = beam ? null : new Float64Array(nx * nx), i, j;
+    use = use || NONE;
     var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]);
     var ax = L > 0 ? [d[0] / L, d[1] / L, d[2] / L] : null, out = { kind: l.kind, a: l.a, b: l.b, L: L, ax: ax, K: K };
     if (l.kind === 'rod' || l.kind === 'spring') {
@@ -306,14 +332,14 @@ var FEMS = (function () {
       }
       return out;
     }
-    var B3 = beams(), Z = l.kind === 'beam' && l.off ? l.off : [0, 0, 0], R = B3.rotOf(ax, l.up || [0, 0, 1]), kl;
-    out.R = R; out.B = B3.elemB(R, Z, Z);
+    var B3 = beams(), Z = l.kind === 'beam' && l.off ? l.off : AT0, R = B3.rotOf(ax, l.up || UPZ), kl;
+    out.R = R; out.B = B3.elemB(R, Z, Z, use.B);
     if (l.kind === 'beam') {
-      var kb = B3.kLocal(L, Number(l.E), l.G !== undefined ? Number(l.G) : Number(l.E) / (2 * (1 + (l.nu === undefined ? 0.3 : Number(l.nu)))), l.sec); kl = kb.k;
-      if (l.rho > 0 && !noMass) out.M = B3.btab(out.B, B3.mLocal(L, Number(l.rho), l.sec, kb.py, kb.pz));
-    } else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }).k; out.k = kk; }
+      var kb = B3.kLocal(L, Number(l.E), l.G !== undefined ? Number(l.G) : Number(l.E) / (2 * (1 + (l.nu === undefined ? 0.3 : Number(l.nu)))), l.sec, use.kl); kl = kb.k;
+      if (l.rho > 0 && !noMass) out.M = B3.btab(out.B, B3.mLocal(L, Number(l.rho), l.sec, kb.py, kb.pz, use.ml), use.M);
+    } else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }, use.kl).k; out.k = kk; }
     out.kl = kl;
-    K.set(B3.btab(out.B, kl));
+    out.K = B3.btab(out.B, kl, use.K);
     return out;
   }
   /* What every line part carries for nodal values U. N is the pull along the part (push when negative), ext how much longer it got
@@ -794,6 +820,7 @@ var FEMS = (function () {
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
+    shellAreas: shellAreas,
     dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };

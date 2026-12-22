@@ -15,13 +15,14 @@ if (!process.env.FEM_PLAIN) {
     small = (code) => { const r = minify_sync(code, { compress: false, mangle: true }); if (r.error) throw r.error; return r.code; };
   } catch (e) { if (e && e.code !== 'MODULE_NOT_FOUND') throw e; console.log('terser is not installed: the scripts go in as written (npm install in this folder to get the smaller page)'); }
 }
-const wasm = rd('femcore-wasm.js') + '\n';   // the WebAssembly core comes first, then its loader
+const wasm = rd('femcore-wasm.js') + '\n' + small(rd('femcore-pick.js')) + '\n';   // the WebAssembly core comes first, then the check that this browser can run it, then its loader
+const basic = require(path.join(src, 'femcore-basic.js'));   // the core for browsers without vector instructions: on the single page as plain text, in the PWA a file beside the page that only those browsers load
 const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + '\n' + rd('app3s.css') + '\n' + rd('apptime.css') + '\n' + rd('appheat.css');
 // The calculation code of each part goes in a script element of its own with an id: the background worker (bg.js) is started
 // from the text of those elements, so the page holds that code once and still is a single file.
 const coreA = small(rd('femcore.js') + '\n' + rd('sea.js') + '\n' + rd('dyn.js') + '\n' + rd('core.js'));   // waves and time-stepping come before the core that uses them
 const main = small(rd('bg.js') + '\n' + rd('symbols.js') + '\n' + rd('ui.js'));   // the symbols of supports, shared by every screen
-const coreB = small(rd('core3d.js')), js3 = small(rd('ui3d.js'));   // the ready-made 3D floater
+const coreB = small(rd('core3d.js')), js3 = small(rd('draw3.js') + '\n' + rd('ui3d.js'));   // the renderer of both 3D screens, then the ready-made 3D floater
 const coreC = small(rd('core3s.js') + '\n' + rd('heat.js')), jsS = small(rd('inside3s.js') + '\n' + rd('inmesh3s.js') + '\n' + rd('inmodel3s.js') + '\n' + rd('models3s.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids, and their temperatures
 const jsH = small(rd('uiheat.js'));   // the Heat tool of plates, shells and solids
 const part = (id, code) => '\n</script>\n<script' + (id ? ' id="' + id + '"' : '') + '>\n' + code;
@@ -34,7 +35,7 @@ function build(headExtra, pre) {
     .replace('/*JS*/', () => pre + wasm + part('femCoreA', coreA) + part('', main) + part('femCoreB', coreB) + part('', js3) + part('femCoreC', coreC) + part('', jsS) + part('', jsT) + part('', jsH));
 }
 fs.mkdirSync(path.join(out, 'pwa'), { recursive: true });
-const single = build('', '');
+const single = build('<script type="text/plain" id="femCoreBasic">' + basic + '</script>', '');
 if (/<\/script/i.test(wasm + coreA + main + coreB + js3 + coreC + jsS + jsT + jsH)) throw new Error('script close tag inside the sources');
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
@@ -49,10 +50,13 @@ fs.writeFileSync(path.join(out, 'pwa', 'manifest.webmanifest'), JSON.stringify({
 const crypto = require('crypto');
 const pwaHtml = build(head, 'window.__PWA__=true;\n');
 fs.writeFileSync(path.join(out, 'pwa', 'index.html'), pwaHtml);
+const probe = /probe = (\[[^\]]+\])/.exec(rd('femcore-pick.js'))[1].replace(/ /g, '');
 const swSrc = `// Keeps a copy of the app on the device so it opens with no connection.
 // With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
 const CACHE = 'fem-mobile-__VER__';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png'];
+// A browser without vector instructions also needs the core that works without them (see femcore-pick.js in the sources).
+if (typeof WebAssembly === 'object' && !WebAssembly.validate(new Uint8Array(__PROBE__))) FILES.push('femcore-basic.js');
 const WAIT = 3000;
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
@@ -82,8 +86,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(newest(req));
 });
-`;
-const ver = crypto.createHash('sha1').update(pwaHtml + swSrc).digest('hex').slice(0, 10);   // the page and the worker together, so a change to either replaces the saved copy
+`.replace('__PROBE__', () => probe);
+const ver = crypto.createHash('sha1').update(pwaHtml + swSrc + basic).digest('hex').slice(0, 10);   // the page, its spare core and the worker together, so a change to any of them replaces the saved copy
 fs.writeFileSync(path.join(out, 'pwa', 'sw.js'), swSrc.replace('__VER__', ver));
 
 // Icons: the deformed beam over its original line.
@@ -104,6 +108,7 @@ function icon(size) {
   return c.toBuffer('image/png');
 }
 [180, 192, 512].forEach((n) => fs.writeFileSync(path.join(out, 'pwa', 'fem-sketch-' + n + '.png'), icon(n)));
+fs.copyFileSync(path.join(src, 'femcore-basic.js'), path.join(out, 'pwa', 'femcore-basic.js'));
 ['fem-sketch-icon.svg', 'fem-sketch-32.png'].forEach((f) => fs.copyFileSync(path.join(__dirname, f), path.join(out, 'pwa', f)));   // the browser tab and bookmark icon, the same beam with rounded corners
 console.log('built', single.length, 'bytes');
 
@@ -112,6 +117,6 @@ console.log('built', single.length, 'bytes');
   const { execFileSync } = require('child_process');
   const zip = path.join(out, 'fem-sketch-github.zip');
   try { fs.unlinkSync(zip); } catch (e) { /* first build */ }
-  fs.copyFileSync(path.join(__dirname, 'site-README.md'), path.join(out, 'pwa', 'README.md'));   // the how-to that travels with the six files
-  execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'README.md'], { cwd: path.join(out, 'pwa') });
+  fs.copyFileSync(path.join(__dirname, 'site-README.md'), path.join(out, 'pwa', 'README.md'));   // the how-to that travels with the files of the app
+  execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'femcore-basic.js', 'README.md'], { cwd: path.join(out, 'pwa') });
 })();

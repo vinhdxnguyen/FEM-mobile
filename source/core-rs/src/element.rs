@@ -27,6 +27,11 @@ pub trait Element {
     /// The stiffness alone into `k` (ned x ned), for the iterative solvers: equal to `compute` up to rounding, and quicker
     /// where the element has a short way. Returns (usable, warp).
     fn stiffness(&self, x: &[f64], m: &Mat, kd: f64, k: &mut [f64]) -> (bool, f64) { let o = self.compute(x, m, kd); k.copy_from_slice(&o.k); (o.ok, o.warp) }
+    /// The stiffness by the short way over the element's own unknowns alone, always 24 x 24: a shell's four nodes of six, a brick's
+    /// eight of three. For the sparse factor, which has no room to waste on unknowns an element does not have.
+    fn compact(&self, x: &[f64], m: &Mat, kd: f64, k: &mut [f64]) -> (bool, f64) { self.stiffness(x, m, kd, k) }
+    /// The table of the integrals of Ni Nj into `mm` (its nodes squared, row by row): (nodes, mass per area or volume on the movements, on the turns, normal).
+    fn mass(&self, x: &[f64], m: &Mat, mm: &mut [f64; 64]) -> (usize, f64, f64, [f64; 3]);
     /// Six values at the element centre: shells Nx Ny Nxy Mx My Mxy in element axes, solids the six stresses in global axes.
     fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6];
 }
@@ -39,6 +44,8 @@ impl Element for ShellQ4 {
         let s = elem3s::shell_k(x, m.e, m.nu, m.t, kd);
         ElemOut { k: s.k, mm: s.mm.to_vec(), mt: m.rho * m.t, mr: m.rho * m.t * m.t * m.t / 12.0, nz: [s.f.r[6], s.f.r[7], s.f.r[8]], size: s.area, warp: s.f.warp, ok: s.ok }
     }
+    fn stiffness(&self, x: &[f64], m: &Mat, kd: f64, k: &mut [f64]) -> (bool, f64) { elem3s::shell_k_fast(x, m.e, m.nu, m.t, kd, k) }
+    fn mass(&self, x: &[f64], m: &Mat, mm: &mut [f64; 64]) -> (usize, f64, f64, [f64; 3]) { shell_mass(x, m, mm) }
     fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] {
         let (n, mo, _, _) = elem3s::shell_centre(x, ue, m.e, m.nu, m.t);
         [n[0], n[1], n[2], mo[0], mo[1], mo[2]]
@@ -54,6 +61,7 @@ impl Element for Brick8 {
         ElemOut { k: b.k, mm: b.mm.to_vec(), mt: m.rho, mr: 0.0, nz: [0.0; 3], size: b.vol, warp: 0.0, ok: b.ok }
     }
     fn stiffness(&self, x: &[f64], m: &Mat, _kd: f64, k: &mut [f64]) -> (bool, f64) { (elem3s::solid_k_fast(x, m.e, m.nu, k), 0.0) }
+    fn mass(&self, x: &[f64], m: &Mat, mm: &mut [f64; 64]) -> (usize, f64, f64, [f64; 3]) { mm.copy_from_slice(&elem3s::solid_mm(x)); (8, m.rho, 0.0, [0.0; 3]) }
     fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] { elem3s::solid_centre(x, ue, m.e, m.nu) }
 }
 
@@ -78,6 +86,8 @@ impl Element for Joined8 {
             ElemOut { k, mm, mt: m.rho, mr: 0.0, nz: [0.0; 3], size: b.vol, warp: 0.0, ok: b.ok }
         }
     }
+    fn compact(&self, x: &[f64], m: &Mat, kd: f64, k: &mut [f64]) -> (bool, f64) { if m.t > 0.0 { elem3s::shell_k_fast(&x[..12], m.e, m.nu, m.t, kd, k) } else { (elem3s::solid_k_fast(x, m.e, m.nu, k), 0.0) } }
+    fn mass(&self, x: &[f64], m: &Mat, mm: &mut [f64; 64]) -> (usize, f64, f64, [f64; 3]) { if m.t > 0.0 { shell_mass(&x[..12], m, mm) } else { mm.copy_from_slice(&elem3s::solid_mm(x)); (8, m.rho, 0.0, [0.0; 3]) } }
     fn centre(&self, x: &[f64], ue: &[f64], m: &Mat) -> [f64; 6] {
         if m.t > 0.0 {
             let (n, mo, _, _) = elem3s::shell_centre(&x[..12], &ue[..24], m.e, m.nu, m.t);
@@ -88,6 +98,10 @@ impl Element for Joined8 {
             elem3s::solid_centre(x, &u, m.e, m.nu)
         }
     }
+}
+
+fn shell_mass(x: &[f64], m: &Mat, mm: &mut [f64; 64]) -> (usize, f64, f64, [f64; 3]) {
+    mm[..16].copy_from_slice(&elem3s::shell_mm(x)); let r = elem3s::frame4(x).r; (4, m.rho * m.t, m.rho * m.t * m.t * m.t / 12.0, [r[6], r[7], r[8]])
 }
 
 /// The element registry: kind 0 is the flat shell, 1 the brick, 2 shells and bricks in one model.
