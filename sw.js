@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the device so it opens with no connection.
 // With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
-const CACHE = 'fem-mobile-826d92a20e';
+const CACHE = 'fem-mobile-26b6544fad';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'ml-plate.json'];
 // A browser without vector instructions also needs the core that works without them (see femcore-pick.js in the sources).
 if (typeof WebAssembly === 'object' && !WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]))) FILES.push('femcore-basic.js');
