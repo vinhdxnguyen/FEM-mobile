@@ -1,6 +1,6 @@
 //! The plain C interface used from JavaScript (no bindings generator, no runtime).
 use crate::element::Mat;
-use crate::model3s::{Model3s, Opts, Fail};
+use crate::model3s::{Model3s, ModesState, Opts, Fail};
 use std::cell::RefCell;
 
 thread_local! {
@@ -162,11 +162,13 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
 /// 0 go on, 1 done, 6 broke down.
 #[no_mangle] pub extern "C" fn m3s_modes_round(h: usize) -> i32 { with_m(h, |m| match m.modes_round() { Ok(true) => 1, Ok(false) => 0, Err(f) => f as i32 }) }
 /// Slot 0: mu (all q), slot 1: the wanted vectors over all unknowns (want x nt, held ones zero, not scaled), slot 2 [it, conv, n, work, sig, total, want].
+/// The rounds are over with this. What only they needed goes first, so that its memory serves for the vectors.
 #[no_mangle] pub extern "C" fn m3s_modes_end(h: usize) {
     clear_out(); with_m(h, |m| {
-        let st = m.modes.as_ref().unwrap(); let nt = st.nt; let mut sh = vec![0.0; st.want * nt];
-        for i in 0..nt { let r = st.row[i]; if r >= 0 { for j in 0..st.want { sh[j * nt + i] = st.y[r as usize * st.q + j]; } } }
-        put(0, st.mu.clone()); put(1, sh); put(2, vec![st.it as f64, if st.conv { 1.0 } else { 0.0 }, st.n as f64, st.work, st.sig, st.total, st.want as f64]);
+        let ModesState { fac, mass, z, y, row, q, want, nt, mu, it, conv, n, work, sig, total, .. } = m.modes.take().unwrap(); drop((fac, mass, z));
+        let mut sh = vec![0.0; want * nt];
+        for i in 0..nt { let r = row[i]; if r >= 0 { for j in 0..want { sh[j * nt + i] = y[r as usize * q + j]; } } }
+        put(0, mu); put(1, sh); put(2, vec![it as f64, if conv { 1.0 } else { 0.0 }, n as f64, work, sig, total, want as f64]);
     });
 }
 #[no_mangle] pub extern "C" fn m3s_modes_free(h: usize) { with_m(h, |m| m.modes = None) }

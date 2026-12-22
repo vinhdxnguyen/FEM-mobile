@@ -76,6 +76,27 @@ var FEMRange = (function () {
   }
   return { UNITS: UNITS, zeroFits: zeroFits, kindOf: kindOf, unitOk: unitOk, factor: factor, num: num, auto: auto, t: t, fmt: fmt, ends: ends, rowHtml: rowHtml, control: control };
 })();
+/* How many vibration modes to work out: one setting with one range for the 2D ('2d'), the floater ('3d') and the plates, shells and solids ('s')
+   screens. It shows in the row of Modes and in Parameters. Each screen keeps its own number, for the next example and the next visit. */
+var FEMCount = (function () {
+  'use strict';
+  var MIN = 1, MAX = 30, START = { '2d': 20, '3d': 20, s: 10 };   // START: the number until the user picks one
+  var WHERE = 'Choose how many beside Parameters under the picture, up to ' + MAX + '.';   // for the lists of modes
+  function clean(v, scr) { return typeof v === 'number' && v >= MIN && v <= MAX && v % 1 === 0 ? v : START[scr]; }   // a saved number, or anything else in its place
+  function list(scr, cls, words) {
+    var h = '<select class="' + cls + '" data-nm="' + scr + '" aria-label="Number of vibration modes">', i;
+    for (i = MIN; i <= MAX; i++) h += '<option value="' + i + '">' + i + (words ? i === 1 ? ' mode' : ' modes' : '') + '</option>';
+    return h + '</select>';
+  }
+  function row(scr) { return list(scr, 'rfield', true); }
+  function field(scr) { return '<h3>Vibration modes</h3><label class="field"><span>Number of modes (for Modes)</span>' + list(scr, '', false) + '</label>'; }
+  function each(scr, fn) { Array.prototype.forEach.call(document.querySelectorAll('[data-nm="' + scr + '"]'), fn); }
+  function bind(scr, set) { each(scr, function (el) { el.addEventListener('change', function () { set(clean(+el.value, scr)); }); }); }
+  function show(scr, n) { each(scr, function (el) { el.value = String(n); }); }
+  /* whether the modes in hand (R.all: every one that was worked out, R.want: how many were asked for) hold n of them, or as many of n as there are */
+  function enough(R, n) { return !!R && (n <= R.all.length || n <= R.want); }
+  return { MIN: MIN, MAX: MAX, START: START, WHERE: WHERE, clean: clean, row: row, field: field, bind: bind, show: show, enough: enough };
+})();
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
@@ -83,7 +104,7 @@ var FEMRange = (function () {
   var OPTSKEY = 'femmobile.controls';                                               // '0' when the controls under the drawing are hidden
 
   var S = { prims: [], supports: [], ploads: [], dloads: [], nextId: 1 };          // the sketch
-  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, al: 12, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true, sea: FEMSea.clean(null) }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m
+  var cfg = { E: 210, A: 28.5, I: 1943, rho: 7850, rhoSet: true, h: 20, hSet: true, al: 12, field: 'u', unitU: 'mm', unitS: 'MPa', grid: 0.5, gridSnap: true, askFit: true, nm: FEMCount.START['2d'], sea: FEMSea.clean(null) }; // GPa, cm2, cm4, kg/m3, cm, the result shown, m, how many modes
   var view = { s: 40, ox: 0, oy: 0, ready: false };                                // px per metre, origin on screen
   var ui = { ranges: {}, mode: 'draw', lastEdit: 'draw', sup: 'pin', kind: 'point', pVal: 10, pDir: 'down', qVal: 5, qDir: 'down', tVal: 30, pick: 'member', vec: [1, 1], sel: { on: 'point', way: 'tap', P: [], E: [] }, box: null, rm: { way: 'tap', what: 'both', items: null, src: '' },
     pending: null, result: null, readout: null, flash: null, anim: 1, scale: 1,
@@ -116,7 +137,7 @@ var FEMRange = (function () {
   function fieldOf(id) { for (var i = 0; i < LIVE.length; i++) if (LIVE[i].id === id) return LIVE[i]; return LIVE[0]; }
   function anyField(id) { for (var i = 0; i < FIELDS.length; i++) if (FIELDS[i].id === id) return FIELDS[i]; return null; }
   var SHEAR_K = 5;   // the same ratio for values typed in by hand: a steel I-section or tube
-  var NMODES = 20, MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // modes asked for, drawn movement as a share of the sketch's size, seconds per swing on screen
+  var MODE_SIZE = 0.08, MODE_BEAT = 1.8;   // drawn movement as a share of the sketch's size, seconds per swing on screen
   var STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
 
   /* ---------- small helpers ---------- */
@@ -363,6 +384,7 @@ var FEMRange = (function () {
       if (d && d.S && Array.isArray(d.S.prims) && Array.isArray(d.S.supports) && Array.isArray(d.S.ploads) && Array.isArray(d.S.dloads)) S = d.S;
       if (d && d.cfg) ['E', 'A', 'I', 'grid'].forEach(function (k) { if (d.cfg[k] > 0) cfg[k] = +d.cfg[k]; });
       if (d && d.cfg) cfg.sea = FEMSea.clean(d.cfg.sea);
+      if (d && d.cfg) cfg.nm = FEMCount.clean(d.cfg.nm, '2d');
       if (d && d.cfg && d.cfg.al > 0 && isFinite(d.cfg.al)) cfg.al = +d.cfg.al;
       else if (d && d.cfg) { cfg.al = alOf(cfg.E); PRESETS.forEach(function (p) { if (p[1] === cfg.E && p[2] === cfg.A && p[3] === cfg.I) cfg.al = p[7]; }); }   // saved before the expansion existed: take the preset's, or the usual one for a material this stiff
       if (d && d.cfg && d.cfg.rho > 0) { cfg.rho = +d.cfg.rho; cfg.rhoSet = d.cfg.rhoSet !== false; }
@@ -1200,6 +1222,7 @@ var FEMRange = (function () {
     vecLine();
     if (ui.result) { $('resMax').textContent = peakText(ui.result); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); $('resField').value = cfg.field; }
     if (ui.rg) ui.rg.sync();
+    FEMCount.show('2d', cfg.nm);
     if (ui.modes) {
       var md = ui.modes.modes[ui.mi], nm = ui.modes.modes.length;
       $('modeLab').textContent = 'Mode ' + (ui.mi + 1) + ' of ' + nm; $('modeFreq').textContent = fHz(md) + ' Hz' + stars(md);
@@ -1301,12 +1324,12 @@ var FEMRange = (function () {
     var n = R.modes.length; ui.mi = ((i % n) + n) % n;
     syncAll(); modeDetails(R); draw(); runModes();
   }
-  function doModes(keep) {
+  function doModes(keep, held) {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     if (ui.pending) applyPending(ui.pending.guess);
     if (!(cfg.E > 0 && cfg.A > 0 && cfg.I > 0 && cfg.rho > 0)) { toast('Check the material and section values in Parameters: they must be above zero.', null, null, 'warn', 6000); return; }
     var r;
-    try { r = FEM.modes({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho }, NMODES); }
+    try { r = FEM.modes({ prims: S.prims, supports: S.supports, ploads: S.ploads, dloads: S.dloads, E: cfg.E * 1e9, A: cfg.A * 1e-4, I: cfg.I * 1e-8, rho: cfg.rho }, cfg.nm); }
     catch (err) { r = { ok: false, msg: 'The solver hit a problem: ' + (err && err.message) }; }
     if (!r.ok) {
       if (ui.mode === 'modes') setMode(ui.lastEdit || 'draw');      // the modes on screen no longer belong to these values
@@ -1316,6 +1339,8 @@ var FEMRange = (function () {
     }
     hideToast();
     r.E = cfg.E; r.A = cfg.A; r.I = cfg.I; r.rho = cfg.rho;
+    if (held && held.all.length > r.modes.length) { held.asked = r.asked; held.why = r.why; useModes(held, r.asked); r = held; } else r.all = r.modes;   // the longer list of the same sketch stays
+    r.want = cfg.nm; r.most = r.asked;
     keep = keep === true && !!ui.modes;
     ui.modes = r; ui.result = null; ui.readout = null;
     ui.mi = keep && ui.mi < r.modes.length ? ui.mi : 0;
@@ -1329,12 +1354,22 @@ var FEMRange = (function () {
     if (r.nrig && !keep) notes.push(S.supports.length ? 'Not fully held: ' + freeText(r.nrig) + ' left out of the list.' : 'No supports, so these are the modes of the structure floating free. ' + freeText(r.nrig) + ' left out of the list.');
     if (notes.length) toast(notes.join(' '), null, null, warn ? 'warn' : '', 4000 + 2500 * notes.length);
   }
+  /* the first n of the modes in hand */
+  function useModes(R, n) { R.modes = R.all.slice(0, n); R.asked = n; R.dropped = Math.max(0, n - R.all.length); R.converged = R.modes.every(function (m) { return !m.rough; }); }
+  /* Another number of modes: fewer than are in hand are shown at once, for more the work is done again. */
+  function setCount(n) {
+    var R = ui.modes;
+    cfg.nm = n; save();
+    if (R && FEMCount.enough(R, n)) { useModes(R, Math.min(n, R.most)); ui.mi = Math.min(ui.mi, R.modes.length - 1); modeDetails(R); draw(); }
+    else if (R) doModes(true, R);
+    syncAll();
+  }
   var ROUGH = 'Rounding limits how exactly this sketch can be solved, so the frequencies marked \u2248 are rough.';
   var SLOW = 'This sketch is large or has many members that are nearly alike, so the frequencies marked \u2248 are rough.';
   function FEWER(r) { var n = r.modes.length; return r.why === 'size' ? 'This sketch is large, so ' + (n === 1 ? 'the first mode is' : 'the first ' + n + ' modes are') + ' shown and not ' + r.asked + '.' : 'Only the first ' + n + ' of ' + r.asked + ' modes settled for this sketch, so ' + (n === 1 ? 'that one is' : 'those are') + ' shown.'; }
   function freeText(n) { return n === 1 ? '1 free-body motion at 0 Hz is' : n + ' free-body motions at 0 Hz are'; }
   function modeDetails(r) {
-    var h = '<p>Lowest natural frequencies. Tap a row to watch that mode.</p>';
+    var h = '<p>Lowest natural frequencies. Tap a row to watch that mode. ' + FEMCount.WHERE + '</p>';
     var star = 0;
     h += '<table class="modes"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th></tr>';
     r.modes.forEach(function (m, i) {
@@ -1458,6 +1493,9 @@ var FEMRange = (function () {
     $('bScaleUp').addEventListener('click', function () { ui.scale = niceStep(ui.scale, true); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
     $('bScaleDown').addEventListener('click', function () { ui.scale = niceStep(ui.scale, false); ui.anim = 1; syncAll(); if (ui.result) details(ui.result); draw(); });
     $('bReplay').addEventListener('click', animate);
+    document.querySelector('#oModes [data-par]').insertAdjacentHTML('beforebegin', FEMCount.row('2d'));
+    $('nmBox').innerHTML = FEMCount.field('2d');
+    FEMCount.bind('2d', setCount);
     $('oResult').insertAdjacentHTML('afterend', FEMRange.rowHtml('rg'));
     ui.rg = FEMRange.control('rg', {
       field: function () { return ui.mode === 'result' && ui.result ? fieldOf(cfg.field) : null; },

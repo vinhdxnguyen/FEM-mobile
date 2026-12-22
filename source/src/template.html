@@ -116,7 +116,7 @@
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on. <b>Temperature</b> warms or cools a member by the degrees you type (minus to cool), or all of them with All members.</li>
     <li><b>Erase</b>: tap a line, support or load to remove it. Choose Box and drag a box round many, or press On the selection, then pick Loads, Supports or Both and press Remove. Undo brings them back.</li>
     <li><b>Solve</b> shows the original shape in grey and the deformed shape in colour. The list beside the result picks what the colour shows: the movement, or a stress in the members.</li>
-    <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. It uses the density in Parameters and ignores the loads. It also works with no supports.</li>
+    <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30. It uses the density in Parameters and ignores the loads. It also works with no supports.</li>
   </ol>
   </div>
   <h3>Beams</h3>
@@ -137,6 +137,7 @@
   <label class="field"><span>Section depth h (for stresses)</span><input id="inH" type="number" inputmode="decimal" step="any" min="0"><span class="u">cm</span></label>
   <label class="field"><span>Density (for Modes)</span><input id="inRho" type="number" inputmode="decimal" step="any" min="0"><span class="u">kg/m&sup3;</span></label>
   <label class="field"><span>Thermal expansion (for Temperature)</span><input id="inAl" type="number" inputmode="decimal" step="any" min="0"><span class="u">10&#8315;&#8310;/&deg;C</span></label>
+  <div id="nmBox"></div>
   <h3>Water and waves (offshore)</h3>
   <label class="switch"><span>Members stand in water</span><input id="swSea" type="checkbox"></label>
   <div id="seaBox" hidden>

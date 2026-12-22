@@ -289,11 +289,11 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t.click('#toolsS [data-ms="load"]'); t.frame(); lab = t.api().labels().find((q) => q.r.name === 'Plate'); t.tapScreen((lab.x0 + lab.x1) / 2, (lab.y0 + lab.y1) / 2);
   t.setInput('loadSVal', '5'); ok(!!t.ui().modes, 'a changed load keeps the modes');
   t.click('#bSModes'); ok(t.ui().mode === 'modes' && !t.api().busy(), 'Modes shows them again at once');
-  t.click('#bSModeList'); t.click('#bSMore'); ok(t.hidden('detailsS') && t.api().busy(), 'twenty modes can be asked for');
+  { const el = t.doc.querySelector('#oSModes [data-nm]'); el.value = '20'; el.dispatchEvent(new t.win.Event('change', { bubbles: true })); } ok(t.api().busy(), 'twenty modes can be asked for');
   ok(await until(() => !!t.ui().modes && !t.api().busy()), 'they come');
   ok(t.ui().modes.list.length === 20 && /of 20/.test(t.text('resSMode')), 'twenty modes: ' + t.text('resSMode'));
   ok(t.ui().modes.list.every((q, k) => k === 0 || q.f >= t.ui().modes.list[k - 1].f - 1e-9), 'in rising order');
-  t.click('#bSModeList'); ok(!t.doc.getElementById('bSMore'), 'no button for more once there are twenty'); t.click('#detailsS [data-xs]');
+  t.click('#bSModeList'); ok(sel(t, '#detSBody tr.pick').length === 20, 'and the list has twenty rows'); t.click('#detailsS [data-xs]');
   t.click('#toolsS [data-ms="support"]'); t.frame(); lab = t.api().labels().find((q) => q.r.name === 'Back edge'); t.tapScreen((lab.x0 + lab.x1) / 2, (lab.y0 + lab.y1) / 2);
   t.click('#supSBtns [data-sup="free"]'); ok(t.ui().modes === null, 'a changed support drops the modes');
   t.click('#bSModes'); t.click('#bSBack'); await t.wait(200); ok(!t.ui().on && t.ui().modes === null && !t.api().busy(), 'leaving while it works stops the work');
@@ -461,13 +461,13 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t = H.open({ hash: '#roof' }); await t.wait(10); ok(t.cfg().g === 1 && t.cfg().loads.length === 0, 'the roof starts under Own weight'); t.api().solve();
   near(t.ui().result.load[2] / (15.24 * 7.62 * 80 * Math.PI / 180), -4309, 0.005, 'which is the 4309 Pa of the test'); ok(t.ui().result.checks.length === 1 && Math.abs(t.ui().result.checks[0].diff) < 0.02, 'and still matches the textbook drop');
   t.close();
-  /* a modes text with one free way of moving, and the 20 modes ask forgotten on another example */
+  /* a modes text with one free way of moving, and the number of modes kept on another example */
   t = H.open({ hash: '#plate' }); await t.wait(10); t.cfg().sup = { 'Left edge': 'ss' }; t.api().changed(2); t.api().modes(); t.click('#bSModeList');
   ok(/1 more way to move without bending was left/.test(t.text('detSBody')), 'one free way of moving reads in the singular');
   t.close();
   t = H.open({ hash: '#panel' }); await t.wait(10); t.api().runModes(20); await until(() => !t.api().busy(), 30000); ok(t.ui().modes.list.length === 20, '20 modes on the panel');
   ok(/symmetry plane/.test((t.click('#bSModeList'), t.text('detSBody'))), 'the panel says its symmetry sides show only mirrored modes');
-  t.api().pick('plate'); ok(t.ui().want === 10, 'another example goes back to ten modes'); t.close();
+  t.api().pick('plate'); ok(t.S().nm === 20, 'another example keeps the number of modes'); t.close();
   /* a large sag of a thin plate is flagged */
   t = H.open({ hash: '#plate' }); await t.wait(10); t.cfg().loads[0].v = 100e3; t.api().changed(1); t.api().solve(); ok(/more than its own thickness/.test(toast(t)), 'a plate sagging more than its thickness is flagged'); t.close();
 

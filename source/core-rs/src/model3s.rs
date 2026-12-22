@@ -97,7 +97,7 @@ pub enum Factored { Sky(Numbering, Vec<f64>), Sparse(SparseChol) }
 /// the equation number with the profile factor, the factor's own order with the sparse one, so nothing is renumbered in a round.
 pub struct ModesState {
     pub fac: Factored, pub row: Vec<i32>, pub nr: usize, pub n: usize, pub work: f64, pub mass: MassSym, pub total: f64, pub sig: f64,
-    pub want: usize, pub q: usize, pub y: Vec<f64>, pub z: Vec<f64>, pub w: Vec<f64>,
+    pub want: usize, pub q: usize, pub y: Vec<f64>, pub z: Vec<f64>,
     pub mu: Vec<f64>, pub last: Option<Vec<f64>>, pub it: usize, pub conv: bool, pub tol: f64, pub max_it: usize, pub nt: usize,
     pub fix: Vec<u8>, pub moved: usize, pub moved_at: usize,
 }
@@ -607,14 +607,16 @@ impl Model3s {
                 (row, nt)
             }
         };
-        let want = want.min(n).min(nm); let q = n.min(nm).min((2 * want).max(want + 8));
+        // Trial shapes beyond the wanted ones carry off what lies just above them. Eight at least, as many again for up to 14 modes,
+        // and 14 for more: a longer list then takes a few more rounds, each of them lighter, in the same time on a good deal less memory.
+        let want = want.min(n).min(nm); let q = n.min(nm).min(want + want.clamp(8, 14));
         // the same starting shapes as ever: shape 0 all ones, the others from the fixed random sequence, in equation order
         let mut of_eq = vec![0usize; n]; for i in 0..nt { if num.eq[i] >= 0 { of_eq[num.eq[i] as usize] = row[i] as usize; } }
         let mut y = vec![0.0; nr * q]; let mut lcg = Lcg::new(12345);
         for c in 0..q { for i in 0..n { y[of_eq[i] * q + c] = lcg.next(); } }
         for i in 0..n { y[of_eq[i] * q] = 1.0; }
         drop(of_eq);
-        let mut st = ModesState { fac, row, nr, n, work: num.work, mass, total, sig, want, q, y, z: vec![0.0; nr * q], w: vec![0.0; nr * q],
+        let mut st = ModesState { fac, row, nr, n, work: num.work, mass, total, sig, want, q, y, z: vec![0.0; nr * q],
             mu: Vec::new(), last: None, it: 0, conv: false, tol, max_it, nt, fix: fix.to_vec(), moved: 0, moved_at: 0 };
         let mut z = std::mem::take(&mut st.z); self.mul_m(&st, &st.y, &mut z); st.z = z;
         self.modes = Some(st);
@@ -641,26 +643,26 @@ impl Model3s {
     /// One round. Ok(true) when settled or out of rounds; Err on breakdown.
     /// On entry y holds the trial shapes X and z holds M X. The round solves (K + shift M) Y = M X for all shapes in one pass,
     /// takes the small problem in the space of Y, and leaves the turned shapes in y and M times them in z (from M Y, turned
-    /// the same way, so the mass is applied once a round).
+    /// the same way, so the mass is applied once a round). M Y takes the place of M X as soon as that has been used, so a round
+    /// needs these two arrays and no third.
     pub fn modes_round(&mut self) -> Result<bool, Fail> {
         let mut st = self.modes.take().ok_or(Fail::Empty)?;
         let (nr, q) = (st.nr, st.q);
         let sprung = self.ext.iter().any(|x| x.nodes.len() == 1 && x.k.some());   // a body on springs to the ground
-        let mut y = std::mem::take(&mut st.y); let mut w = std::mem::take(&mut st.w);
-        y.copy_from_slice(&st.z);
+        let mut y = std::mem::take(&mut st.y); let mut z = std::mem::take(&mut st.z);
+        y.copy_from_slice(&z);
         match &st.fac { Factored::Sky(num, val) => Skyline::backsolve_many(val, num, &mut y, q), Factored::Sparse(sc) => sc.solve_many(&mut y, q) }
-        self.mul_m(&st, &y, &mut w);
         let mut kr = vec![0.0; q * q]; let mut mr = vec![0.0; q * q];
-        // Y' Z and Y' W, a few rows at a time so that they stay close to the processor (the loop takes the products off, hence the sign)
-        for r in (0..nr).step_by(SLICE) {
-            let m = SLICE.min(nr - r); let at = r * q..(r + m) * q; let ys = &y[at.clone()];
-            sub_atx_many(&mut kr, ys, m, q, &st.z[at.clone()], q); sub_atx_many(&mut mr, ys, m, q, &w[at], q);
-        }
+        // Y' M X, then Y' M Y, a few rows at a time so that they stay close to the processor (the loop takes the products off, hence the sign)
+        let slices = |t: &mut [f64], y: &[f64], z: &[f64]| for r in (0..nr).step_by(SLICE) {
+            let m = SLICE.min(nr - r); let at = r * q..(r + m) * q; sub_atx_many(t, &y[at.clone()], m, q, &z[at], q);
+        };
+        slices(&mut kr, &y, &z); self.mul_m(&st, &y, &mut z); slices(&mut mr, &y, &z);
         for i in 0..q { for j in i..q { let (a, b) = (-kr[i * q + j], -mr[i * q + j]); kr[i * q + j] = a; kr[j * q + i] = a; mr[i * q + j] = b; mr[j * q + i] = b; } }
         // The small problem in the space of Y, kr c = mu mr c, is taken by way of kr, the side that is always firmly positive:
         // kr = L L', then the modes of L^-1 mr L'^-1, whose values are 1 / mu. A heavy mass among light parts makes the shapes
         // nearly alike as the mass sees them (mr close to singular), while as the stiffness sees them they stay apart.
-        if !chol(&mut kr, q) { st.y = y; st.w = w; self.modes = Some(st); return Err(Fail::IllCond); }
+        if !chol(&mut kr, q) { st.y = y; st.z = z; self.modes = Some(st); return Err(Fail::IllCond); }
         let mut c = vec![0.0; q * q];
         for j in 0..q { for i in 0..q { let mut s = mr[i * q + j]; for k in 0..i { s -= kr[i * q + k] * c[k * q + j]; } c[i * q + j] = s / kr[i * q + i]; } }
         for i in 0..q { for j in 0..q { let mut s = c[i * q + j]; for k in 0..j { s -= kr[j * q + k] * c[i * q + k]; } c[i * q + j] = s / kr[j * q + j]; } }
@@ -669,7 +671,7 @@ impl Model3s {
         let mut ord: Vec<usize> = (0..q).collect();
         ord.sort_by(|&p, &r| wv[r].partial_cmp(&wv[p]).unwrap_or(std::cmp::Ordering::Equal));   // the largest 1 / mu first: the lowest mode
         let top = wv[ord[0]];
-        if !(top > 0.0) { st.y = y; st.w = w; self.modes = Some(st); return Err(Fail::IllCond); }
+        if !(top > 0.0) { st.y = y; st.z = z; self.modes = Some(st); return Err(Fail::IllCond); }
         // a shape with next to no mass in it has no mode of its own: it is kept as it is and sorted last
         let live = |t: f64| t > 1e-14 * top;
         let mut qm = vec![0.0; q * q];
@@ -678,15 +680,14 @@ impl Model3s {
             for i in (0..q).rev() { let mut s = v[i * q + src]; for k in i + 1..q { s -= kr[k * q + i] * qm[k * q + j]; } qm[i * q + j] = s / kr[i * q + i]; }
             if live(wv[src]) { let f = 1.0 / wv[src].sqrt(); for i in 0..q { qm[i * q + j] *= f; } }   // unit modal mass
         }
-        // turn the shapes and M times them, a few rows at a time: y = Y Q in place, z = (M Y) Q
+        // turn the shapes and M times them in place, a few rows at a time: y = Y Q, z = (M Y) Q
         for v in qm.iter_mut() { *v = -*v; }
         let mut t = vec![0.0; SLICE * q];
         for r in (0..nr).step_by(SLICE) {
             let m = SLICE.min(nr - r); let at = r * q..(r + m) * q; let t = &mut t[..m * q];
-            t.fill(0.0); sub_ax_many(t, &y[at.clone()], m, q, &qm, q); y[at.clone()].copy_from_slice(t);
-            let zr = &mut st.z[at.clone()]; zr.fill(0.0); sub_ax_many(zr, &w[at], m, q, &qm, q);
+            for a in [&mut y, &mut z] { t.fill(0.0); sub_ax_many(t, &a[at.clone()], m, q, &qm, q); a[at.clone()].copy_from_slice(t); }
         }
-        st.y = y; st.w = w;
+        st.y = y; st.z = z;
         st.mu = ord.iter().map(|&o| if live(wv[o]) { 1.0 / wv[o] } else { 1e300 }).collect(); st.it += 1;
         if let Some(last) = &st.last {
             let mut worst = 0f64;

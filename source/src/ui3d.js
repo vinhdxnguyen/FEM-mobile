@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   if (typeof document === 'undefined' || typeof FEM3 === 'undefined') return;
-  var PI = Math.PI, KEY = 'femmobile3d.v1', NMODES = 20, GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, INS = 0x4000, CEPS = 1e-4;
+  var PI = Math.PI, KEY = 'femmobile3d.v1', GEO = FEM3.GEO, MAXPIX = 760000, AZ0 = -0.62, EL0 = 0.44, INS = 0x4000, CEPS = 1e-4;
   function $(id) { return document.getElementById(id); }
   function each(sel, fn) { Array.prototype.forEach.call(document.querySelectorAll(sel), fn); }
   function trim(v, d) { return (+v.toFixed(d)).toString(); }
@@ -55,7 +55,7 @@
   function water0() { return { on: false, how: 'draft', draft: DRAFT0, ballast: 14500, top: TOPSIDE, rho: 1025, wave: false, H: 6, T: 10, h: 200, dir: 0, phase: 0, CD: 1, CM: 2 }; }
   var WLIM = { draft: [1, 34.9], ballast: [0, 1e6], top: [0, 1e5], rho: [900, 1100], H: [0.01, 40], T: [1, 40], h: [5, 5000], dir: [-360, 360], phase: [-360, 360], CD: [0, 5], CM: [0, 5] };
   function defaults() {
-    var s = { v: 1, open: false, opts: opts0(), supports: [], loads: [], dloads: [], floads: [], gravity: false, water: water0(), az: AZ0, el: EL0, mesh: false, unitU: 'mm', unitS: 'MPa', clip: { on: false, axis: 1, pos: 0, sgn: 1 } };
+    var s = { v: 1, open: false, opts: opts0(), supports: [], loads: [], dloads: [], floads: [], gravity: false, water: water0(), az: AZ0, el: EL0, mesh: false, unitU: 'mm', unitS: 'MPa', nm: FEMCount.START['3d'], clip: { on: false, axis: 1, pos: 0, sgn: 1 } };
     setCase(s, 'thrust'); return s;
   }
   function setCase(s, id) {
@@ -125,7 +125,7 @@
       if (Array.isArray(d.floads)) S.floads = d.floads.filter(function (q) { return q && typeof q.f === 'string' && isFinite(+q.val) && +q.val > 0 && +q.val <= 1e6 && (q.d === undefined || vecOk(q.d)); }).map(function (q) { var o = { f: q.f, val: +q.val }; if (q.d !== undefined) o.d = [+q.d[0], +q.d[1], +q.d[2]]; return o; });
       S.water = water0();
       if (d.water && typeof d.water === 'object') { var wq = d.water; S.water.on = wq.on === true; S.water.wave = wq.wave === true; S.water.how = wq.how === 'ballast' ? 'ballast' : 'draft'; Object.keys(WLIM).forEach(function (k) { S.water[k] = num(wq[k], WLIM[k][0], WLIM[k][1], S.water[k]); }); }
-      S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS);
+      S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS); S.nm = FEMCount.clean(d.nm, '3d');
       S.gravity = !!d.gravity; S.open = !!d.open; S.mesh = !!d.mesh; S.az = num(d.az, -1e3, 1e3, S.az); S.el = num(d.el, -1.5, 1.5, S.el);
       cam.az = S.az; cam.el = S.el;
     } catch (e) { /* start fresh */ }
@@ -595,10 +595,10 @@
   }
   function runModes() {
     if (busy) return;
-    busy = true; toast('Working out the vibration modes...', '', 20000);
+    busy = true; toast('Working out the vibration modes...', '', 20000); var want;
     function fault(err) { busy = false; if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); }
     setTimeout(function () {
-      var Mf, model, from = [], M0 = M;
+      var Mf, model, from = [], M0 = M; want = S.nm;   // the number as it is when the run starts
       try {
         /* the same hull with finer struts; every node on screen is one of its nodes, and the shapes are read off at those */
         var nS0 = 0; M.members.forEach(function (m) { if (m.type === 'strut') nS0 = m.elems.length; });
@@ -626,20 +626,21 @@
         catch (err) { fault(err); return; }
         busy = false;
         if (!r.ok) { toast(r.msg, 'warn', 6000); return; }
-        var list = r.modes.filter(function (q) { return !q.rigid; }).slice(0, NMODES);
-        if (!list.length) { toast('No vibration mode was found.', 'warn'); return; }
-        list.forEach(function (q) {
+        var all = r.modes.filter(function (q) { return !q.rigid; }), keep = ui.modes;   // with modes of this hull in hand already, the one on show stays on show
+        if (!all.length) { toast('No vibration mode was found.', 'warn'); return; }
+        all.forEach(function (q) {
           q.local = strutShare(q.shape) > 0.5;
           /* the largest movement anywhere on the hull surface, for the shape at unit modal mass: what the color scale runs up to */
           q.peak = q.peak * q.skinMax; q.mm = q.peak > 0 ? 1 / (q.peak * q.peak) : 0;
         });
-        ui.modes = { list: list, mass: r.mass, size: modelSize(), nRigid: r.modes.length - list.length }; ui.modeIx = 0; ui.amp = 1;
-        hideToast(); if (ui.on) setMode('modes');
+        ui.modes = { all: all, want: want, list: all.slice(0, want), mass: r.mass, size: modelSize(), nRigid: r.modes.length - all.length };
+        if (keep) ui.modeIx = Math.min(ui.modeIx, ui.modes.list.length - 1); else { ui.modeIx = 0; ui.amp = 1; }
+        hideToast(); if (ui.on) setMode('modes'); if (ui.on && !$('details3').hidden) modeDetails();
       }
-      function here() { var r; try { r = FEM3.modes(model, NMODES + 6); } catch (err) { fault(err); return; } after(r); }   // the six free-body motions come first
+      function here() { var r; try { r = FEM3.modes(model, want + 6); } catch (err) { fault(err); return; } after(r); }   // the six free-body motions come first
       /* on the second thread where this browser has one (bg.js), so the screen stays alive; else here, as before */
       var job = typeof FEMBG !== 'undefined' && FEMBG && FEMBG.can() ? FEMBG.run(function () {
-        return { m: { kind: 'call', lib: 'FEM3', fn: 'modes', args: [model, NMODES + 6], pick: ['ok', 'error', 'msg', 'modes', 'mass', 'iterations', 'nFree'] } };
+        return { m: { kind: 'call', lib: 'FEM3', fn: 'modes', args: [model, want + 6], pick: ['ok', 'error', 'msg', 'modes', 'mass', 'iterations', 'nFree'] } };
       }, function (err, r) {
         if (bgJob !== job) return;   // stopped, or the floater changed
         bgJob = null;
@@ -650,6 +651,18 @@
       }) : null;
       if (job) bgJob = job; else here();
     }, 30);
+  }
+  /* The Modes button: the modes in hand, or a new run when there are none or fewer than the number that is set. */
+  function showModes() {
+    if (busy) return;
+    if (!FEMCount.enough(ui.modes, S.nm)) { runModes(); return; }
+    ui.modes.list = ui.modes.all.slice(0, S.nm); ui.modeIx = Math.min(ui.modeIx, ui.modes.list.length - 1); setMode('modes');
+  }
+  /* Another number of modes. A run under way was for the old number, so it gives way to one for the new. */
+  function setCount(n) {
+    var run = !!bgJob;
+    S.nm = n; save(); stopModes(); sync();
+    if (run || ui.mode === 'modes') showModes();
   }
   function setModeShape() {
     var md = ui.modes.list[ui.modeIx], i, mx = 0;
@@ -983,7 +996,7 @@
   function sync() {
     if (ui.rg) ui.rg.sync();
     each('#tools3 button[data-m3]', function (b) { b.classList.toggle('on', b.getAttribute('data-m3') === ui.mode); });
-    $('b3Modes').classList.toggle('on', ui.mode === 'modes');
+    $('b3Modes').classList.toggle('on', ui.mode === 'modes'); FEMCount.show('3d', S.nm);
     ['View', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('o3' + n).hidden = n.toLowerCase() !== ui.mode; });
     each('[data-f3]', function (b) { b.classList.toggle('on', b.getAttribute('data-f3') === ui.sel3.on); });
     each('[data-w3]', function (b) { b.classList.toggle('on', b.getAttribute('data-w3') === ui.sel3.way); });
@@ -1163,7 +1176,7 @@
   }
   function fPk(v) { var a = Math.abs(v); if (!isFinite(v)) return '\u2013'; return a >= 1e-4 && a < 1e4 ? String(+v.toPrecision(3)) : v.toExponential(2); }   // three figures
   function modeDetails() {
-    var h = '<p>Vibration modes of the hull structure alone, free in the air. Tap a row to watch that mode.</p><table class="modes m3"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th><th>Moves</th></tr>';
+    var h = '<p>Vibration modes of the hull structure alone, free in the air. Tap a row to watch that mode. ' + FEMCount.WHERE + '</p><table class="modes m3"><tr><th>Mode</th><th>Frequency Hz</th><th>Period s</th><th>Peak 1/&radic;kg</th><th>Modal mass</th><th>Moves</th></tr>';
     ui.modes.list.forEach(function (q, i) { h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mi3="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td><td>' + f3(1 / q.f) + '</td><td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mm / ui.modes.mass) + ' %</td><td>' + (q.local ? 'Struts' : 'Hull') + '</td></tr>'; });
     h += '</table><p><b>Peak</b> is the largest movement anywhere on the hull surface once the mode shape is scaled to unit modal mass (&phi;&#7488;M&phi; = 1, where M also holds the turning inertia of the members), the scaling FE programs usually report. The color scale runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the mass of the hull structure. A mode has no size of its own, so neither value is a deflection.</p>';
     h += '<p>The six free-body motions come first and are left out. Modes with the same frequency come in pairs because the hull has three equal arms; any mix of such a pair is a mode too, so the peak and modal mass of a pair can differ from another program\u2019s. In a mode marked Struts, the thin struts swing on their own and the rest of the hull hardly moves; those frequencies depend on the strut wall in the model settings.' + (S.opts.strut === 'bar' ? ' Struts that are bars have no bending of their own, so there are no such modes now.' : '') + '</p>';
@@ -1222,7 +1235,7 @@
       '<div id="o3Result" class="orow" hidden><select id="res3Field" class="rfield" aria-label="Result to show">' + fieldOptions() + '</select><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="rg3RangeBtn" class="chip" hidden>Range</button><button id="b3Details" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' + FEMRange.rowHtml('rg3') +
       '<div id="o3Modes" class="orow" hidden><div class="stepper"><button id="b3ModePrev" aria-label="Previous mode">&#8249;</button><span id="res3Mode" class="w3"></span><button id="b3ModeNext" aria-label="Next mode">&#8250;</button></div>' +
-      '<span class="hint" id="res3Where"></span><div class="stepper"><button id="b3AmpDown" aria-label="Smaller swing">&#8722;</button><span id="res3Amp"></span><button id="b3AmpUp" aria-label="Larger swing">+</button></div><button id="b3ModeList" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' +
+      '<span class="hint" id="res3Where"></span><div class="stepper"><button id="b3AmpDown" aria-label="Smaller swing">&#8722;</button><span id="res3Amp"></span><button id="b3AmpUp" aria-label="Larger swing">+</button></div><button id="b3ModeList" class="chip">Details</button>' + FEMCount.row('3d') + '<button class="chip" data-par>Parameters</button></div>' +
       '</section><nav id="tools3">' +
       '<button data-m3="view">' + ICON.view + '<span>View</span></button><button data-m3="select">' + ICON.select + '<span>Select</span></button><button data-m3="support">' + ICON.support + '<span>Support</span></button><button data-m3="load">' + ICON.load + '<span>Load</span></button>' +
       '<button data-m3="erase">' + ICON.erase + '<span>Erase</span></button><button id="b3Solve">' + ICON.solve + '<span>Solve</span></button><button id="b3Modes">' + ICON.modes + '<span>Modes</span></button></nav>');
@@ -1258,7 +1271,7 @@
       '<h3>How it is worked out</h3><p>The draft sets the waterline. With Set the draft, the ballast is what makes the weight equal the buoyancy; with Set the ballast, the waterline is found so that they are equal. The wave is a linear (Airy) wave with ω&sup2; = g k tanh(k h). On the columns and pontoons its pressure is ρ g a cosh(k(z + h)) / cosh(k h) cos θ, added over the wetted surface up to the still waterline. On the struts the force per metre is ρ CM A u&#775; + &frac12; ρ CD D |u| u across the strut, from the water speed u and acceleration u&#775; there. It is a snapshot at one moment of the wave, with the loads held still.</p>' +
       '<p>With no supports, nothing holds the floater, so the loads that do not balance speed up the whole floater, and that acceleration times the mass of each part is added back as a load (inertia relief). Details lists that acceleration. With supports, they take the out-of-balance part instead.</p>' +
       '<p>It leaves out how the hull changes the wave (diffraction and radiation), drag on the columns and pontoons, the wave above the still waterline, the mooring, and the motions of the floater in waves. Take the wave loads as a first look, not a design load.</p>' +
-      '<h3>Members and what is inside them</h3>' +
+      FEMCount.field('3d') + '<h3>Members and what is inside them</h3>' +
       '<div class="seg g3" role="group" aria-label="Which members the values below are for">' + GROUPS.map(function (q) { return '<button data-g3="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<label class="field" id="f3Strut"><span class="name3">Struts work as</span><select id="sel3Strut"><option value="beam">Beams</option><option value="bar">Bars</option><option value="off">Left out</option></select></label>' +
       '<label class="field"><span class="name3">Wall thickness' + A + '</span><input id="in3T" type="number" inputmode="decimal" step="any" min="0"><span class="u">mm</span></label>' +
@@ -1294,7 +1307,7 @@
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) add(exRow, '<button class="btn" id="b3Ex">' + NAME3 + '</button>', exRow.firstChild);   // first among the beams
     var how2 = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
-    if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode.</li></ol></div>', how2.nextSibling);
+    if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode; pick how many beside it or in Parameters, up to 30.</li></ol></div>', how2.nextSibling);
     /* picked from a menu, the floater asks next for the case to start with: one of the ready-made ones, or none */
     cv = $('cv3'); rctx = cv.getContext('2d'); ov = $('ov3'); ctx = ov.getContext('2d');
   }
@@ -1340,7 +1353,8 @@
     each('[data-x3]', function (b) { b.addEventListener('click', closeSheets); });
     each('#tools3 button[data-m3]', function (b) { b.addEventListener('click', function () { setMode(b.getAttribute('data-m3')); }); });
     $('b3Solve').addEventListener('click', solve);
-    $('b3Modes').addEventListener('click', function () { blurLoad(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
+    $('b3Modes').addEventListener('click', function () { blurLoad(); showModes(); });
+    FEMCount.bind('3d', setCount);
     $('t3Mesh').addEventListener('click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
     each('[data-s3]', function (b) { b.addEventListener('click', function () { ui.sup = b.getAttribute('data-s3'); sync(); }); });
     each('[data-f3]', function (b) { b.addEventListener('click', function () { ui.sel3.on = b.getAttribute('data-f3'); hideToast(); sync(); draw(); }); });

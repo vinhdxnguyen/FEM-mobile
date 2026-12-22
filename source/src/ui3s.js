@@ -28,8 +28,8 @@
   var KEY = 'femmobile3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
-  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, ov: 2, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
-  var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', nm: FEMCount.START.s, open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, ov: 2, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
+  var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
   /* the surface of the parts that are not elements (beams as tubes or boxes, links and springs as sticks, masses as blocks):
@@ -80,7 +80,7 @@
       var d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (!d || d.v !== 1) return;
       if (FEMSX.LIST.some(function (x) { return x.id === d.id; })) S.id = d.id;
       S.level = num(d.level, 0, 2, 1) | 0; S.mesh = d.mesh !== false; S.field = fieldOf(d.field === 's' ? 'vm' : d.field).id; S.face = d.face === -1 || d.face === 0 ? d.face : 1; S.open = !!d.open;
-      S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS);
+      S.unitU = FEMRange.unitOk('u', d.unitU); S.unitS = FEMRange.unitOk('s', d.unitS); S.nm = FEMCount.clean(d.nm, 's');
       S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
       if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
       if (d.opt && typeof d.opt === 'object' && !Array.isArray(d.opt)) S.opt = d.opt;
@@ -993,18 +993,18 @@
     sync(); draw(); resizeSoon();
   }
   function modesDone(r, from) {
-    var list = r.modes.filter(function (q) { return !q.rigid; }), nRigid = r.modes.length - list.length;
-    if (!list.length) { toast('No vibration mode was found.', 'warn'); return false; }
-    if (asked > 0 && list.length > asked) list = list.slice(0, asked);   // a body on springs was asked for six more, and none of them was a free movement
-    ui.modes = { list: list, mass: r.mass, nRigid: nRigid, worked: r.modes.length, refs: r.refs, converged: r.converged, n: r.n }; ui.modeIx = 0; ui.amp = 1; ui.play = true;
+    var all = r.modes.filter(function (q) { return !q.rigid; }), keep = ui.modes;   // with modes of this model in hand already, the one on show stays on show
+    if (!all.length) { toast('No vibration mode was found.', 'warn'); return false; }
+    ui.modes = { all: all, want: asked, list: all.slice(0, asked), mass: r.mass, nRigid: r.modes.length - all.length, worked: r.modes.length, refs: r.refs, converged: r.converged, n: r.n };
+    if (keep) ui.modeIx = Math.min(ui.modeIx, ui.modes.list.length - 1); else { ui.modeIx = 0; ui.amp = 1; ui.play = true; }
     /* show them at once, unless the user has gone on to something else in the meantime */
     if (ui.on && (from === undefined || (ui.mode === from && $('backdrop').hidden))) { hideToast(); setMode('modes'); }
-    else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); } else if (!undoCfg) toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
+    else if (ui.on) { if (ui.mode === 'modes') { setModeShape(); sync(); draw(); if (!$('detailsS').hidden) modeDetails(); } else if (!undoCfg) toast('The vibration modes are ready. Press Modes to see them.', '', 6000); }
     return true;
   }
-  /* how many modes to ask for: a body that is not held at all has six that are no vibration */
+  /* how many modes to ask the core for: the number that is set, and the ways the model can still move without bending, which come first at 0 Hz */
   var asked = 0;
-  function askFor(want) { asked = want || ui.want; return asked + (Object.keys(CFG.sup).length || EX.hold.length ? 0 : 6); }
+  function askFor(want) { asked = want || S.nm; return asked + FEMS.freeMotions(EX.model, FEMSX.conditions(EX, CFG, true).fix); }
   function modesNow(want) {
     var r;
     try { r = FEMSX.runModes(EX, CFG, askFor(want)); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
@@ -1015,7 +1015,7 @@
   function runModes(want) {
     blurVal(); if (busy) return;
     timeOff();
-    if (want) ui.want = want;
+    if (want) S.nm = FEMCount.clean(want, 's');
     busy = true; busyKind = 'modes'; var my = ++jobNo, job = null, from = ui.mode, head = 'Working out the vibration modes...';
     function fail(msg) { busy = false; busyKind = ''; toast(msg, 'warn', 6000); }
     function here() { toast(head, '', 120000); setTimeout(step, 30); }   // on the screen's own thread, in short steps
@@ -1042,6 +1042,18 @@
     }, function (p) { if (my === jobNo && prog) prog(p); });
     if (!bj) { here(); return; }
     bgJob = bj; prog = watch(head);
+  }
+  /* The Modes button: the modes in hand, or a new run when there are none or fewer than the number that is set. */
+  function showModes() {
+    if (busy) return;
+    if (!FEMCount.enough(ui.modes, S.nm)) { runModes(); return; }
+    ui.modes.list = ui.modes.all.slice(0, S.nm); ui.modeIx = Math.min(ui.modeIx, ui.modes.list.length - 1); setMode('modes');
+  }
+  /* Another number of modes. A run under way was for the old number, so it gives way to one for the new. */
+  function setCount(n) {
+    var run = busy && busyKind === 'modes';
+    S.nm = n; save(); if (run) cancelJob(); sync();
+    if (run || ui.mode === 'modes') showModes();
   }
   function setModeShape() {
     var md = ui.modes.list[ui.modeIx], sh = md.shape, i, k;
@@ -1375,7 +1387,7 @@
     if (!EX) return;
     disarmS(); $('bSNoGrav').hidden = !CFG.g;
     each('#toolsS button[data-ms]', function (b) { b.classList.toggle('on', b.getAttribute('data-ms') === ui.mode); });
-    $('bSModes').classList.toggle('on', ui.mode === 'modes');
+    $('bSModes').classList.toggle('on', ui.mode === 'modes'); FEMCount.show('s', S.nm);
     ['View', 'Select', 'Support', 'Load', 'Erase', 'Result', 'Modes'].forEach(function (n) { $('oS' + n).hidden = n.toLowerCase() !== ui.mode; });
     var hot = !!(ui.result && ui.result.heat); if (hot) $('oSResult').hidden = true;   // temperatures have a row of their own (uiheat.js)
     each('[data-sew]', function (b) { b.classList.toggle('on', b.getAttribute('data-sew') === ui.rm.way); });
@@ -1677,14 +1689,14 @@
   }
   function modeDetails() {
     var m = ui.modes, h = '', refs = m.refs;
-    h += '<p>' + (m.list.length) + ' vibration modes with the supports as they are set. The loads play no part.' + (m.nRigid ? ' ' + m.nRigid + (m.nRigid === 1 ? ' more way to move without bending was left out' : ' more ways to move without bending were left out') + ', because the model is not fully held.' : '') + (EX.regions.some(function (q) { return CFG.sup[q.name] === 'sym'; }) ? ' A side held as a symmetry plane lets through only the modes that mirror across it, so the whole structure has more modes than this list.' : '') + (m.converged ? '' : ' The last modes had not fully settled when the work limit was reached, so treat them as rough.') + '</p>';
+    h += '<p>' + (m.list.length) + ' vibration modes with the supports as they are set. The loads play no part. ' + FEMCount.WHERE + (m.nRigid ? ' ' + m.nRigid + (m.nRigid === 1 ? ' more way to move without bending was left out' : ' more ways to move without bending were left out') + ', because the model is not fully held.' : '') + (EX.regions.some(function (q) { return CFG.sup[q.name] === 'sym'; }) ? ' A side held as a symmetry plane lets through only the modes that mirror across it, so the whole structure has more modes than this list.' : '') + (m.converged ? '' : ' The last modes had not fully settled when the work limit was reached, so treat them as rough.') + '</p>';
     h += '<table><tr><th>Mode</th><th>Frequency Hz</th>' + (refs ? '<th>Theory Hz</th><th>Diff.</th>' : '') + '<th>Peak 1/&radic;kg</th><th>Modal mass</th></tr>';
     m.list.forEach(function (q, i) {
       var d = refs && refs[i] ? (q.f - refs[i]) / refs[i] : 0;
       h += '<tr class="pick' + (i === ui.modeIx ? ' cur' : '') + '" data-mode="' + i + '"><td>' + (i + 1) + '</td><td>' + f3(q.f) + '</td>' + (refs ? '<td>' + (refs[i] ? f3(refs[i]) : '') + '</td><td>' + (refs[i] ? (d >= 0 ? '+' : '&minus;') + Math.abs(d * 100).toFixed(1) + '%' : '') + '</td>' : '') + '<td>' + fPk(q.peak) + '</td><td>' + fPk(100 * q.mgen / m.mass) + ' %</td></tr>';
     });
     h += '</table><p><b>Peak</b> is the largest movement of the mode shape once it is scaled to unit modal mass (&phi;&#7488;M&phi; = 1), the scaling FE programs usually report. The color bar runs from 0 to this value. <b>Modal mass</b> is 1/peak&sup2;, the mass that moves with the shape when its largest movement is 1, given as a share of the total mass. A mode has no size of its own, so neither value is a deflection.</p><p>Tap a row to see that mode. Total mass ' + grp(m.mass) + ' kg, from the density and the ' + (SHELL ? 'thickness' : 'volume') + '. The modes are dry: water in or around the structure is not counted, and it would lower the frequencies.</p>';
-    if (m.list.length < 20) h += '<button class="btn" id="bSMore">Work out 20 modes</button>';
+    h += '<p>The higher the mode, the shorter the waves it bends in and the finer the mesh it needs. Compare the last ones with those of the Fine mesh.</p>';
     $('detSTitle').textContent = 'Vibration modes'; $('detSBody').innerHTML = h + LIMITS;
   }
 
@@ -1743,7 +1755,7 @@
       '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="bSReplay" class="chip">Replay</button><button id="rgSRangeBtn" class="chip" hidden>Range</button><button id="bSDetails" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' + FEMRange.rowHtml('rgS') +
       '<div id="oSModes" class="orow" hidden><div class="stepper"><button id="bSModePrev" aria-label="Previous mode">&#8249;</button><span id="resSMode" class="wS"></span><button id="bSModeNext" aria-label="Next mode">&#8250;</button></div>' +
-      '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' +
+      '<div class="stepper"><button id="bSAmpDown" aria-label="Smaller swing">&#8722;</button><span id="resSAmp"></span><button id="bSAmpUp" aria-label="Larger swing">+</button></div><button id="bSPlay" class="chip">Pause</button><button id="bSModeList" class="chip">Details</button>' + FEMCount.row('s') + '<button class="chip" data-par>Parameters</button></div>' +
       '</section><nav id="toolsS">' +
       '<button data-ms="view">' + ICON.view + '<span>View</span></button><button data-ms="select">' + ICON.select + '<span>Select</span></button><button data-ms="support">' + ICON.support + '<span>Support</span></button><button data-ms="load">' + ICON.load + '<span>Load</span></button><button data-ms="erase">' + ICON.erase + '<span>Erase</span></button>' +
       '<button id="bSSolve">' + ICON.solve + '<span>Solve</span></button><button id="bSModes">' + ICON.modes + '<span>Modes</span></button></nav>');
@@ -1752,7 +1764,7 @@
       '<h3 id="exSName"></h3><p id="exSSub"></p>' +
       '<div id="partsS" hidden></div>' +
       '<div id="waterS" hidden><h3>Water</h3><label class="field"><span>Draft, keel to waterline</span><input id="inSDraft" type="number" inputmode="decimal" step="any"><span class="u">m</span></label><p id="waterSLine"></p></div>' +
-      '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' +
+      '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' + FEMCount.field('s') +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
@@ -1764,7 +1776,7 @@
       add(exRow.parentNode, h + '</div>', exRow.nextSibling);
       var how = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
       if (how) add(how.parentNode, '<div data-how="s" hidden>' +       '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only. Each support shows its usual symbol: a hatched wall for fixed, a triangle for pinned, a triangle on wheels for a roller that holds one way, two rails for a guide that leaves one way free.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
-      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' + '</div>', how.nextSibling);
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30: a floating model needs more, because its first six are the slow drifts and tilts of the whole body.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' + '</div>', how.nextSibling);
     }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
@@ -1773,7 +1785,7 @@
     if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     if (id !== S.id) S.level = 1;   // every example opens at the Normal mesh
-    S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view'; ui.want = 10;
+    S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view';
     ui.dropped = 0; clearSel(); remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
   }
@@ -1831,7 +1843,8 @@
     each('#toolsS button[data-ms]', function (b) { b.addEventListener('click', function () { blurVal(); setMode(b.getAttribute('data-ms')); }); });
     on('bSSolve', 'click', solve);
     on('bSHeat', 'click', function () { blurVal(); if (FEMS.hasParts(EX.model)) { toast(FEMS.MSG.lines, 'warn', 6000); return; } setMode('heat'); });
-    on('bSModes', 'click', function () { blurVal(); if (busy) return; if (ui.modes) setMode('modes'); else runModes(); });
+    on('bSModes', 'click', function () { blurVal(); showModes(); });
+    FEMCount.bind('s', setCount);
     on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
     /* the section plane */
     function clipped(now) { setClip(); save(); sync(); if (now) drawNow(); else draw(); }
@@ -1967,7 +1980,6 @@
     on('detSBody', 'click', function (e) {
       var t = e.target.closest ? e.target.closest('[data-mode]') : null;
       if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
-      if (e.target.id === 'bSMore') { closeSheets(); runModes(20); }   // the list in hand stays until the longer one is ready
     });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
     on('partsS', 'click', function (e) { var b = e.target.closest && e.target.closest('[data-po]'); if (b) { var q = b.getAttribute('data-po').split(':'); setOption(q[0], q[1]); } });

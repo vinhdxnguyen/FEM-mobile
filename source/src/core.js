@@ -921,7 +921,7 @@ var FEM = (function () {
      A large sketch gets fewer modes than were asked for (dropped says how many): the count is first cut to what the rounds allowed can settle,
      and a mode that has still not settled at the end is left out with all above it, down to MIN_KEEP.
      A sketch too large for that on the finer mesh is solved on the coarser one for MIN_KEEP modes (coarse is then true). */
-  var MODE_DIV = 48, MODE_DIV_COARSE = 32, MIN_KEEP = 6, NEED = 14, STEPS = [16, 12, 10, 8, 6];
+  var MODE_DIV = 48, MODE_DIV_COARSE = 32, MIN_KEEP = 6, NEED = 14;
   function modes(model, want, div) {
     if (div > 1) return modesAt(model, want, div, 0);
     var r = modesAt(model, want, MODE_DIV, NEED);
@@ -958,7 +958,7 @@ var FEM = (function () {
     function width(w) { return Math.min(neq - nrig, Math.max(2 * w, w + 8)); }
     function rounds(w) { var qq = width(w); return Math.floor(1e9 / (qq * neq * (6 * W + 4 * nrig + 3 * qq))); }
     if (need) {
-      for (i = 0; i < STEPS.length && rounds(want) < need; i++) if (STEPS[i] < want) want = STEPS[i];
+      while (want > MIN_KEEP && rounds(want) < need + Math.max(0, 0.6 * (want - 20))) want--;   // a long list takes a few rounds more to settle
       if (rounds(want) < need) return heavy(fail('toobig'), asked, 'size');
     }
     var q = width(want), CAP = Math.max(2, Math.min(300, rounds(want)));

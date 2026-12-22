@@ -109,6 +109,35 @@ var FEMS = (function () {
     for (n = 0; n < on.length; n++) if (!on[n]) for (k = 3; k < 6; k++) if (!free[6 * n + k]) out[6 * n + k] = 1;
     return out;
   }
+  /* How many ways a model can still move as one rigid body with the unknowns marked in `fix` held: 6 when nothing holds it, 0 when it is
+     held, or stands on enough springs to the ground. Every such way is a mode at 0 Hz, before the first vibration. A support on a node that
+     nothing is joined to holds nothing, and neither does a held turn of a node that nothing stiffens. */
+  function freeMotions(model, fix) {
+    var D = dims(model), X = model.X, nd = D.nd, on = new Uint8Array(D.nn), tn = nd === 6 ? turning(model) : on, G = new Float64Array(36), c = [0, 0, 0], L = 0, m = 0, i, j, k, a, free = 6;
+    for (i = 0; i < model.conn.length; i++) on[model.conn[i]] = 1;
+    for (i = 0; i < 8 * nSolids(model); i++) on[model.solids.conn[i]] = 1;
+    for (i = 0; i < nLines(model); i++) { on[model.lines[i].a] = 1; on[model.lines[i].b] = 1; }
+    for (i = 0; i < D.nn; i++) if (on[i]) { m++; for (k = 0; k < 3; k++) c[k] += X[3 * i + k]; }
+    for (k = 0; k < 3; k++) c[k] /= m || 1;
+    for (i = 0; i < D.nn; i++) if (on[i]) L = Math.max(L, Math.hypot(X[3 * i] - c[0], X[3 * i + 1] - c[1], X[3 * i + 2] - c[2]));
+    /* what the held unknown d of node n sees of the six motions: three moves, and three turns about the middle, measured at the far end */
+    function hold(n, d) {
+      var r = [0, 0, 0, 0, 0, 0], p = (d + 1) % 3, q = (d + 2) % 3;
+      if (d > 2) { if (!tn[n]) return; r[d] = 1; } else { r[d] = 1; r[3 + p] = (X[3 * n + q] - c[q]) / (L || 1); r[3 + q] = -(X[3 * n + p] - c[p]) / (L || 1); }
+      for (var u = 0; u < 6; u++) for (var v = 0; v < 6; v++) G[6 * u + v] += r[u] * r[v];
+    }
+    for (i = 0; i < D.nn; i++) if (on[i]) for (k = 0; k < nd; k++) if (fix[i * nd + k]) hold(i, k);
+    for (i = 0; i < nPoints(model); i++) { var pt = model.points[i], ks = on[pt.n] ? pointSpring(pt, nd) : null; if (ks) for (k = 0; k < nd; k++) if (ks[k] > 0) hold(pt.n, k); }
+    /* the rank of G, taking the largest left on the diagonal each time */
+    var top = 0; for (k = 0; k < 6; k++) top = Math.max(top, G[7 * k]);
+    for (j = 0; j < 6 && top > 0; j++) {
+      a = 0; for (k = 1; k < 6; k++) if (G[7 * k] > G[7 * a]) a = k;
+      var g = G[7 * a]; if (!(g > 1e-9 * top)) break;
+      free--; var row = G.slice(6 * a, 6 * a + 6);
+      for (i = 0; i < 6; i++) for (k = 0; k < 6; k++) G[6 * i + k] -= row[i] * row[k] / g;
+    }
+    return free;
+  }
   function elemX(model, e, nen) {
     var X = new Float64Array(3 * nen), c = model.conn, P = model.X, row = dims(model).nen;   // a shell of a joined model sits on the first four of its row of eight
     for (var i = 0; i < nen; i++) { var n = c[e * row + i]; X[3 * i] = P[3 * n]; X[3 * i + 1] = P[3 * n + 1]; X[3 * i + 2] = P[3 * n + 2]; }
@@ -821,7 +850,7 @@ var FEMS = (function () {
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
     shellAreas: shellAreas,
-    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();
