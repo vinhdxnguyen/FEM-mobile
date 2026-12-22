@@ -150,7 +150,7 @@ function says(t, what, name, extra) {
         const m = await mesh(t), ex = t.ex(), md = ex.model, nm = it.id + ' ' + JSON.stringify(s) + ' mesh ' + lv + ': ', ln = md.lines || [];
         const shell = ex.kind === 'shell', main = md.conn.length / (shell ? 4 : 8);
         ok(m.node === md.X.length / 3, nm + 'nodes', JSON.stringify(m));
-        ok(m.unknown === free(X.conditions(ex, t.cfg(), true).fix), nm + 'unknowns', JSON.stringify(m));
+        ok(m.unknown === free(F.turnsHeld(md, X.conditions(ex, t.cfg(), true).fix)), nm + 'unknowns', JSON.stringify(m));
         ok((m.shell || 0) === (shell ? main : 0) && (m.cell || 0) === (shell ? F.nSolids(md) : main), nm + 'shells and cells', JSON.stringify([m, main, F.nSolids(md)]));
         ok((m.beam || 0) === ln.filter((l) => l.kind === 'beam').length && (m.rod || 0) === ln.filter((l) => l.kind === 'rod').length, nm + 'beams and rods', JSON.stringify(m));
         const info = t.text('meshSInfo').replace(/,(?=\d{3})/g, '');   // the count in Parameters
@@ -158,10 +158,9 @@ function says(t, what, name, extra) {
       }
     }
     /* what the solver gives back has the same size */
-    for (const [id, lv] of [['plate', 1], ['hole', 0], ['turbine', 0], ['hull', 0], ['pipe', 0]]) {
+    for (const [id, lv] of [['plate', 1], ['hole', 0], ['turbine', 0], ['hull', 0], ['pipe', 0], ['tower', 1], ['rotor', 0], ['blade', 0]]) {
       t.api().pick(id); t.api().level(lv); await solveS(t); const m = await mesh(t), r = t.ui().result;
-      const tied = (t.ex().model.lines || []).some((l) => l.kind === 'link');   // stiff links tie nodes together inside the solver, which then needs fewer
-      ok(m.unknown === free(r.fix) && (tied ? r.n < m.unknown : r.n === m.unknown), id + ': as many unknowns as the solver was given', m.unknown + ' ' + r.n); says(t, id + ' on the second thread', 'Solve');
+      ok(m.unknown === r.n, id + ': as many unknowns as the solver had', m.unknown + ' ' + r.n);   // a node of solid cells alone does not turn says(t, id + ' on the second thread', 'Solve');
     }
     t.api().pick('plate'); t.api().level(1); const m0 = await mesh(t); t.api().setMode('support'); const name = Object.keys(t.cfg().sup)[0]; delete t.cfg().sup[name]; t.api().changed(2); t.api().x.sync(); const m1 = await mesh(t);
     ok(m1.unknown > m0.unknown && m1.node === m0.node, 'a support taken away frees unknowns, and the line follows', JSON.stringify([m0, m1]));

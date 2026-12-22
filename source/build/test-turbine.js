@@ -335,7 +335,7 @@ function modes(tw, lv, want) {
   let t = H.open({ hash: '#turbine', storage: { 'femmobile3s.v1': JSON.stringify({ v: 1, ov: 3, opt: { turbine: PLAIN } }) } }); await t.wait(10); t.frame();
   ok(t.ex().id === 'turbine' && t.ex().title === 'Wind turbine' && t.ex().opt.tower === 'beam' && t.ex().opt.floater === 'inside' && t.ex().level === 1 && t.errors.length === 0, 'the page opens on the turbine from its link, on the floater w/ internal, with the tower as beams', t.errors.join('|'));
   t.click('#bSParams'); await t.wait(10);
-  ok(/9,960 shell elements/.test(t.text('meshSInfo')) && /5,820 beams/.test(t.text('meshSInfo')) && /132 springs to the ground/.test(t.text('meshSInfo')) && /59,034 unknowns/.test(t.text('meshSInfo')), 'the mesh line counts the plates and stiffeners of the hull with the turbine', t.text('meshSInfo'));
+  ok(/9,960 shell elements/.test(t.text('meshSInfo')) && /5,820 beams/.test(t.text('meshSInfo')) && /132 springs to the ground/.test(t.text('meshSInfo')) && /58,482 unknowns/.test(t.text('meshSInfo')), 'the mesh line counts the plates and stiffeners of the hull with the turbine', t.text('meshSInfo'));
   ok(parts(t).querySelector('[data-po^="floater"].on').textContent === 'W/ internal' && t.doc.querySelectorAll('#matS [data-mat^="t"]').length === 7 && /thousand|14,5\d\d t/.test(t.text('waterSLine')) && !t.hidden('waterS'), 'Parts shows the floater, its three plate thicknesses can be typed, and Water sets its draft', t.text('waterSLine'));
   // solved on the page: the checks, the balance and the ballast in Details
   t.click('#modelS [data-xs]'); t.api().solve(); ok(await until(() => !!t.ui().result && !t.api().busy()), 'on the floater w/ internal it solves on the page', toast(t)); t.frame();

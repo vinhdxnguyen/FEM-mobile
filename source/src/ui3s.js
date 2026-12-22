@@ -341,7 +341,8 @@
       LV.push(q);
     });
   }
-  function unknowns() { var bc = FEMSX.conditions(EX, CFG, true), n = 0; for (var i = 0; i < bc.fix.length; i++) if (!bc.fix[i]) n++; return n; }
+  /* as many as the solver takes: a node of solid cells alone moves and does not turn */
+  function unknowns() { var fix = FEMS.turnsHeld(EX.model, FEMSX.conditions(EX, CFG, true).fix), n = 0; for (var i = 0; i < fix.length; i++) if (!fix[i]) n++; return n; }
   /* 1 a load changed, 2 a support or a value of the model changed: the result goes, and with 2 the vibration modes too */
   /* stop the work that is under way and take its message down. A change of load leaves the vibration modes running, which do not depend on it. */
   function cancelJob(keepModes) { if (!busy || (keepModes && busyKind === 'modes')) return; jobNo++; busy = false; busyKind = ''; endBg(true); FEMMeter.stop('stopped'); hideToast(); }

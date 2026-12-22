@@ -101,6 +101,9 @@ W.JOINTS.forEach((q) => { const f = W.flangeOf(Math.min(q[0], 129.57), q[1]); ok
   const c2 = X.defaults(ex); X.heatOf(ex, c2).bc = { Root: { k: 'T', v: 60 }, Tip: { k: 'T', v: 0 } }; const q = X.heatRun(ex, c2); ok(q.ok && Math.abs(q.lo) < 1e-9 && Math.abs(q.hi - 60) < 1e-9, 'heat runs from the root to the tip'); near(q.qin, q.qout, 1e-6, 'as much in as out');
 }
 
+// ---------- the number of unknowns that the screen shows is the solver's ----------
+for (const id of ['blade', 'tower', 'rotor', 'turbine', 'hull', 'beam']) { const ex = X.build(id, 0), c = X.defaults(ex), n = F.turnsHeld(ex.model, X.conditions(ex, c, true).fix).reduce((k, v) => k + (v ? 0 : 1), 0), r = X.run(ex, c); ok(r.ok && n === r.n, id + ': as many unknowns counted as solved', n + ' and ' + r.n); }
+
 // ---------- 5. the whole turbine, part by part ----------
 {
   let n = 0, worst = 0, most = 0; const bad = [];
