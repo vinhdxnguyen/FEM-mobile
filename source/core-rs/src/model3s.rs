@@ -37,13 +37,37 @@ pub struct Model3s {
 /// A part joined to one or two nodes of the mesh, given by its stiffness in the model's own axes:
 /// `k` is square over the unknowns of its nodes (nodes x unknowns per node), node after node.
 /// `m` is its mass in the same layout, or empty when it has none.
-pub struct Ext { pub nodes: Vec<u32>, pub k: Vec<f64>, pub m: Vec<f64> }
+pub struct Ext { pub nodes: Vec<u32>, pub k: Table, pub m: Table }
+/// Unknowns of a part at most: two nodes with six each.
+const PART: usize = 12;
+/// A symmetric table of a part, kept as one half: row after row from the diagonal on. A hull with a beam along every stiffener has
+/// tens of thousands of these, and whole they would take twice the room.
+pub struct Table { n: usize, v: Box<[f64]> }
+impl Table {
+    /// From the whole table, n rows of n; an empty one stays empty.
+    pub fn new(n: usize, whole: &[f64]) -> Table {
+        if whole.is_empty() { return Table { n, v: Box::new([]) }; }
+        assert!(n <= PART); let mut v = Vec::with_capacity(n * (n + 1) / 2); for a in 0..n { v.extend_from_slice(&whole[a * n + a..a * n + n]); }
+        Table { n, v: v.into_boxed_slice() }
+    }
+    pub fn is_empty(&self) -> bool { self.v.is_empty() }
+    pub fn some(&self) -> bool { self.v.iter().any(|&v| v != 0.0) }
+    pub fn at(&self, a: usize, b: usize) -> f64 { let (a, b) = if a <= b { (a, b) } else { (b, a) }; self.v[a * (2 * self.n - a + 1) / 2 + b - a] }
+    /// The whole table into the first n x n numbers of `out`.
+    pub fn whole<'a>(&self, out: &'a mut [f64; PART * PART]) -> &'a [f64] {
+        let n = self.n; let mut i = 0;
+        for a in 0..n { for b in a..n { let v = self.v[i]; i += 1; out[a * n + b] = v; out[b * n + a] = v; } }
+        &out[..n * n]
+    }
+}
 impl Ext {
+    /// A part from its whole tables; `m` empty when it has no mass.
+    pub fn new(nodes: Vec<u32>, nd: usize, k: &[f64], m: &[f64]) -> Ext { let n = nodes.len() * nd; Ext { nodes, k: Table::new(n, k), m: Table::new(n, m) } }
     /// The mass that moves when the part is shifted along x as a whole.
     pub fn mass(&self, nd: usize) -> f64 {
         if self.m.is_empty() { return 0.0; }
-        let nx = self.nodes.len() * nd; let mut t = 0.0;
-        for a in 0..self.nodes.len() { for b in 0..self.nodes.len() { t += self.m[a * nd * nx + b * nd]; } }
+        let mut t = 0.0;
+        for a in 0..self.nodes.len() { for b in 0..self.nodes.len() { t += self.m.at(a * nd, b * nd); } }
         t
     }
 }
@@ -147,9 +171,10 @@ impl Model3s {
             if mass.is_some() { for a in 0..24 { if fix[r[a / b] as usize * b + a % b] == 0 { tk += k[a * 25]; } } }
             if let Some(v) = keep.as_mut() { for a in 0..24 { v.extend_from_slice(&k[a * 24 + a..a * 24 + 24]); } }
         }
+        let mut whole = [0.0f64; PART * PART];
         for x in &self.ext {
-            let p = self.ext_blocks(x); sc.add(&p, &x.k, fix, &of); let nx = p.len() * b;
-            for a in 0..nx { if fix[p[a / b] as usize * b + a % b] == 0 { if x.m.is_empty() { light += x.k[a * (nx + 1)]; } else { tk += x.k[a * (nx + 1)]; } } }
+            let p = self.ext_blocks(x); sc.add(&p, x.k.whole(&mut whole), fix, &of);
+            for a in 0..p.len() * b { if fix[p[a / b] as usize * b + a % b] == 0 { if x.m.is_empty() { light += x.k.at(a, a); } else { tk += x.k.at(a, a); } } }
         }
         let mass = match mass { Some(m) => m, None => return (warp, 0.0) }; let sig = shift(tk, light); if sig == 0.0 { return (warp, sig); }
         let split = self.kind == 2; let place = sc.place.clone(); let later = |i: u32, j: u32| place[i as usize] >= place[j as usize];
@@ -165,18 +190,26 @@ impl Model3s {
                 let (p, q) = if later(i, j) { (i, j) } else { (j, i) }; sc.block(p, q, &m, b, fix, &of);
             }
         });
-        for x in &self.ext { if !x.m.is_empty() { let km: Vec<f64> = x.m.iter().map(|m| m * sig).collect(); sc.add(&self.ext_blocks(x), &km, fix, &of); } }
+        for x in &self.ext { if !x.m.is_empty() { x.m.whole(&mut whole); for v in whole.iter_mut() { *v *= sig; } sc.add(&self.ext_blocks(x), &whole, fix, &of); } }
         (warp, sig)
     }
     /// K U of the parts that are not elements, added to f; with `only`, in the held unknowns alone.
+    /// A part between two nodes gives forces for how they move against each other. A stiff link is thousands of times stiffer than what
+    /// it joins, and on a body that drifts on soft springs both its ends move far more than the link gives: the two large products would
+    /// cancel and take the digits of the small force with them. So the movement of the first node comes off both, exactly, and goes in
+    /// apart, against the sums of the table's columns for the two nodes, which are next to nothing.
     fn ext_forces(&self, u: &[f64], f: &mut [f64], only: Option<&[u8]>) {
-        let nd = self.nd();
+        let nd = self.nd(); let mut ue: Vec<f64> = Vec::new(); let mut whole = [0.0f64; PART * PART];
         for x in &self.ext {
-            let nx = x.nodes.len() * nd;
+            if let Some(fx) = only { if x.nodes.iter().all(|&n| fx[n as usize * nd..n as usize * nd + nd].iter().all(|&v| v == 0)) { continue; } }
+            let nx = x.nodes.len() * nd; let pair = x.nodes.len() == 2; let mut c = [0.0f64; 3]; let k = x.k.whole(&mut whole);
+            ue.clear(); for &n in &x.nodes { ue.extend_from_slice(&u[n as usize * nd..n as usize * nd + nd]); }
+            if pair { for d in 0..3 { c[d] = ue[d]; ue[d] = 0.0; ue[nd + d] -= c[d]; } }
             for a in 0..nx {
                 let qa = x.nodes[a / nd] as usize * nd + a % nd;
                 if let Some(fx) = only { if fx[qa] == 0 { continue; } }
-                let mut s = 0.0; for b in 0..nx { s += x.k[a * nx + b] * u[x.nodes[b / nd] as usize * nd + b % nd]; }
+                let row = &k[a * nx..a * nx + nx]; let mut s = 0.0; for (k, v) in row.iter().zip(&ue) { s += k * v; }
+                if pair { for d in 0..3 { s += (row[d] + row[nd + d]) * c[d]; } }
                 f[qa] += s;
             }
         }
@@ -222,7 +255,7 @@ impl Model3s {
                 let ia = num.eq[x.nodes[a / nd] as usize * nd + a % nd]; if ia < 0 { continue; } let ia = ia as usize; let base = num.ptr[ia] - num.first[ia];
                 for b in 0..nx {
                     let ib = num.eq[x.nodes[b / nd] as usize * nd + b % nd];
-                    if ib >= 0 && (ib as usize) <= ia { val[base + ib as usize] += x.k[a * nx + b] + if x.m.is_empty() { 0.0 } else { shift.unwrap_or(0.0) * x.m[a * nx + b] }; }
+                    if ib >= 0 && (ib as usize) <= ia { val[base + ib as usize] += x.k.at(a, b) + if x.m.is_empty() { 0.0 } else { shift.unwrap_or(0.0) * x.m.at(a, b) }; }
                 }
             }
         }
@@ -238,7 +271,8 @@ impl Model3s {
             a.add(&r[..n], &k);
             if let Some(v) = keep.as_mut() { for a in 0..24 { v.extend_from_slice(&k[a * 24 + a..a * 24 + 24]); } }
         }
-        for x in &self.ext { let p: Vec<u32> = self.ext_blocks(x).iter().map(|&v| place[v as usize]).collect(); a.add(&p, &x.k); }
+        let mut whole = [0.0f64; PART * PART];
+        for x in &self.ext { let p: Vec<u32> = self.ext_blocks(x).iter().map(|&v| place[v as usize]).collect(); a.add(&p, x.k.whole(&mut whole)); }
         if let Some((m, s)) = shift {   // no part has mass here, and no model is joined: those are always factored in full
             let (nd, bb) = (self.nd(), self.nd() * self.nd());
             m.each(|i, j, mt, mr| {
@@ -369,7 +403,7 @@ impl Model3s {
         let (mut held, mut loaded, mut any) = (0, false, false);
         for i in 0..nt { if f[i] != 0.0 { any = true; } if fix[i] != 0 { held += 1; } else if f[i] != 0.0 { loaded = true; } }
         // springs to the ground hold a model too: whether they hold it in every direction shows when it is factored
-        if held == 0 && !self.ext.iter().any(|x| x.nodes.len() == 1 && x.k.iter().any(|&v| v != 0.0)) { return Err((Fail::NoSupport, -1, 0.0)); }
+        if held == 0 && !self.ext.iter().any(|x| x.nodes.len() == 1 && x.k.some()) { return Err((Fail::NoSupport, -1, 0.0)); }
         if !loaded { return Err((if any { Fail::Held } else { Fail::NoLoad }, -1, 0.0)); }
         crate::amg::trace("solve");
         let g = self.graph();
@@ -472,12 +506,15 @@ impl Model3s {
                 if fix[i] != 0 { r[i] = fi[i] - f[i]; if r[i].abs() > scale { scale = r[i].abs(); } }
                 else { let d = (fi[i] - f[i]).abs(); if d > res { res = d; } if f[i].abs() > scale { scale = f[i].abs(); } }
             }
-            // a spring to the ground is a support too: what it carries sets the scale as the pull of a held unknown does
+            // a spring to the ground is a support too: what it carries sets the scale as the pull of a held unknown does. One support may
+            // be shared by many springs, as the water under a column by the wall round it, so what counts along an axis is all they carry
+            let mut carried = [0.0f64; 3];
             for x in &self.ext {
                 if x.nodes.len() != 1 || x.k.is_empty() { continue; }
                 let q = x.nodes[0] as usize * ndu;
-                for a in 0..ndu { let mut s = 0.0; for b in 0..ndu { s += x.k[a * ndu + b] * u[q + b]; } if s.abs() > scale { scale = s.abs(); } }
+                for a in 0..ndu { let mut s = 0.0; for b in 0..ndu { s += x.k.at(a, b) * u[q + b]; } if a < 3 { carried[a] += s.abs(); } else if s.abs() > scale { scale = s.abs(); } }
             }
+            for v in carried { if v > scale { scale = v; } }
             (res, if scale > 0.0 { res / scale } else { 0.0 })
         };
         let mut r = vec![0.0; nt];
@@ -522,24 +559,41 @@ impl Model3s {
         let order: Vec<u32> = match &sc { Some(f) if self.kind == 2 => f.perm.iter().filter(|&&v| v % 2 == 0).map(|&v| v / 2).collect(), Some(f) => f.perm.clone(), None => (0..nn as u32).collect() };
         let mass = self.mass_sym(&g, order); drop(g);
         // the mass on the diagonal of the free unknowns, and how many carry any: there are no more modes than those, and no more trial shapes may be used
-        let mut dm = mass.diagonal(); for x in &self.ext { if x.m.is_empty() { continue; } let nx = x.nodes.len() * nd; for a in 0..nx { dm[x.nodes[a / nd] as usize * nd + a % nd] += x.m[a * (nx + 1)]; } }
+        let mut dm = mass.diagonal(); for x in &self.ext { if x.m.is_empty() { continue; } let nx = x.nodes.len() * nd; for a in 0..nx { dm[x.nodes[a / nd] as usize * nd + a % nd] += x.m.at(a, a); } }
         let (mut tm, mut nm) = (0.0, 0); for i in 0..nt { if fix[i] == 0 { tm += dm[i]; if dm[i] > 0.0 { nm += 1; } } } drop(dm);
         if !(tm > 0.0) || nm == 0 { return Err((Fail::IllCond, -1, 0.0)); }
         // parts without mass (springs, stiff links) stay out of the sum that sets the shift: a link is thousands of times stiffer
         // than what it joins and would lift the shift far above the first modes. They count only when nothing else has stiffness.
-        let shift = |tk: f64, light: f64| 1e-7 * (if tk > 0.0 { tk } else { light }) / tm;
+        let first = |tk: f64, light: f64| 1e-7 * (if tk > 0.0 { tk } else { light }) / tm;
+        let mut total = mass.total(); for x in &self.ext { total += x.mass(nd); }
+        // A body that nothing but springs to the ground hold sways as a whole first, close to the square root of the springs over all the
+        // mass. That is known before any round, so where it lies far below the first shift the rounds start at a hundred times that value,
+        // the place they would move to anyway (see `modes_round`), and the costly factors on the way there are saved.
+        // A held node that nothing is joined to, such as the anchor a mooring is drawn to, holds nothing.
+        let mut sway = 0.0;
+        let mut on = vec![false; nn]; for &n in &self.conn { on[n as usize] = true; } for x in &self.ext { if x.nodes.len() == 2 { for &n in &x.nodes { on[n as usize] = true; } } }
+        if (0..nt).all(|i| i % nd > 2 || fix[i] == 0 || !on[i / nd]) {
+            let mut g = [0.0f64; 3];
+            for x in &self.ext { if x.nodes.len() == 1 && !x.k.is_empty() { for d in 0..3 { if fix[x.nodes[0] as usize * nd + d] == 0 { g[d] += x.k.at(d, d); } } } }
+            for v in g { if v > 0.0 && (sway == 0.0 || v / total < sway) { sway = v / total; } }
+        }
+        let near = |sig: f64| if sway > 1e-5 * sig && sway < 1e-2 * sig { 100.0 * sway } else { sig };
         let (fac, sig) = match sc {
             None => {
                 let (mut tk, mut light) = (0.0, 0.0);
                 for e in 0..self.ne() { let el = self.elem_k(e); for a in 0..nen { for c in 0..nd { if fix[self.conn[e * nen + a] as usize * nd + c] == 0 { tk += el.k[(a * nd + c) * (ned + 1)]; } } } }
-                for x in &self.ext { let nx = x.nodes.len() * nd; for a in 0..nx { if fix[x.nodes[a / nd] as usize * nd + a % nd] == 0 { if x.m.is_empty() { light += x.k[a * (nx + 1)]; } else { tk += x.k[a * (nx + 1)]; } } } }
-                let sig = shift(tk, light); let (mut val, _) = self.assemble_skyline(&num, Some(sig), None);
-                if Skyline::factor(&mut val, &num).is_err() { return Err((Fail::IllCond, -1, 0.0)); }
+                for x in &self.ext { let nx = x.nodes.len() * nd; for a in 0..nx { if fix[x.nodes[a / nd] as usize * nd + a % nd] == 0 { if x.m.is_empty() { light += x.k.at(a, a); } else { tk += x.k.at(a, a); } } } }
+                let high = first(tk, light); let mut sig = near(high); let (mut val, _) = self.assemble_skyline(&num, Some(sig), None);
+                let mut ok = Skyline::factor(&mut val, &num).is_ok();
+                if !ok && sig < high { sig = high; drop(val); val = self.assemble_skyline(&num, Some(sig), None).0; ok = Skyline::factor(&mut val, &num).is_ok(); }
+                if !ok { return Err((Fail::IllCond, -1, 0.0)); }
                 (Factored::Sky(Numbering { eq: num.eq.clone(), n: num.n, first: num.first.clone(), ptr: num.ptr.clone(), work: num.work }, val), sig)
             }
             Some(mut f) => {
-                let (_, sig) = self.assemble_factor(&mut f, fix, Some(&mass), &shift, None);
-                if f.factor_own(fix, &mut |_| true).is_err() { return Err((Fail::IllCond, -1, 0.0)); }
+                let (_, mut sig) = self.assemble_factor(&mut f, fix, Some(&mass), &|tk, light| near(first(tk, light)), None);
+                let mut ok = f.factor_own(fix, &mut |_| true).is_ok();
+                if !ok && sway > 0.0 { sig = self.assemble_factor(&mut f, fix, Some(&mass), &first, None).1; ok = f.factor_own(fix, &mut |_| true).is_ok(); }
+                if !ok { return Err((Fail::IllCond, -1, 0.0)); }
                 (Factored::Sparse(f), sig)
             }
         };
@@ -553,8 +607,6 @@ impl Model3s {
                 (row, nt)
             }
         };
-        let mut total = mass.total();
-        for x in &self.ext { total += x.mass(nd); }
         let want = want.min(n).min(nm); let q = n.min(nm).min((2 * want).max(want + 8));
         // the same starting shapes as ever: shape 0 all ones, the others from the fixed random sequence, in equation order
         let mut of_eq = vec![0usize; n]; for i in 0..nt { if num.eq[i] >= 0 { of_eq[num.eq[i] as usize] = row[i] as usize; } }
@@ -578,7 +630,7 @@ impl Model3s {
             for a in 0..nx {
                 let ia = st.row[p.nodes[a / nd] as usize * nd + a % nd]; if ia < 0 { continue; }
                 for b in 0..nx {
-                    let m = p.m[a * nx + b]; if m == 0.0 { continue; }
+                    let m = p.m.at(a, b); if m == 0.0 { continue; }
                     let ib = st.row[p.nodes[b / nd] as usize * nd + b % nd]; if ib < 0 { continue; }
                     let (ya, xb) = (&mut y[ia as usize * q..ia as usize * q + q], &x[ib as usize * q..ib as usize * q + q]);
                     for k in 0..q { ya[k] += m * xb[k]; }
@@ -593,7 +645,7 @@ impl Model3s {
     pub fn modes_round(&mut self) -> Result<bool, Fail> {
         let mut st = self.modes.take().ok_or(Fail::Empty)?;
         let (nr, q) = (st.nr, st.q);
-        let sprung = self.ext.iter().any(|x| x.nodes.len() == 1 && x.k.iter().any(|&v| v != 0.0));   // a body on springs to the ground
+        let sprung = self.ext.iter().any(|x| x.nodes.len() == 1 && x.k.some());   // a body on springs to the ground
         let mut y = std::mem::take(&mut st.y); let mut w = std::mem::take(&mut st.w);
         y.copy_from_slice(&st.z);
         match &st.fac { Factored::Sky(num, val) => Skyline::backsolve_many(val, num, &mut y, q), Factored::Sparse(sc) => sc.solve_many(&mut y, q) }
@@ -655,9 +707,11 @@ impl Model3s {
             if top > 1e-5 * st.sig && (far || faint) {
                 // a faint lowest mode, as of a body on soft springs, sets the new shift: a hundred times its own value at most
                 let to = if faint { top.min(100.0 * low) } else { top };
-                st.moved += 1; st.moved_at = st.it; let old = st.sig;
-                if !self.refactor(&mut st, to) && !self.refactor(&mut st, old) { self.modes = Some(st); return Err(Fail::IllCond); }
-                st.last = None;
+                if to < 0.5 * st.sig {   // a smaller step would not be worth a new factor
+                    st.moved += 1; st.moved_at = st.it; let old = st.sig;
+                    if !self.refactor(&mut st, to) && !self.refactor(&mut st, old) { self.modes = Some(st); return Err(Fail::IllCond); }
+                    st.last = None;
+                }
             }
         }
         let done = st.conv || st.it >= st.max_it;
@@ -697,8 +751,8 @@ mod tests {
         let (k1, k2, f0) = (2000.0, 500.0, 30.0);
         for method in [1, 2] {
             let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
-            m.ext.push(Ext { nodes: vec![0, 1], k: spring(k1, [1.0, 0.0, 0.0]), m: Vec::new() });
-            m.ext.push(Ext { nodes: vec![1, 2], k: spring(k2, [1.0, 0.0, 0.0]), m: Vec::new() });
+            m.ext.push(Ext::new(vec![0, 1], 3, &spring(k1, [1.0, 0.0, 0.0]), &[]));
+            m.ext.push(Ext::new(vec![1, 2], 3, &spring(k2, [1.0, 0.0, 0.0]), &[]));
             let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1, 0, 1, 1]; let mut f = vec![0.0; 9]; f[6] = f0;
             let o = Opts { cap: 0.0, method, mem: 1e9, rtol: 1e-10 };
             let r = m.solve(&fix, &f, &o, &mut |_, _| true).ok().expect("solves");
@@ -713,9 +767,9 @@ mod tests {
         let (kg, kj, f0) = (1000.0, 4000.0, 60.0);
         for method in [1, 2] {
             let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
-            m.ext.push(Ext { nodes: vec![0, 1], k: spring(kj, [1.0, 0.0, 0.0]), m: Vec::new() });
+            m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &[]));
             let ground = vec![kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg];
-            m.ext.push(Ext { nodes: vec![0], k: ground.clone(), m: Vec::new() }); m.ext.push(Ext { nodes: vec![1], k: ground, m: Vec::new() });
+            m.ext.push(Ext::new(vec![0], 3, &ground, &[])); m.ext.push(Ext::new(vec![1], 3, &ground, &[]));
             let fix = vec![0u8; 6]; let f = vec![0.0, 0.0, 0.0, f0, 0.0, 0.0];
             let r = m.solve(&fix, &f, &Opts { cap: 0.0, method, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true).ok().expect("solves");
             // the load splits between the near ground spring and the way through the joining spring and the far one
@@ -731,7 +785,7 @@ mod tests {
         let (k, mass) = ([400.0, 900.0, 2500.0], 4.0);
         for method in [1, 2] {
             let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
-            m.ext.push(Ext { nodes: vec![0], k: vec![k[0], 0.0, 0.0, 0.0, k[1], 0.0, 0.0, 0.0, k[2]], m: vec![mass, 0.0, 0.0, 0.0, mass, 0.0, 0.0, 0.0, mass] });
+            m.ext.push(Ext::new(vec![0], 3, &[k[0], 0.0, 0.0, 0.0, k[1], 0.0, 0.0, 0.0, k[2]], &[mass, 0.0, 0.0, 0.0, mass, 0.0, 0.0, 0.0, mass]));
             m.modes_begin(&[0u8; 3], 3, &Opts { cap: 0.0, method, mem: 1e9, rtol: 0.0 }, 1e-10, 40).ok().expect("begins");
             while !m.modes_round().ok().expect("round") {}
             let st = m.modes.as_ref().unwrap();
@@ -739,11 +793,48 @@ mod tests {
             for j in 0..3 { let lam = st.mu[j] - st.sig; assert!((lam - k[j] / mass).abs() < 1e-6 * k[j] / mass, "{} {}", lam, k[j] / mass); }
         }
     }
+    /// A body on soft springs to the ground: the rounds start at a hundred times the square of its sway as a whole, which the springs and
+    /// the mass give beforehand, and a held node that nothing is joined to does not count as a support. With a node of the body held they do not.
+    #[test]
+    fn a_floating_body_starts_near_its_sway() {
+        let (kg, kj, mass) = (100.0, 1e12, 4.0);
+        for method in [1, 2] { for held in [false, true] {
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+            let mut mm = vec![0.0; 36]; for i in 0..6 { mm[i * 7] = mass; }
+            m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &mm));
+            for n in 0..3 { m.ext.push(Ext::new(vec![n], 3, &[kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg], &[])); }
+            let fix = [0, 0, held as u8, 0, 0, 0, 1, 1, 1];
+            m.modes_begin(&fix, 3, &Opts { cap: 0.0, method, mem: 1e9, rtol: 0.0 }, 1e-10, 40).ok().expect("begins");
+            let sig = m.modes.as_ref().unwrap().sig; let sway = 2.0 * kg / (2.0 * mass);
+            if held { assert!(sig > 5000.0, "{}", sig); } else { assert!((sig - 100.0 * sway).abs() < 1e-9 * sig, "{}", sig); }
+            while !m.modes_round().ok().expect("round") {}
+            let st = m.modes.as_ref().unwrap(); for j in 0..3 { assert!((st.mu[j] - st.sig - sway).abs() < 1e-5 * sway, "{}", st.mu[j] - st.sig); }
+        } }
+    }
+    /// The tables of the parts, kept as one half, give back the whole.
+    #[test]
+    fn a_table_gives_back_the_whole() {
+        let n = 12; let whole: Vec<f64> = (0..n * n).map(|i| { let (a, b) = (i / n, i % n); (a.min(b) * 100 + a.max(b)) as f64 + 0.5 }).collect();
+        let t = Table::new(n, &whole); let mut out = [0.0; PART * PART];
+        assert_eq!(t.whole(&mut out), &whole[..]); for a in 0..n { for b in 0..n { assert_eq!(t.at(a, b), whole[a * n + b]); } }
+        assert!(Table::new(n, &[]).is_empty() && !Table::new(2, &[0.0; 4]).some() && t.some());
+    }
+    /// The force of a stiff link on a body that has drifted: both ends moved by 0.3, the link gives a tiny bit more, and the force is that
+    /// bit times its stiffness, to the last digits, as if the body had not moved.
+    #[test]
+    fn a_link_keeps_its_digits_on_a_drifting_body() {
+        let (k, give) = (2f64.powi(44), 2f64.powi(-50));
+        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
+        m.ext.push(Ext::new(vec![0, 1], 3, &spring(k, [0.6, 0.8, 0.0]), &[]));
+        let f = m.internal(&[0.3, 0.3, 0.3, 0.3 + give, 0.3, 0.3]);
+        let want = k * 0.36 * ((0.3 + give) - 0.3);
+        assert!((f[3] - want).abs() < 1e-12 * want && (f[0] + want).abs() < 1e-12 * want, "{} {} {}", f[0], f[3], want);
+    }
     /// A model with such parts is always factored, whatever solver is asked for.
     #[test]
     fn parts_force_a_factor() {
         let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0 }], 0.0);
-        m.ext.push(Ext { nodes: vec![0, 1], k: spring(100.0, [1.0, 0.0, 0.0]), m: Vec::new() });
+        m.ext.push(Ext::new(vec![0, 1], 3, &spring(100.0, [1.0, 0.0, 0.0]), &[]));
         let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1]; let f = vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0];
         for method in [0, 3, 4, 5] {
             let r = m.solve(&fix, &f, &Opts { cap: 0.0, method, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true).ok().expect("solves");

@@ -92,9 +92,10 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
     with_m(h, |m| {
         let nx = per * m.nd(); let (ns, ks) = (sl(nodes, count * per), sl(k, count * nx * nx));
         let ms: &[f64] = if mass.is_null() { &[] } else { sl(mass, count * nx * nx) };
+        let nd = m.nd(); m.ext.reserve(count);
         for i in 0..count {
-            let mm = if ms.is_empty() { Vec::new() } else { let v = &ms[i * nx * nx..(i + 1) * nx * nx]; if v.iter().any(|&x| x != 0.0) { v.to_vec() } else { Vec::new() } };
-            m.ext.push(crate::model3s::Ext { nodes: ns[i * per..(i + 1) * per].to_vec(), k: ks[i * nx * nx..(i + 1) * nx * nx].to_vec(), m: mm });
+            let at = i * nx * nx..(i + 1) * nx * nx; let mm = if ms.is_empty() || ms[at.clone()].iter().all(|&x| x == 0.0) { &[] } else { &ms[at.clone()] };
+            m.ext.push(crate::model3s::Ext::new(ns[i * per..(i + 1) * per].to_vec(), nd, &ks[at], mm));
         }
     })
 }

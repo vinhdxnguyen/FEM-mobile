@@ -288,7 +288,7 @@ const modes = {}, drops = {};
   // the choice is kept with the page
   ok(t.S().opt && t.S().opt.hull && t.S().opt.hull.hull === 'solid', 'the page remembers how the hull was left', JSON.stringify(t.S().opt));
   t.api().pick('turbine'); await t.wait(10);
-  ok(t.ex().id === 'turbine' && t.ex().opt.floater === 'beam' && t.errors.length === 0, 'the wind turbine keeps its own choices beside it', t.errors.join('|'));
+  ok(t.ex().id === 'turbine' && t.ex().opt.floater === 'inside' && t.errors.length === 0, 'the wind turbine keeps its own choices beside it', t.errors.join('|'));
   t.close();
 
   // ---------- the draft, set in Parameters ----------

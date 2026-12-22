@@ -28,7 +28,7 @@
   var KEY = 'femmobile3s.v1', AZ0 = -0.62, EL0 = 0.44, MAXPIX = 760000;
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
-  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
+  var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, ov: 2, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
   var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, want: 10, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
@@ -84,6 +84,8 @@
       S.az = num(d.az, -1e3, 1e3, AZ0); S.el = num(d.el, -1.5, 1.5, EL0); cam.az = S.az; cam.el = S.el; camSaved = true;
       if (d.cfg && typeof d.cfg === 'object' && !Array.isArray(d.cfg)) S.cfg = d.cfg;
       if (d.opt && typeof d.opt === 'object' && !Array.isArray(d.opt)) S.opt = d.opt;
+      /* what was saved before the wind turbine stood on the floater w/ internal (no ov) keeps every choice but that floater, once */
+      if (!(d.ov >= 2) && S.opt.turbine && typeof S.opt.turbine === 'object') delete S.opt.turbine.floater;
       var c = d.clip || {};
       S.clip = { on: c.on === true, axis: c.axis === 0 || c.axis === 2 ? c.axis : 1, f: num(c.f, 0, 1, 0.5), sgn: c.sgn === -1 ? -1 : 1 };
     } catch (e) { /* start fresh */ }
@@ -126,7 +128,8 @@
         var e = FEMSX.pickEnt(ex, o); if (!e || sk[e.key]) return; sk[e.key] = 1; c.psup.push(o);
       });
       if (Array.isArray(q.mats)) c.mats.forEach(function (m, i) {
-        var s = q.mats[i] || {}; m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.rho0 !== undefined) m.rho0 = num(s.rho0, 1, 1e5, m.rho0); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
+        var s = q.mats[i] || {}; if (s.name !== undefined && s.name !== m.name) s = {};   // another part's material sat here, as the wall of a floater that has been changed for another
+        m.E = num(s.E, 1e6, 1e13, m.E); m.nu = num(s.nu, 0, 0.49, m.nu); m.rho = num(s.rho, 1, 1e5, m.rho); if (m.rho0 !== undefined) m.rho0 = num(s.rho0, 1, 1e5, m.rho0); if (m.t !== undefined) m.t = num(s.t, 1e-4, tMax(ex), m.t);
       });
     } catch (e) { return FEMSX.defaults(ex); }
     return c;
@@ -918,7 +921,8 @@
     if (!r || r.heat) return w;
     if (r.maxU > 0.05 * size) w.push('The movement is large for the size of the structure, so this small-movement calculation is no longer accurate.');
     else if (EX.flat && r.maxU > CFG.mats[0].t) w.push('The plate sags more than its own thickness. A real plate then also carries the load by stretching, so its true movement and bending stress are smaller than shown.');
-    if (r.maxVm > YIELD && CFG.mats[0].E > 150e9 && CFG.mats[0].E < 260e9) w.push('The largest stress is above 355 MPa, the yield stress of common structural steel. Steel would have yielded there, and this elastic result is not valid beyond that point.');
+    var E = r.maxVmE || CFG.mats[0].E;   // of the part that carries it
+    if (r.maxVm > YIELD && E > 150e9 && E < 260e9) w.push('The largest stress is above 355 MPa, the yield stress of common structural steel. Steel would have yielded there, and this elastic result is not valid beyond that point.');
     return w;
   }
   function blurVal() { var a = document.activeElement; if (a && (a.id === 'loadSVal' || a.id === 'pickSVal' || a.id === 'windV' || /^(vs|pv)[012]$/.test(a.id))) a.blur(); }
@@ -1615,7 +1619,9 @@
     if (ground > 0) h += '<tr><td>Force in a spring to the ground</td><td>' + kn(ground) + '</td></tr>';
     var nSol = FEMS.nSolids(m), nBeam = (m.lines || []).some(function (l) { return l.kind === 'beam' || l.kind === 'rod'; });
     h += '</table><p>' + (nBeam ? 'A beam is drawn as the tube or box it stands for, and is worked out as a line with that section: its colour is the stress along its wall from pull, bending, shear and twisting. ' : '') + (nSol ? 'The solid cells are worked out together with the plates in one model. Their stresses are brought from the cell centres to the nodes, as in the solid examples. A solid cell moves its nodes and does not turn them, so where a plate meets the cells stiff links tie its edge to the cells beside it. ' : '') + 'A stiff link holds two nodes as one rigid piece' + (nBeam ? ', a joint is a ring of such links.' : '.');
-    var masses = (m.points || []).filter(function (p) { return p.m > 0; });
+    var masses = (m.points || []).filter(function (p) { return p.m > 0 && !p.inside; }), ballast = 0, nBal = 0;
+    (m.points || []).forEach(function (p) { if (p.m > 0 && p.inside) { ballast += p.m; nBal++; } });   // inside the hull, not drawn
+    if (nBal) h += ' The ballast inside the hull, ' + grp(ballast / 1e3) + ' t in all, sits on ' + grp(nBal) + ' nodes and is not drawn.';
     if (masses.length) h += ' The dark block is a mass of ' + masses.map(function (p) { return f3(p.m / 1e3) + ' t'; }).join(', ') + ': it weighs under own weight and swings in the vibration modes.';
     return h + '</p>';
   }
