@@ -23,8 +23,9 @@ const tpl = rd('template.html'), css = rd('app.css') + '\n' + rd('app3d.css') + 
 const coreA = small(rd('femcore.js') + '\n' + rd('sea.js') + '\n' + rd('dyn.js') + '\n' + rd('core.js'));   // waves and time-stepping come before the core that uses them
 const main = small(rd('bg.js') + '\n' + rd('meter.js') + '\n' + rd('symbols.js') + '\n' + rd('ui.js'));   // the line with what a run takes, and the symbols of supports, shared by every screen
 const coreB = small(rd('core3d.js')), js3 = small(rd('draw3.js') + '\n' + rd('ui3d.js'));   // the renderer of both 3D screens, then the ready-made 3D floater
-const coreC = small(rd('core3s.js') + '\n' + rd('heat.js')), jsS = small(rd('inside3s.js') + '\n' + rd('inmesh3s.js') + '\n' + rd('inmodel3s.js') + '\n' + rd('inwind3s.js') + '\n' + rd('models3s.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids, and their temperatures
+const coreC = small(rd('core3s.js') + '\n' + rd('heat.js')), jsS = small(rd('inside3s.js') + '\n' + rd('inmesh3s.js') + '\n' + rd('inmodel3s.js') + '\n' + rd('inwind3s.js') + '\n' + rd('models3s.js') + '\n' + rd('mlplate.js') + '\n' + rd('ui3s.js'));   // plates, shells and solids, and their temperatures
 const jsH = small(rd('uiheat.js'));   // the Heat tool of plates, shells and solids
+const jsM = small(rd('uiml.js')), trained = rd('ml-plate.json');   // the ML Plate example and its trained model: on the single page as plain text, in the PWA a file beside the page that is read when the example is opened
 const part = (id, code) => '\n</script>\n<script' + (id ? ' id="' + id + '"' : '') + '>\n' + code;
 const jsT = small(rd('uitime.js'));   // the response in time, on the sketch and on plates, shells and solids
 function build(headExtra, pre) {
@@ -32,11 +33,11 @@ function build(headExtra, pre) {
   return tpl.replace('<!--HEAD_EXTRA-->', () => headExtra)
     .replace('/*CSS*/', () => css)
     // the floater code goes in a script element of its own, so a fault in one part cannot stop the other from loading
-    .replace('/*JS*/', () => pre + wasm + part('femCoreA', coreA) + part('', main) + part('femCoreB', coreB) + part('', js3) + part('femCoreC', coreC) + part('', jsS) + part('', jsT) + part('', jsH));
+    .replace('/*JS*/', () => pre + wasm + part('femCoreA', coreA) + part('', main) + part('femCoreB', coreB) + part('', js3) + part('femCoreC', coreC) + part('', jsS) + part('', jsT) + part('', jsH) + part('', jsM));
 }
 fs.mkdirSync(path.join(out, 'pwa'), { recursive: true });
-const single = build('<script type="text/plain" id="femCoreBasic">' + basic + '</script>', '');
-if (/<\/script/i.test(wasm + coreA + main + coreB + js3 + coreC + jsS + jsT + jsH)) throw new Error('script close tag inside the sources');
+const single = build('<script type="text/plain" id="femCoreBasic">' + basic + '</script><script type="application/json" id="mlPlateModel">' + trained + '</script>', '');
+if (/<\/script/i.test(wasm + coreA + main + coreB + js3 + coreC + jsS + jsT + jsH + jsM + trained)) throw new Error('script close tag inside the sources');
 fs.writeFileSync(path.join(out, 'index.html'), single);
 
 // PWA variant: same app plus a manifest and a service worker so it can be saved to the home screen.
@@ -54,7 +55,7 @@ const probe = /probe = (\[[^\]]+\])/.exec(rd('femcore-pick.js'))[1].replace(/ /g
 const swSrc = `// Keeps a copy of the app on the device so it opens with no connection.
 // With a connection it loads the newest version and refreshes the saved copy; without one, or on a very slow one, it uses the saved copy.
 const CACHE = 'fem-mobile-__VER__';
-const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png'];
+const FILES = ['./', 'index.html', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'ml-plate.json'];
 // A browser without vector instructions also needs the core that works without them (see femcore-pick.js in the sources).
 if (typeof WebAssembly === 'object' && !WebAssembly.validate(new Uint8Array(__PROBE__))) FILES.push('femcore-basic.js');
 const WAIT = 3000;
@@ -87,7 +88,7 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(newest(req));
 });
 `.replace('__PROBE__', () => probe);
-const ver = crypto.createHash('sha1').update(pwaHtml + swSrc + basic).digest('hex').slice(0, 10);   // the page, its spare core and the worker together, so a change to any of them replaces the saved copy
+const ver = crypto.createHash('sha1').update(pwaHtml + swSrc + basic + trained).digest('hex').slice(0, 10);   // the page, its spare core, the trained model and the worker together, so a change to any of them replaces the saved copy
 fs.writeFileSync(path.join(out, 'pwa', 'sw.js'), swSrc.replace('__VER__', ver));
 
 // Icons: the deformed beam over its original line.
@@ -109,6 +110,7 @@ function icon(size) {
 }
 [180, 192, 512].forEach((n) => fs.writeFileSync(path.join(out, 'pwa', 'fem-sketch-' + n + '.png'), icon(n)));
 fs.copyFileSync(path.join(src, 'femcore-basic.js'), path.join(out, 'pwa', 'femcore-basic.js'));
+fs.copyFileSync(path.join(src, 'ml-plate.json'), path.join(out, 'pwa', 'ml-plate.json'));
 ['fem-sketch-icon.svg', 'fem-sketch-32.png'].forEach((f) => fs.copyFileSync(path.join(__dirname, f), path.join(out, 'pwa', f)));   // the browser tab and bookmark icon, the same beam with rounded corners
 console.log('built', single.length, 'bytes');
 
@@ -118,5 +120,5 @@ console.log('built', single.length, 'bytes');
   const zip = path.join(out, 'fem-sketch-github.zip');
   try { fs.unlinkSync(zip); } catch (e) { /* first build */ }
   fs.copyFileSync(path.join(__dirname, 'site-README.md'), path.join(out, 'pwa', 'README.md'));   // the how-to that travels with the files of the app
-  execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'femcore-basic.js', 'README.md'], { cwd: path.join(out, 'pwa') });
+  execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'femcore-basic.js', 'ml-plate.json', 'README.md'], { cwd: path.join(out, 'pwa') });
 })();

@@ -189,7 +189,7 @@
   function sameAsStart() {
     var d = FEMSX.defaults(EX);
     function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho0 !== undefined ? m.rho0 : m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0, c.draft]); }
-    return key(d) === key(CFG);
+    return key(d) === key(CFG) && (!EX.patch || JSON.stringify(EX.opt) === JSON.stringify(FEMSX.build(S.id, 0).opt));
   }
 
   /* ---------- the example and what is drawn of it ---------- */
@@ -806,6 +806,12 @@
       });
     }
     if (ui.mode !== 'heat') drawSprings(B);
+    if (EX.patch && ui.mode !== 'heat' && ui.mode !== 'modes') {   // the part of the plate that the pressure is on
+      var Q = EX.patch; ctx.strokeStyle = pal.load; ctx.lineWidth = 1.8; ctx.setLineDash([6, 4]); ctx.beginPath();
+      [[Q[0], Q[1]], [Q[2], Q[1]], [Q[2], Q[3]], [Q[0], Q[3]]].forEach(function (q, k) { var e = scr(B, [q[0], q[1], 0]); if (k) ctx.lineTo(e[0], e[1]); else ctx.moveTo(e[0], e[1]); });
+      ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+    }
+    if (def && ui.mode === 'result' && ui.result && ui.result.who) label(ui.result.who, cw / 2, CL ? 32 : 14, pal.text, 'center', true);
     /* a value read off with a tap */
     if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
       var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
@@ -892,9 +898,10 @@
   var tBase = null, tField = '';
   function timeOff() { if (window.FEMTime) window.FEMTime.left('3s'); if (window.FEMHeatUI) window.FEMHeatUI.left(); }
   /* a run in time starts from a resting answer of the loads alone: not from temperatures, and not from an answer with a temperature load in it */
-  function timeBase() { return tBase || (ui.result && !ui.result.timeNote && !ui.result.heat && !ui.result.th ? ui.result : null); }
-  /* temperatures on show (uiheat.js): a state of a run in time, or the temperatures at rest it started from. quiet: the rows stay as they are. */
-  function heatShow(r, quiet) { ui.result = r; ui.mode = 'result'; if (ui.probe >= nn) ui.probe = -1; setField(false); ui.anim = 1; if (!quiet) { sync(); resizeSoon(); } draw(); }
+  function timeBase() { return tBase || (ui.result && !ui.result.timeNote && !ui.result.heat && !ui.result.th && !ui.result.ml ? ui.result : null); }
+  /* temperatures on show (uiheat.js): a state of a run in time, or the temperatures at rest it started from. quiet: the rows stay as they are.
+     uiml.js shows the prediction of the trained model the same way. rescale: with a new scale for the deformed shape. */
+  function heatShow(r, quiet, rescale) { ui.result = r; ui.mode = 'result'; if (ui.probe >= nn) ui.probe = -1; setField(!!rescale); ui.anim = 1; if (!quiet) { sync(); resizeSoon(); } draw(); }
   /* the run in time of the temperatures is over: what was there before it comes back, or else the heat set-up */
   function heatEnd(base) {
     if (!ui.result || !ui.result.heat || !ui.result.timeNote) return;
@@ -1449,7 +1456,7 @@
       $('faceS').hidden = !(SHELL && sf.signed);
       each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
       $('resSScale').textContent = 'shown ×' + trim(ui.scale, 2);
-      if ($('bSTime')) $('bSTime').hidden = !!ui.result.th || FEMS.hasParts(EX.model);   // the run in time follows the loads alone
+      if ($('bSTime')) $('bSTime').hidden = !!ui.result.th || !!ui.result.ml || FEMS.hasParts(EX.model);   // the run in time follows the loads alone
     }
     if (ui.modes) {
       var md = ui.modes.list[ui.modeIx];
@@ -1459,6 +1466,7 @@
     }
     var b = document.querySelector('#top .brand'); if (b && ui.on) b.textContent = EX.title;
     if (window.FEMHeatUI) window.FEMHeatUI.sync();
+    if (window.FEMMLUI) window.FEMMLUI.sync();
   }
   /* the load row with the Node, Edge and Face filter, and the direction of a force as a vector */
   function vecInputs(pre, d) { [0, 1, 2].forEach(function (i) { var el = $(pre + i); if (document.activeElement !== el) el.value = trim(+d[i], 4); }); }
@@ -1583,6 +1591,7 @@
     $('meshSInfo').textContent = countLine() + '.';
     /* the parts of an example that is made of several, each with the kind of element it is worked out in; a part with a choice shows it as buttons */
     var it = FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0]; h = '';
+    if (it && it.nums) h = '<h3>Size and load</h3>' + it.nums.map(function (o) { return '<label class="field"><span>' + esc(o.label) + '</span><input data-num="' + o.key + '" type="number" inputmode="decimal" step="any" value="' + (+EX.opt[o.key].toPrecision(6)) + '"><span class="u">' + o.unit + '</span></label>'; }).join('');
     if (it && (it.parts || it.opts)) {
       h = '<h3>Parts</h3>';
       (it.parts || []).forEach(function (q) { h += '<div class="field part"><span>' + esc(q[0]) + '</span><b>' + esc(q[1]) + '</b></div>'; });
@@ -1655,8 +1664,8 @@
     /* a material that keeps rho0 (the density typed) carries a little more or less where its mesh needs it to weigh what is drawn: it keeps that share */
     else if (key === 'rho') { cur = +(m0.rho0 !== undefined ? m0.rho0 : m0.rho).toPrecision(6); if (isFinite(v) && v >= 1 && v <= 1e5) { set.forEach(function (q) { if (q.rho0 !== undefined) { q.rho *= v / q.rho0; q.rho0 = v; } else q.rho = v; }); ok = true; } }
     if (!ok) { toast(msg, 'warn', 5000); if (box) box.value = cur; return; }   // the box goes back to the value in use
-    var was = ui.mode === 'result' && !!ui.result, hot = was && !!ui.result.heat;
-    changed(2); syncInfo(); if (was) solve(hot ? { heat: 1 } : undefined);
+    var way = resultKind();
+    changed(2); syncInfo(); again(way);
   }
   function where(n) { var X = EX.model.X; if (!(n >= 0)) return 'no single point'; return 'x ' + f3(X[3 * n]) + ', y ' + f3(X[3 * n + 1]) + ', z ' + f3(X[3 * n + 2]) + ' m'; }
   var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
@@ -1686,6 +1695,7 @@
   function details() {
     var r = ui.result, h = '', c = r.checks || [];
     if (r.heat) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = window.FEMHeatUI ? window.FEMHeatUI.details(r) : ''; return; }
+    if (window.FEMMLUI && window.FEMMLUI.on()) { h = window.FEMMLUI.details(r); if (r.ml) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + LIMITS; return; } }   // the trained model beside the solver
     if (r.timeNote) h += '<p class="warn">' + r.timeNote + '</p>';
     warnings().forEach(function (w) { h += '<p class="warn">' + w + '</p>'; });
     var su = resUnit('s'), sk = FEMRange.factor('s', su);
@@ -1838,12 +1848,12 @@
   function droppedText() { return (ui.dropped === 1 ? 'A load on one element edge or face was' : ui.dropped + ' loads on element edges or faces were') + ' taken off, because the mesh changed and that edge or face is no longer there. Point forces moved to the nearest node.'; }
   function setLevel(lv) {
     if (lv === S.level) return;
-    var was = ui.mode === 'result' && !!ui.result, hot = was && !!ui.result.heat;
+    var way = resultKind();
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
     ui.dropped = 0; clearSel(); remodel(); save(); sync(); syncSheet(); drawNow();
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
-    if (was) solve(hot ? { heat: 1 } : undefined);
+    again(way);
   }
   /* Another kind of element for one part of the example: the model is built again, what is set on it stays where it still fits. */
   function setOption(key, val) {
@@ -1867,6 +1877,23 @@
     if (lost > 0) toast((lost === 1 ? 'One load or support was' : lost + ' loads and supports were') + ' taken off, because the part they were on is built anew.', 'warn', 7000);
     if (was) solve();
   }
+  /* The numbers an example is made from (its sides, where its load sits): it is built again with them, and what is set on it stays. A slider calls this at every move. */
+  function setNums(o) {
+    var had = pts().length + psups().length, lost;
+    timeOff(); cancelJob(); if (undoCfg) hideToast();
+    S.opt[S.id] = Object.assign({}, EX.opt, o);
+    ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
+    ui.dropped = 0; clearSel(); remodel(); if (cam.auto) fitView(); saveSoon();
+    lost = had - pts().length - psups().length; if (lost > 0) toast((lost === 1 ? 'One load or support' : lost + ' loads and supports') + ' placed on the mesh came off, because the mesh has moved.', 'warn', 6000);
+  }
+  function typeNum(key, val, box) {
+    var it = FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0], q = it.nums.filter(function (n) { return n.key === key; })[0], v = parseFloat(val), way = resultKind(), o = {};
+    if (!(v >= q.lo && v <= q.hi)) { toast(q.label + ': between ' + q.lo + ' and ' + q.hi + ' ' + q.unit + '.', 'warn', 5000); box.value = +EX.opt[key].toPrecision(6); return; }
+    o[key] = v; setNums(o); sync(); syncSheet(); draw(); again(way);
+  }
+  /* what is on show, to have the same again after a change: '' nothing, 'ml' the prediction of the trained model, 'heat' temperatures, 'fe' the solver's answer */
+  function resultKind() { var r = ui.mode === 'result' && ui.result; return !r ? '' : r.ml ? 'ml' : r.heat ? 'heat' : 'fe'; }
+  function again(way) { if (way === 'ml') window.FEMMLUI.predict(); else if (way) solve(way === 'heat' ? { heat: 1 } : undefined); }
   function on(id, ev, fn) { $(id).addEventListener(ev, fn); }
   function bind() {
     cv.addEventListener('pointerdown', onDown); cv.addEventListener('pointermove', onMove);
@@ -2030,13 +2057,16 @@
     });
     each('[data-lv]', function (b) { b.addEventListener('click', function () { setLevel(+b.getAttribute('data-lv')); }); });
     on('partsS', 'click', function (e) { var b = e.target.closest && e.target.closest('[data-po]'); if (b) { var q = b.getAttribute('data-po').split(':'); setOption(q[0], q[1]); } });
+    on('partsS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-num'); if (k) typeNum(k, e.target.value, e.target); });
+    on('partsS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur && e.target.getAttribute('data-num')) e.target.blur(); });
     on('inSDraft', 'change', function (e) { setDraft(e.target.value, e.target); });
     on('inSDraft', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('matS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-mat'); if (k) setMat(k, e.target.value, e.target); });
     on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('bSReset', 'click', function () {
-      var was = ui.mode === 'result' && !!ui.result;
-      CFG = S.cfg[store()] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (was) solve(); else toast('The starting set-up is back.');
+      var way = resultKind(), it = FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0];
+      if (it.nums) { delete S.opt[S.id]; EX.opt = {}; setNums({}); }
+      CFG = S.cfg[store()] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (way) again(way === 'ml' ? way : 'fe'); else toast('The starting set-up is back.');
     });
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new ResizeObserver(function () { resize(); }).observe(stage);
@@ -2099,6 +2129,6 @@
     example: function () { return EX; }, cfg: function () { return CFG; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, tagAt: function (name) { var r = region(name), i; for (i = hits.length - 1; i >= 0; i--) if (hits[i].r === r) return [(hits[i].x0 + hits[i].x1) / 2, (hits[i].y0 + hits[i].y1) / 2]; return null; }, regionAt: regionAt,
     labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; },
     x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; },
-      solve: solve, changed: function (w) { changed(w); syncInfo(); }, setMode: setMode, heatShow: heatShow, heatEnd: heatEnd, heatText: heatText, heatSet: function () { return heatSet(CFG); }, region: region, bgOn: bgOn,
+      solve: solve, changed: function (w) { changed(w); syncInfo(); }, setMode: setMode, heatShow: heatShow, nums: setNums, heatEnd: heatEnd, heatText: heatText, heatSet: function () { return heatSet(CFG); }, region: region, bgOn: bgOn,
       sheet: function () { details(); openSheet('detailsS'); }, paused: function (p) { paused = !!p; if (!p) draw(); } } };
 })();

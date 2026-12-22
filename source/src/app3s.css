@@ -57,3 +57,8 @@
 #matS .wide label{display:flex;align-items:center;gap:10px}
 #matS .wide label span{flex:1 1 auto;font-size:14px;color:inherit;white-space:normal}
 #matS .wide input{width:104px;flex:0 0 auto}
+/* the rows of the ML Plate example: whose answer is on show, and the slider that changes the plate */
+#mlS .hint{flex:1 1 200px}
+#mlVal{min-width:62px;text-align:right;font-variant-numeric:tabular-nums;font-size:14.5px}
+#mlPos{flex:1 1 auto;min-width:0;height:40px;margin:0;accent-color:var(--accent)}
+#mlS .seg button:disabled,#mlMove .cstep:disabled{opacity:.4}

@@ -119,6 +119,7 @@ var FEMSX = (function (F, H) {
   function optionsOf(id, want) {
     var it = LIST.filter(function (x) { return x.id === id; })[0], out = {};
     if (it && it.opts) it.opts.forEach(function (o) { var v = want && want[o.key]; out[o.key] = o.choices.some(function (c) { return c[0] === v; }) ? v : o.choices[0][0]; });
+    if (it && it.nums) { it.nums.forEach(function (o) { var v = want ? parseFloat(want[o.key]) : NaN; out[o.key] = v >= o.lo && v <= o.hi ? v : o.v; }); it.fit(out); }   // the numbers an example is made from, kept to what goes together
     return out;
   }
   function flexD(m) { return m.E * m.t * m.t * m.t / (12 * (1 - m.nu * m.nu)); }
@@ -164,6 +165,51 @@ var FEMSX = (function (F, H) {
         return f.sort(function (x, y) { return x - y; });
       } };
   });
+
+  /* 1b. A plate with two sides of any length, each edge held its own way and a pressure on a rectangle anywhere on it: the plate that a trained
+     model predicts too (mlplate.js). The rectangle need not follow the mesh: the pressure goes to the nodes by the integral of their shape functions over it. */
+  function hatSums(n, u, v) {   // the integrals of the n + 1 straight-line shape functions of a side of length 1 from u to v
+    var out = new Float64Array(n + 1), e, p, q;
+    for (e = 0; e < n; e++) { p = Math.max(0, u * n - e); q = Math.min(1, v * n - e); if (q > p) { out[e] += (q - p - (q * q - p * p) / 2) / n; out[e + 1] += (q * q - p * p) / 2 / n; } }
+    return out;
+  }
+  add('mlplate', 'ML Plate', 'shell', 'A steel plate with a pressure on part of it, worked out by the solver and predicted by a model that learned from the solver', function (level, o) {
+    var a = o.a, b = o.b, n = [16, 32, 64][level], mats = [Object.assign({ name: 'Plate', t: 0.02 }, STEEL)], M = new Mesh('shell'), h = a / 2, k = b / 2;
+    var bl = M.sheet('Plate', lin(n), lin(n), function (s, r) { return [a * (s - 0.5), b * (r - 0.5), 0]; }, 0), model = M.done(mats);
+    var ssx = sup('Simply supported', PIN | RX), ssy = sup('Simply supported', PIN | RY), edges = ['Left edge', 'Right edge', 'Front edge', 'Back edge'];
+    var regions = [
+      edge(model, edges[0], function (x) { return near(x, -h); }, { sup: [ssx, S_FIX] }),
+      edge(model, edges[1], function (x) { return near(x, h); }, { sup: [ssx, S_FIX] }),
+      edge(model, edges[2], function (x, y) { return near(y, -k); }, { sup: [ssy, S_FIX] }),
+      edge(model, edges[3], function (x, y) { return near(y, k); }, { sup: [ssy, S_FIX] }),
+      surface(model, 'Plate', [bl], -1, { loads: ['p'], press: function (Fv, p) {
+        var X = hatSums(n, (o.x - o.lx / 2) / a + 0.5, (o.x + o.lx / 2) / a + 0.5), Y = hatSums(n, (o.y - o.ly / 2) / b + 0.5, (o.y + o.ly / 2) / b + 0.5), i, j;
+        for (j = 0; j <= n; j++) for (i = 0; i <= n; i++) if (X[i] && Y[j]) Fv[6 * bl.nodes[j * (n + 1) + i] + 2] -= p * a * b * X[i] * Y[j];
+      } })];
+    var under = nearest(model, o.x, o.y, 0), ux = model.X[3 * under] + h, uy = model.X[3 * under + 1] + k;
+    return { model: model, blocks: M.blocks, regions: regions, hold: [], mats: mats, flat: true, patch: [o.x - o.lx / 2, o.y - o.ly / 2, o.x + o.lx / 2, o.y + o.ly / 2],
+      def: { sup: { 'Left edge': 'ss', 'Right edge': 'ss', 'Front edge': 'ss', 'Back edge': 'ss' }, loads: [{ r: 'Plate', k: 'p', v: 50e3 }], g: 0 },
+      text: 'Navier\u2019s double sine series for a thin plate, simply supported all round, with a pressure on a rectangle (Timoshenko and Woinowsky-Krieger). The element also bends in shear, so it moves slightly more than the theory.',
+      checks: function (cfg, res, pick) {
+        var p = load(cfg, 'Plate', 'p'), m = cfg.mats[0], D = flexD(m), w = 0, mx = 0, N = 160, sx = [], sy = [], i, j;
+        if (!p || !onlyLoads(cfg, ['Plate:p']) || !sameSup(cfg, edges, 'ss')) return [];
+        for (i = 1; i <= N; i++) { sx.push(Math.sin(i * PI * (o.x + h) / a) * Math.sin(i * PI * o.lx / (2 * a)) * Math.sin(i * PI * ux / a) / i); sy.push(Math.sin(i * PI * (o.y + k) / b) * Math.sin(i * PI * o.ly / (2 * b)) * Math.sin(i * PI * uy / b) / i); }
+        for (i = 1; i <= N; i++) for (j = 1; j <= N; j++) { var A = i * i / (a * a), B = j * j / (b * b), q = sx[i - 1] * sy[j - 1] / ((A + B) * (A + B)); w += q; mx += q * (A + m.nu * B); }
+        return [{ label: 'Sag under the middle of the load', fe: -res.U[under * 6 + 2], ref: 16 * p.v / (Math.pow(PI, 6) * D) * w, unit: 'mm' },
+          { label: 'Bending stress there, along x', fe: abs(pick.shell(0, under, 'sx', -1)), ref: 6 / (m.t * m.t) * 16 * p.v / Math.pow(PI, 4) * abs(mx), unit: 'MPa' }];
+      },
+      modeChecks: function (cfg) {
+        if (!sameSup(cfg, edges, 'ss')) return null;
+        var m = cfg.mats[0], c = PI / 2 * sqrt(flexD(m) / (m.rho * m.t)), f = [], i, j;
+        for (i = 1; i < 32; i++) for (j = 1; j < 32; j++) f.push(c * (i * i / (a * a) + j * j / (b * b)));
+        return f.sort(function (x, y) { return x - y; });
+      } };
+  }, { nums: [{ key: 'a', label: 'Side along x', unit: 'm', v: 3, lo: 0.1, hi: 50 }, { key: 'b', label: 'Side along y', unit: 'm', v: 2, lo: 0.1, hi: 50 },
+      { key: 'x', label: 'Load, middle along x', unit: 'm', v: 0.5, lo: -25, hi: 25 }, { key: 'y', label: 'Load, middle along y', unit: 'm', v: 0.3, lo: -25, hi: 25 },
+      { key: 'lx', label: 'Load, length along x', unit: 'm', v: 0.9, lo: 0.001, hi: 50 }, { key: 'ly', label: 'Load, length along y', unit: 'm', v: 0.6, lo: 0.001, hi: 50 }],
+    fit: function (o) {   // the loaded rectangle stays on the plate
+      [['a', 'x', 'lx'], ['b', 'y', 'ly']].forEach(function (q) { var s = o[q[0]], l = o[q[2]] = Math.min(o[q[2]], s), g = (s - l) / 2; o[q[1]] = Math.max(-g, Math.min(g, o[q[1]])); });
+    } });
 
   /* 2. Stiffened panel, plate and stiffeners all in shell elements */
   add('panel', 'Stiffened panel', 'shell', 'Deck plate with four flat-bar stiffeners under pressure', function (level) {
@@ -1459,7 +1505,8 @@ var FEMSX = (function (F, H) {
       var r = ex.byName[l.r]; if (!r || !l.v) return;
       if (l.k === 'q') { r.torque(Fv, l.v); return; }
       if (ex.kind === 'shell') {
-        if (l.k === 'p') F.shellPressure(model, r.elems, l.v * r.up, Fv);
+        if (l.k === 'p' && r.press) r.press(Fv, l.v);   // a pressure on part of the face
+        else if (l.k === 'p') F.shellPressure(model, r.elems, l.v * r.up, Fv);
         else if (l.k === 'h') { var top = l.top === undefined ? Infinity : l.top; F.shellPressure(model, r.elems, function (x, y, z) { return r.up * l.v * Math.max(0, top - z); }, Fv); }
         else if (l.k === 'w') F.shellArea(model, r.elems, [0, 0, -l.v], Fv);
         else if (l.k === 'f') {
