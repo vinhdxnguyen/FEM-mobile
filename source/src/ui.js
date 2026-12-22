@@ -1423,7 +1423,13 @@ var FEMCount = (function () {
     $('detBody').innerHTML = h;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
-  function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; $('params2').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; runModes(); }
+  /* The menu has two parts, How to use and Add examples. It opens on its two buttons alone. A tap on one shows that part, and closing the menu folds both away again. */
+  function menuTab(tab) {
+    each('#menuTabs button', function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    each('#menu [data-pane]', function (d) { d.hidden = d.getAttribute('data-pane') !== tab; });
+    $('menu').scrollTop = 0;
+  }
+  function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; menuTab(''); $('params2').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; runModes(); }
   var ringPts = FEM.circlePts([0, 0], 1.5, 64, -PI / 2); ringPts[0] = [0, -1.5]; ringPts[32] = [0, 1.5];
   var EX = {
     cantilever: { prims: [{ id: 1, kind: 'line', pts: [[0, 0], [4, 0]], closed: false }], supports: [{ id: 2, x: 0, y: 0, type: 'clamp' }],
@@ -1472,6 +1478,7 @@ var FEMCount = (function () {
     $('bFit').addEventListener('click', function () { disarmClear(); zoomFit(); draw(); });
     /* the menu holds the examples, the same on every screen, and how to use the screen it is opened from; the values are in Parameters */
     $('bMenu').addEventListener('click', function () { each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== '2d'; }); each('#menu .btn.cur', function (b) { b.classList.remove('cur'); b.removeAttribute('aria-current'); }); openSheet('menu'); });
+    each('#menuTabs button', function (b) { b.addEventListener('click', function () { menuTab(b.getAttribute('data-tab')); }); });
     each('#bParams, #oResult [data-par], #oModes [data-par]', function (b) { b.addEventListener('click', function () { syncAll(); openSheet('params2'); }); });   // in the rows of Draw, Solve and Modes
     $('backdrop').addEventListener('click', closeSheets);
     each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });

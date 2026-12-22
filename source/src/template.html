@@ -111,6 +111,8 @@
 <div id="backdrop" hidden></div>
 <div id="menu" class="sheet" hidden>
   <div class="head"><h2>FEM Sketch</h2><button class="btn" data-close>Done</button></div>
+  <div class="seg" id="menuTabs" role="group" aria-label="What the menu shows"><button data-tab="how" aria-pressed="false">How to use</button><button data-tab="ex" aria-pressed="false">Add examples</button></div>
+  <div id="menuHow" data-pane="how" hidden>
   <div data-how="2d">
   <h3>How to use</h3>
   <ol>
@@ -123,13 +125,6 @@
     <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30. It uses the density in Parameters and ignores the loads. It also works with no supports.</li>
   </ol>
   </div>
-  <h3>Beams</h3>
-  <div class="btnrow">
-    <button class="btn" data-ex="cantilever">Cantilever</button>
-    <button class="btn" data-ex="portal">Portal frame</button>
-    <button class="btn" data-ex="ring">Ring</button>
-    <button class="btn" data-ex="pile">Pile in waves</button>
-  </div>
   <h3>Status box: time, memory, speed and mesh</h3>
   <label class="switch"><span>Show the box under the picture</span><input id="swMeter" type="checkbox"></label>
   <p id="mNow"></p>
@@ -141,6 +136,16 @@
     <li><b>The second line</b> is the mesh that the next solve works on: shells, beams, rods and solid cells (&ldquo;cells&rdquo;), the nodes, and the unknowns, which the memory follows most. Plates count as shells, since one element does both. Where the line has no room for the full numbers they are rounded to thousands (k). Parameters has them in full, with the links, springs and masses. The modes of a sketch and of the 3D Floater [beam] use shorter beams than Solve, and the box shows those while the modes are on the screen.</li>
   </ul>
   <p>A web page cannot see the clock of the processor in GHz, how busy it is, or how much memory the device has left. So the box gives no GHz, no share of the processor and no limit.</p>
+  </div>
+  <div id="menuEx" data-pane="ex" hidden>
+  <h3>Beams</h3>
+  <div class="btnrow">
+    <button class="btn" data-ex="cantilever">Cantilever</button>
+    <button class="btn" data-ex="portal">Portal frame</button>
+    <button class="btn" data-ex="ring">Ring</button>
+    <button class="btn" data-ex="pile">Pile in waves</button>
+  </div>
+  </div>
 </div>
 <div id="params2" class="sheet" hidden>
   <div class="head"><h2>Parameters</h2><button class="btn" data-close>Done</button></div>

@@ -376,7 +376,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   // every menu offers the same full list of examples, and each one opens on its own screen
   const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
   const allEx = labs('#menu [data-ex], #menu #b3Ex, #menu [data-exo]');
-  ok(allEx.split('|').length === 20 && /^3D Floater \[beam\]\|Cantilever\|Portal frame\|Ring\|Pile in waves\|3D Floater \[cell\/plate\]\|3D floater w\/ internal\|Wind turbine\|Square plate\|ML Plate\|/.test(allEx), 'the 2D menu lists all twenty examples: ' + allEx);
+  ok(allEx.split('|').length === 20 && /^3D Floater \[beam\]\|Cantilever\|Portal frame\|Ring\|Pile in waves\|3D Floater \[cell\/plate\]\|3D floater w\/ internal\|Wind turbine\|Square plate\|/.test(allEx) && /\|ML Plate$/.test(allEx), 'the 2D menu lists all twenty examples, ML Plate last in a section of its own: ' + allEx);
   ok(sel(t, '[data-exo]').length === 15 && sel(t, '[data-ex]').length === 4 && sel(t, '#b3Ex').length === 1, 'one list of examples in the whole app');
   t.click('#bMenu'); ok(sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === '2d' && sel(t, '#menu .cur').length === 0 && !/Elastic modulus/.test(t.text('menu')), 'from the 2D sketch it shows how to use the sketch, and no values');
   t.click('#menu [data-exo="tank"]'); await t.wait(30); t.click('#bSMenu');

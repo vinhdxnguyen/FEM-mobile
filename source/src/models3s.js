@@ -204,7 +204,8 @@ var FEMSX = (function (F, H) {
         for (i = 1; i < 32; i++) for (j = 1; j < 32; j++) f.push(c * (i * i / (a * a) + j * j / (b * b)));
         return f.sort(function (x, y) { return x - y; });
       } };
-  }, { nums: [{ key: 'a', label: 'Side along x', unit: 'm', v: 3, lo: 0.1, hi: 50 }, { key: 'b', label: 'Side along y', unit: 'm', v: 2, lo: 0.1, hi: 50 },
+  }, { group: 'ml',   // in the menu it stands under Machine learning, not with the other plates
+    nums: [{ key: 'a', label: 'Side along x', unit: 'm', v: 3, lo: 0.1, hi: 50 }, { key: 'b', label: 'Side along y', unit: 'm', v: 2, lo: 0.1, hi: 50 },
       { key: 'x', label: 'Load, middle along x', unit: 'm', v: 0.5, lo: -25, hi: 25 }, { key: 'y', label: 'Load, middle along y', unit: 'm', v: 0.3, lo: -25, hi: 25 },
       { key: 'lx', label: 'Load, length along x', unit: 'm', v: 0.9, lo: 0.001, hi: 50 }, { key: 'ly', label: 'Load, length along y', unit: 'm', v: 0.6, lo: 0.001, hi: 50 }],
     fit: function (o) {   // the loaded rectangle stays on the plate
