@@ -4,6 +4,8 @@
    'run':   a calculation that was cut short, as photo3d/light/work.js writes it.
    'shape': the finished shape with every change made to it, as photo3d/shape.js writes it.
    'about': its sizes in words, for the list in the app.
+   'go':    where the app opens when this folder is left, { to: 'outline', at (the time), made (which photo) }. It is written here and not into the session's storage, of which
+            a page that a browser holds in the background can see an old state.
    The network lies in the other store, photo3d, which the test pages use too, so a device that has it never loads it again. */
 globalThis.FEMKept = (function () {
   'use strict';
@@ -21,7 +23,7 @@ globalThis.FEMKept = (function () {
       return d ? new Promise(function (ok) {
         try {
           var t = d.transaction('kept', mode), q = f(t.objectStore('kept')), v; q.onsuccess = function () { v = q.result; };
-          t.oncomplete = function () { ok(mode === 'readwrite' ? true : v); }; t.onabort = t.onerror = function () { ok(undefined); };
+          t.oncomplete = function () { ok(mode === 'readwrite' ? true : v); }; t.onabort = t.onerror = function () { if (mode === 'readwrite' || again) return ok(undefined); base = null; ok(ask(mode, f, true)); };
         } catch (e) { base = null; ok(again ? undefined : ask(mode, f, true)); }   // a phone may close the store of a page that was away: it is opened once more
       }) : undefined;
     });

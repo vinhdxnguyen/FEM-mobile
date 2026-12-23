@@ -141,7 +141,7 @@
   }
   var sure = false, away = false;
   $('back1').addEventListener('click', leave); $('done').addEventListener('click', leave);
-  $('fix').addEventListener('click', function () { try { sessionStorage.setItem('femmobile.full.fix', '1'); } catch (e) { /* Photo then opens on its first screen */ } leave(); });
+  $('fix').addEventListener('click', function () { Promise.race([K.put('go', { to: 'outline', at: Date.now(), made: made }), new Promise(function (ok) { setTimeout(ok, 1000); })]).then(leave); });
   $('go').addEventListener('click', function () { if (!busy && image) build(main === 'fast').catch(stopped); });
   $('other').addEventListener('click', function () { if (!busy && image) build(false).catch(stopped); });
   $('stop').addEventListener('click', function () { keep('left', '1'); busy = false; location.reload(); });   // loading the page again ends every step at once and gives all memory back
@@ -168,7 +168,8 @@
       if (Shape.has()) show('foot', true); if (photo || !Shape.has()) { if (photo) $('noneText').textContent = 'Nothing is left of the object in this cut-out. Go back to Photo and pick the object again.'; else if (OPEN) $('noneText').textContent = 'The full 3D object is no longer on this device. Go back to Photo and make a new one.'; show('none', true); }
       return;
     }
-    photo = null; if (was && kept('of') !== String(mark())) was = null; seen();       // what is told of another picture is over try { card = !PHONE && navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (e) { card = null; }
+    photo = null; if (was && kept('of') !== String(mark())) was = null; seen();       // what is told of another picture is over
+    try { card = !PHONE && navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (e) { card = null; }
     await waiting(); var ready = (await here()).left < 8;
     if (was || half) {
       show('last', true); var where = half ? 'The parts that were finished are kept, so it can go on from there.' : 'What was downloaded is kept.';

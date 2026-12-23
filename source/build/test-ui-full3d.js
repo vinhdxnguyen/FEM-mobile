@@ -30,7 +30,6 @@ async function app(opts) {
     if (opts.image) w.createImageBitmap = () => Promise.resolve(opts.image);
     Object.defineProperty(w.navigator, 'serviceWorker', { value: { ready: Promise.resolve({}), register: (u) => { seen.helpers.push(u); return Promise.resolve({ active: {} }); } }, configurable: true });
     if (opts.offline) { Object.defineProperty(w.navigator, 'onLine', { value: false, configurable: true }); w.caches = { match: () => Promise.resolve(opts.saved ? {} : undefined) }; }
-    if (opts.session) Object.keys(opts.session).forEach((k) => w.sessionStorage.setItem(k, opts.session[k]));
   } }, opts.more));
   const was = t.win.Element.prototype.getBoundingClientRect; t.win.Element.prototype.getBoundingClientRect = function () { return this.id === 'phCv' || this.id === 'phStage' ? RECT : was.call(this); };
   t.seen = seen; t.bases = bases; t.ph = () => t.api().x.photo; t.st = () => t.ph().state(); t.shown = (id) => { for (let e = t.doc.getElementById(id); e; e = e.parentElement) if (e.hidden) return false; return true; };
@@ -99,10 +98,12 @@ const F_in = (t, q) => t.win.FEMSolid.inside(t.win.FEMPhoto.sample(t.st().o, 72)
   t.ph().open(pic.img, pic.pic, { m: near320, w: 320, h: 320 }); t.seen.went.length = 0; t.click('#phFull'); t.click('#phCancel'); await wait(60); ok(t.seen.went.length === 0 && t.st() === null && !t.kept().has('photo'), 'Cancel stops it on its way, and nothing of the photo stays', [t.seen.went, [...t.kept().keys()]]); t.kept().set('photo', d);
   // ---------- C. back to correct it ----------
   const bases = t.bases, o0 = JSON.stringify(d.outline.o); t.close();
-  t = await app({ bases, session: { 'femmobile.full.fix': '1' } }); await till(() => t.st());
+  bases.get('femmobile-full3d').get('kept').set('go', { to: 'outline', at: Date.now() }); t = await app({ bases }); await till(() => t.st());
   ok(t.st() && t.st().step === 'correct' && t.api().x.places() === 'photo', 'Correct the outline comes back to the same photo');
   ok(JSON.stringify(t.st().o) === o0 && t.st().holes.length === 1, 'with the outline and the hole as they were');
-  ok(t.win.sessionStorage.getItem('femmobile.full.fix') === null, 'once');
+  await wait(20); ok(!t.kept().has('go'), 'once');
+  { t.click('#phCancel'); const back = async (at) => { t.kept().set('go', { to: 'outline', at }); const e = new t.win.Event('pageshow'); e.persisted = true; t.win.dispatchEvent(e); await wait(40); };
+    await back(Date.now() - 3600000); ok(t.st() === null && !t.kept().has('go'), 'a way back from long ago is not taken'); await back(Date.now()); ok(t.st() && t.st().step === 'correct', 'a page that the browser held in the background comes back to the outline too'); }
   t.click('#phNext'); t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo');
   ok(alpha(235, 160) === 0 && alpha(240, 230) === 255, 'and it goes on with the same cut-out');
   // the lists
@@ -166,7 +167,7 @@ const F_in = (t, q) => t.win.FEMSolid.inside(t.win.FEMPhoto.sample(t.st().o, 72)
       t.ph().open(pt.img, pt.pic); const w1 = t.st().scan.objects[0], w2 = truth.two.objects.map((T) => T.reduce((s, p) => [s[0] + p[0] / T.length, s[1] + p[1] / T.length], [0, 0])); if (t.st().step === 'pick') drag([w2[0]]); r('#phFlat'); r('#phBack'); r('#phBack'); r('#phDraw'); size(20); drag([w2[1], [w2[1][0] + 60, w2[1][1]], [w2[1][0] + 60, w2[1][1] + 50]]);
       ok(t.st().step === 'correct' && t.st().obj !== w1 && !t.st().obj.root && !t.st().hist.length && F_in(t, w2[1]), 'painting by hand makes an object of its own'); r('#phNext'); ok(t.st().step === 'kind', 'and then the choice comes', t.st().step); r('#phFlat'); r('#phNext'); ok(t.st().step === 'size', 'a flat part goes on to its length'); r('#phCancel'); ok(t.errors.length === 0, 'no errors', t.errors); t.close();
       // back from the full 3D object: what found the object is remembered, and a painted outline is not offered to be thrown away
-      n = 0; t = await app({ image: cup.canvas, session: { 'femmobile.full.fix': '1' }, bases: new Map([['femmobile-full3d', new Map([['kept', new Map([['photo', Object.assign({}, d, { by: 'the colours alone. The tool that finds the object did not run, because memory ran out. This is it. (Out of memory)' })]])]])]]) }); await till(() => t.st() && t.st().step === 'correct');
+      n = 0; t = await app({ image: cup.canvas, bases: new Map([['femmobile-full3d', new Map([['kept', new Map([['go', { to: 'outline', at: Date.now() }], ['photo', Object.assign({}, d, { by: 'the colours alone. The tool that finds the object did not run, because memory ran out. This is it. (Out of memory)' })]])]])]]) }); await till(() => t.st() && t.st().step === 'correct');
       t.click('#phNext'); ok(/did not run, because memory ran out/.test(t.text('phNote')) && !/Out of memory/.test(t.text('phNote')), 'back from the full 3D object the warning is still there', t.text('phNote')); t.click('#phFix'); t.click('#phPaint'); size(8); drag([[500, 480], [600, 480]]); t.click('#phNext'); ok(t.hidden('phNote') && !t.shown('phRetry'), 'after a correction by hand it is gone', t.text('phNote')); t.seen.went.length = 0; t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo'); ok(/^the colours alone.*Out of memory\) Then corrected by hand\.$/.test(d.by), 'and the report still says what found it', d.by); t.close();
     }
     // nothing at all is found: the whole object by hand
@@ -280,8 +281,8 @@ const F_in = (t, q) => t.win.FEMSolid.inside(t.win.FEMPhoto.sample(t.st().o, 72)
   // the ways in and out
   p = page({ bases: new Map() }); await till(() => p.shown('none')); ok(/no photo here yet/.test(p.text('none')), 'without a photo and a shape it says where to go'); p.w.close();
   p = page({ bases: new Map(), hash: '#open' }); await till(() => p.shown('none')); ok(/no longer on this device/.test(p.text('none')), 'a shape that is gone is told'); p.w.close();
-  p = page({ bases: fresh(), agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', standalone: true }); p.w.navigator.gpu = { requestAdapter: () => Promise.resolve({}) }; await till(() => p.shown('two') && p.text('size')); ok(/Home Screen keeps its own files/.test(p.text('size')) && !p.shown('other'), 'on the Home Screen of an iPhone it warns of a second download, and offers the processor only', p.text('size'));
-  p.click('fix'); await till(() => p.seen.back); ok(p.w.sessionStorage.getItem('femmobile.full.fix') === '1' && p.seen.back === 1, 'Correct the outline leads back to it'); p.w.close();
+  const home = fresh(); p = page({ bases: home, agent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', standalone: true }); p.w.navigator.gpu = { requestAdapter: () => Promise.resolve({}) }; await till(() => p.shown('two') && p.text('size')); ok(/Home Screen keeps its own files/.test(p.text('size')) && !p.shown('other'), 'on the Home Screen of an iPhone it warns of a second download, and offers the processor only', p.text('size'));
+  p.click('fix'); await till(() => p.seen.back); ok((keptOf(home).get('go') || {}).to === 'outline' && p.seen.back === 1, 'Correct the outline leads back to it'); p.w.close();
   p = page({ bases: b }); await till(() => p.shown('two') && p.shown('drop') === false); p.w.document.querySelector('details').open = true; await till(() => !p.$('drop').hidden); p.click('drop'); ok(net.has(NET + 'decoder.onnx') && /Tap again/.test(p.text('drop')), 'deleting the network asks once more'); p.click('drop'); await till(() => [...net.keys()].every((k) => k.indexOf(NET) !== 0)); ok([...net.keys()].every((k) => k.indexOf(NET) !== 0) && keptOf(b).has('photo'), 'then it goes, and the photo stays'); ok(p.errors.length === 0, 'no errors', p.errors); p.w.close();
   console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL the test itself stopped:', e); process.exit(1); });

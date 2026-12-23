@@ -550,17 +550,18 @@
   }
   /* Back from the page of the full 3D object to correct the outline: the photo is still kept, with the cut-out and the outline as they were. */
   function again3() {
-    var on = ''; try { on = sessionStorage.getItem('femmobile.full.fix'); sessionStorage.removeItem('femmobile.full.fix'); } catch (e) { /* then not */ }
-    if (!on) return false;
-    place('photo'); K.get('photo').then(function (d) {
-      if (!d || st) return; var c = document.createElement('canvas'), n = d.w * d.h, m = new Float32Array(n), i, x2, img; c.width = d.w; c.height = d.h; x2 = c.getContext('2d'); img = x2.createImageData(d.w, d.h);
+    var x = window.FEMSketch && window.FEMSketch.x, from = x && x.places(), way;
+    return K.get('go').then(function (to) {
+      if (!to) return null; way = to; K.del('go'); return st || !(Date.now() - to.at < 60000) ? null : K.get('photo');
+    }).then(function (d) {
+      if (d && ((way.made && d.made !== way.made) || (x && x.places() !== 'photo' && x.places() !== from))) return;       // another photo by now, or the user has gone elsewhere
+      if (!d || st) return; place('photo'); var c = document.createElement('canvas'), n = d.w * d.h, m = new Float32Array(n), i, x2, img; c.width = d.w; c.height = d.h; x2 = c.getContext('2d'); img = x2.createImageData(d.w, d.h);
       for (i = 0; i < 4 * n; i++) if (i % 4 === 3) { m[i >> 2] = d.px[i] / 255; img.data[i] = 255; } else img.data[i] = d.px[i];
       x2.putImageData(img, 0, 0); open(img, c, { m: m, w: d.w, h: d.h, exact: true }); if (!st.obj) return;
       if (st.net && d.outline) { st.o = d.outline.o; st.tol = d.outline.tol; st.holes = d.outline.holes; st.obj.base = { o: copy(st.o), holes: holesOn().map(function (h) { return copy(h.o); }) }; }
       st.by = d.by || ''; if (/^the colours alone/.test(st.by) && !/by hand/.test(st.by)) st.alone = st.by.replace(/^the colours alone\. /, '').replace(/ \([^]*$/, '');
       st.way = 'full'; go('correct');
     });
-    return true;
   }
   function removeFull(keys, said) {
     return Promise.all(keys.map(K.get)).then(function (was) {
@@ -668,7 +669,7 @@
     var x = window.FEMSketch && window.FEMSketch.x;
     if (x) x.photo = { home: home, hush: hush, open: open, close: close, state: function () { return st; }, view: view, resize: resize, leave: function (to) { location.href = to; } };
     if (FULL && /\/full3d\/(index\.html)?$/.test(location.pathname)) { location.replace('../'); return; }      // the kept copy of the app answered for the page beside it: back to where it belongs
-    if (FULL && again3()) return;
+    if (FULL) again3();
     /* left from Photo last time, or a phone that dropped the page while its camera was open: back to it, unless a link names something else */
     try { if (x && !/^#./.test(location.hash) && x.places() === '2d' && localStorage.getItem('femmobile.place') === 'photo') x.go('photo'); } catch (e) { /* the sketch it is */ }
   }
