@@ -857,6 +857,20 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
       t.close();
     }
   }
+  // ---------- T. half size while the model is moved ----------
+  {
+    const t = open(O()); await t.wait(40); t.click('#b3Open'); await t.wait(120); t.click('[data-m3="erase"]'); t.click('[data-e3w="tap"]'); t.frame();
+    const at = (k) => { const b = t.api().buffers(), s = t.surface(), w = Math.round(390 * b.rs), h = Math.round(560 * b.rs); return b.rs === (k === 'half' ? r0 / 2 : r0) && b.bw === w && b.bh === h && s.width === w && s.height === h && b.img.width === w && b.img.data.length === 4 * w * h && b.idb.length === w * h && b.zb.length === w * h && b.idb.some((v) => v > 0); };
+    const r0 = t.api().buffers().rs, go = (type, x, y, o) => t.rawEv(type, 1, x, y, o), copy = () => t.api().buffers().idb.slice();
+    let c0 = JSON.stringify(t.cam()); go('pointerdown', 100, 300); go('pointermove', 103, 302); ok('T a finger that hardly moves leaves the picture sharp', at('full')); go('pointermove', 130, 310); go('pointermove', 150, 320);
+    ok('T while a finger turns the model the picture, its numbers and its depth are at half size', at('half') && JSON.stringify(t.cam()) !== c0); go('pointerup', 150, 320);
+    ok('T and at full size as soon as it lifts', at('full')); { const a = copy(); t.frame(); const b = t.api().buffers().idb; ok('T drawn afresh at once', a.every((v, k) => v === b[k])); }
+    go('pointerdown', 100, 300, { shiftKey: true }); go('pointermove', 120, 310); go('pointermove', 125, 312); ok('T the same while it is moved', at('half')); go('pointercancel', 125, 312); ok('T sharp again when the touch is cancelled', at('full'));
+    go('pointerdown', 150, 280); t.rawEv('pointerdown', 2, 240, 280); go('pointermove', 140, 280); ok('T the same in a pinch', at('half')); t.rawEv('pointerup', 2, 240, 280); ok('T sharp again when one of the two fingers lifts', at('full')); go('pointermove', 180, 300); go('pointerup', 180, 300); ok('T and the finger left down changes nothing', at('full'));
+    t.api().fit(); t.frame(); const key = t.S().supports[0].key, held = () => t.S().supports.some((q) => q.key === key); t.drag([100, 300], [120, 310]); t.drag([120, 310], [100, 300]); t.tapNode(key); ok('T a tap after a turn still picks its point', !held() && at('full'));
+    t.click('#b3Undo'); t.click('[data-e3w="box"]'); go('pointerdown', 60, 100); go('pointermove', 80, 120); go('pointermove', 90, 130); ok('T a box is drawn over the sharp picture', !!t.ui().box3 && at('full')); go('pointercancel', 90, 130); ok('T and stays so', at('full'));
+    ok('T no errors', t.errors.length === 0, t.errors.join('|')); t.close();
+  }
   // ---------- S. the symbols of supports, shared with the other screens ----------
   {
     const u = open(O()); await u.wait(40);

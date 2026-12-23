@@ -91,6 +91,34 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t.close();
   t = H.open({ hash: '#panel' }); await t.wait(10); ok(t.cam().el < 0, 'the stiffened panel starts seen from below'); t.close();
 
+  /* ---------- B2. half size while the model is moved ---------- */
+  t = H.open({ hash: '#beam' }); await t.wait(10); t.click('#toolsS [data-ms="load"]'); t.frame();
+  {
+    const at = (k) => { const b = t.api().buffers(), s = t.surface(), w = Math.round(390 * b.rs), h = Math.round(560 * b.rs); return b.rs === (k === 'half' ? r0 / 2 : r0) && b.bw === w && b.bh === h && s.width === w && s.height === h && b.img.width === w && b.img.data.length === 4 * w * h && b.idb.length === w * h && b.zb.length === w * h && b.idb.some((v) => v > 0); };
+    const r0 = t.api().buffers().rs, go = (type, x, y, o) => t.rawEv(type, 1, x, y, o), copy = () => t.api().buffers().idb.slice();
+    let c0 = JSON.stringify(t.cam()); go('pointerdown', 100, 300); go('pointermove', 103, 302); ok(at('full'), 'a finger that hardly moves leaves the picture sharp'); go('pointermove', 130, 310); go('pointermove', 150, 320);
+    ok(at('half') && JSON.stringify(t.cam()) !== c0, 'while a finger turns the model the picture, its numbers and its depth are at half size'); go('pointerup', 150, 320);
+    ok(at('full'), 'and at full size as soon as it lifts'); { const a = copy(); t.frame(); const b = t.api().buffers().idb; ok(a.every((v, k) => v === b[k]), 'drawn afresh at once'); }
+    go('pointerdown', 100, 300, { shiftKey: true }); go('pointermove', 120, 310); go('pointermove', 125, 312); ok(at('half'), 'the same while it is moved'); go('pointercancel', 125, 312); ok(at('full'), 'sharp again when the touch is cancelled');
+    go('pointerdown', 150, 280); t.rawEv('pointerdown', 2, 240, 280); go('pointermove', 140, 280); ok(at('half'), 'the same in a pinch'); t.rawEv('pointerup', 2, 240, 280); ok(at('full'), 'sharp again when one of the two fingers lifts'); go('pointermove', 180, 300); go('pointerup', 180, 300); ok(at('full'), 'and the finger left down changes nothing');
+    t.click('#bSFit'); t.frame(); const f = t.ex().byName['Top'], id = t.ex().regions.indexOf(f) + 1, clear = () => { const b = t.api().buffers(), labs = t.api().labels(); return f.nodes.map((q) => t.api().screen(q)).find((p) => b.idb[Math.floor(p[1] * b.rs) * b.bw + Math.floor(p[0] * b.rs)] === id && !labs.some((l) => p[0] > l.x0 - 4 && p[0] < l.x1 + 4 && p[1] > l.y0 - 4 && p[1] < l.y1 + 4)); };
+    let p = clear(); go('pointerdown', p[0], p[1]); ok(at('full'), 'a finger put down leaves the picture sharp'); go('pointerup', p[0], p[1]); ok(at('full') && t.ui().sel === 'Top', 'a tap picks the top face, the picture sharp');
+    t.ui().sel = null; t.drag([100, 300], [120, 310]); t.drag([120, 310], [100, 300]); p = clear(); t.tapScreen(p[0], p[1]); ok(t.ui().sel === 'Top', 'and the same after a turn there and back (got ' + t.ui().sel + ')');
+    t.click('[data-ms="select"]'); t.click('[data-sw="box"]'); go('pointerdown', 60, 100); go('pointermove', 200, 300); go('pointermove', 330, 460); ok(!!t.ui().box && at('full'), 'a box is drawn over the sharp picture'); go('pointerup', 330, 460); ok(at('full'), 'and stays so');
+    t.click('[data-sw="tap"]'); go('pointerdown', 100, 300); go('pointermove', 120, 300); go('pointermove', 125, 300); t.resizeTo(700, 330); { const b = t.api().buffers(); ok(b.rs < 1.2 && b.bw === Math.round(700 * b.rs) && b.idb.length === b.bw * b.bh, 'a phone turned in the middle stays at half size'); } go('pointerup', 125, 300); { const b = t.api().buffers(); ok(b.rs > 1.5 && b.bw === Math.round(700 * b.rs) && b.idb.length === b.bw * b.bh, 'and is sharp after'); }
+    ok(t.errors.length === 0, 'no errors: ' + t.errors.join(' | ')); t.close();
+  }
+
+  /* in a browser, which can make a picture on memory it is given, the half-size picture lies in the memory of the whole one */
+  t = H.open({ hash: '#beam', before(w) { w.ImageData = require('@napi-rs/canvas').ImageData; } }); await t.wait(10); t.frame();
+  {
+    const b0 = t.api().buffers(), go = (type, x, y) => t.rawEv(type, 1, x, y);
+    go('pointerdown', 100, 300); go('pointermove', 130, 310); go('pointermove', 150, 320);
+    const b1 = t.api().buffers(); ok(b1.bw < b0.bw && b1.img.data.buffer === b0.img.data.buffer && b1.zb.buffer === b0.zb.buffer && b1.idb.buffer === b0.idb.buffer && b1.idb.some((v) => v > 0), 'there the half-size picture uses the memory of the whole one');
+    go('pointerup', 150, 320); const b2 = t.api().buffers(); ok(b2.img === b0.img && b2.zb === b0.zb && b2.idb === b0.idb && b2.idb.some((v) => v > 0), 'and the whole one is back, with no new buffers, when the finger lifts');
+    ok(t.errors.length === 0, 'no errors: ' + t.errors.join(' | ')); t.close();
+  }
+
   /* ---------- C. every named edge and face can be picked, in every example ---------- */
   for (const id of IDS) {
     t = H.open({ hash: '#' + id }); await t.wait(10);

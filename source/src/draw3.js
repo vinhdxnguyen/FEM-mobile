@@ -6,24 +6,31 @@ var FEMDraw = (function () {
   'use strict';
   var ceil = Math.ceil, floor = Math.floor;
   var E = -1e-5;   // how far outside a triangle, as a share of it, a pixel still counts: two triangles side by side then leave no gap
-  var bw = 0, bh = 0, img = null, px = null, zb = null, idb = null, em = null;
+  var bw = 0, bh = 0, img = null, px = null, zb = null, idb = null, em = null, all = null;   // all: the buffers at their whole size
   var LL = null, LR = null, PL = null, PR = null, shown = null;   // each row's first and last pixel: of the layer being drawn, of the whole picture; the box that is on the canvas
   var P8 = new Uint8ClampedArray(4), P32 = new Uint32Array(P8.buffer);
   var id = 0, col = 0, lut = null, shade = 1, alpha = 255, lastK = -1, lastC = 0, cut = null, cutE = 0;
 
   /* ---------- the buffers ---------- */
-  function size(ctx, w, h) {
-    if (!img || bw !== w || bh !== h) {
-      bw = w; bh = h; img = null;   // the old ones can go before the new ones are made
-      px = zb = idb = em = null;
-      img = ctx.createImageData(w, h); px = new Uint32Array(img.data.buffer, img.data.byteOffset, w * h);
-      zb = new Float32Array(w * h); idb = new Int16Array(w * h); em = new Uint8Array(w * h);
-      LL = new Int32Array(h); LR = new Int32Array(h); PL = new Int32Array(h); PR = new Int32Array(h);
+  /* An empty picture of w by h pixels. With w1 and h1, no larger than w and h, the picture is that size and lies in the first part of
+     the same memory: going from one to the other and back makes no new buffers. */
+  function size(ctx, w, h, w1, h1) {
+    if (!all || all.w !== w || all.h !== h) {
+      free();   // the old ones can go before the new ones are made
+      all = { w: w, h: h, img: ctx.createImageData(w, h), zb: new Float32Array(w * h), idb: new Int16Array(w * h), em: new Uint8Array(w * h),
+        LL: new Int32Array(h), LR: new Int32Array(h), PL: new Int32Array(h), PR: new Int32Array(h) };
     }
-    px.fill(0); zb.fill(-Infinity); idb.fill(0); em.fill(0); LL.fill(w); LR.fill(-1); PL.fill(w); PR.fill(-1); shown = null;
+    bw = w1 || w; bh = h1 || h; img = all.img; zb = all.zb; idb = all.idb; em = all.em; LL = all.LL; LR = all.LR; PL = all.PL; PR = all.PR;
+    if (bw !== w || bh !== h) {
+      var n = bw * bh, d = img.data;
+      try { img = new ImageData(new Uint8ClampedArray(d.buffer, d.byteOffset, 4 * n), bw, bh); } catch (e) { img = ctx.createImageData(bw, bh); }   // older browsers: a small picture of its own
+      zb = zb.subarray(0, n); idb = idb.subarray(0, n); em = em.subarray(0, n); LL = LL.subarray(0, bh); LR = LR.subarray(0, bh); PL = PL.subarray(0, bh); PR = PR.subarray(0, bh);
+    }
+    px = new Uint32Array(img.data.buffer, img.data.byteOffset, bw * bh);
+    px.fill(0); zb.fill(-Infinity); idb.fill(0); em.fill(0); LL.fill(bw); LR.fill(-1); PL.fill(bw); PR.fill(-1); shown = null;
     return { img: img, zb: zb, idb: idb };
   }
-  function free() { img = px = zb = idb = em = LL = LR = PL = PR = shown = null; bw = bh = 0; }
+  function free() { all = img = px = zb = idb = em = LL = LR = PL = PR = shown = null; bw = bh = 0; }
   function join() { for (var y = 0; y < bh; y++) { if (LL[y] < PL[y]) PL[y] = LL[y]; if (LR[y] > PR[y]) PR[y] = LR[y]; } }
   /* start a layer: what is drawn next lies over the picture so far, whatever its depth */
   function layer() {

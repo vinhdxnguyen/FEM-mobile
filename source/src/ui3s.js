@@ -36,7 +36,7 @@
      its points at rest and moved, on the screen both ways, their colour values and movements, and which nodes carry a part */
   var SK = null, SW0, SW1, SX0, SY0, SZ0, SX1, SY1, SZ1, ST, SD, LN = null, BN = null, SKID = 30000;
   var W0, W1, X0, Y0, Z0, X1, Y1, Z1, XS, YS, ZS, D = null, FN, FV, FR, FID, FT, EL, LV = [], RF = [];
-  var cv, ov, rctx, ctx, stage, img, zb, idb, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, os = 1, zeps = 0, PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
+  var cv, ov, rctx, ctx, stage, img, zb, idb, cw = 0, ch = 0, bw = 0, bh = 0, rs = 1, rd = 1, os = 1, soft = false, zeps = 0, PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
   var pal, raf = 0, paused = false, calm = false, animT0 = 0, saveTimer = 0, toastTimer = 0, brand0 = '', busy = false, busyKind = '', jobNo = 0, bgJob = null, workTick = 0, hits = [];
   var ghost = null, ghostKey = '', insL = 0, insR = 0;
   var C = null, SC = null, CL = false, BX = [[0, 1], [0, 1], [0, 1]], CAPS = [], NT = null, TM = 0, CEPS = 1e-6, CAPID = 250;   // the section plane: side of each node, the box, the cut faces of a solid
@@ -1093,7 +1093,7 @@
   function onDown(e) {
     if (e.pointerType === 'mouse' && e.button > 2) return;
     blurVal(); disarmS();
-    if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
+    if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; still(); }   // a finger whose end never arrived must not turn the next touch into a pinch
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
     var p = pos(e); ptrs[e.pointerId] = p;
     if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : (ui.mode === 'select' && ui.sw === 'box') || (ui.mode === 'erase' && ui.rm.way === 'box') ? 'box' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
@@ -1106,18 +1106,18 @@
     if (gest.kind === 'wait') return;
     if (gest.kind === 'two') {
       if (nPtr() < 2) return;
-      var t = two(); cam.ox += t.cx - gest.cx; cam.oy += t.cy - gest.cy; zoomAt(t.cx, t.cy, t.d / gest.d); gest.cx = t.cx; gest.cy = t.cy; gest.d = t.d; draw(); return;
+      var t = two(); cam.ox += t.cx - gest.cx; cam.oy += t.cy - gest.cy; zoomAt(t.cx, t.cy, t.d / gest.d); gest.cx = t.cx; gest.cy = t.cy; gest.d = t.d; moving(); return;
     }
     if (gest.kind === 'box') { if (!gest.moved && Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 8) return; gest.moved = true; ui.box = [gest.x0, gest.y0, p[0], p[1]]; draw(); return; }
     if (!gest.moved) { if (Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 8) return; gest.moved = true; gest.x = p[0]; gest.y = p[1]; return; }
     var dx = p[0] - gest.x, dy = p[1] - gest.y; gest.x = p[0]; gest.y = p[1];
     if (gest.kind === 'pan') { cam.ox += dx; cam.oy += dy; cam.auto = false; } else { cam.az -= dx * 0.009; cam.el = clamp(cam.el + dy * 0.009, -1.5, 1.5); }
-    draw();
+    moving();
   }
   function onUp(e) {
     if (!(e.pointerId in ptrs)) return;
     delete ptrs[e.pointerId];
-    var n = nPtr();
+    var n = nPtr(); if (n < 2) still();
     if (gest && gest.kind === 'box' && gest.moved && n === 0) { var bx = ui.box; ui.box = null; if (bx && e.type !== 'pointercancel') { if (ui.mode === 'erase') rmBox(bx); else boxSelect(bx); } else draw(); }
     if (gest && (gest.kind === 'turn' || gest.kind === 'pan' || gest.kind === 'box') && !gest.moved && !gest.btn && n === 0 && e.type !== 'pointercancel' && Date.now() - gest.t < 800) tap(gest.x0, gest.y0);
     if (n === 0) { gest = null; saveSoon(); }
@@ -2085,18 +2085,28 @@
     var r = stage.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height); if (w < 2 || h < 2) return;
     try { var cs = window.getComputedStyle($('optsS')); insL = Math.max(0, (parseFloat(cs.paddingLeft) || 10) - 10); insR = Math.max(0, (parseFloat(cs.paddingRight) || 10) - 10); } catch (e) { insL = insR = 0; }
     var dpr = window.devicePixelRatio || 1, d = clamp(Math.sqrt(MAXPIX / (w * h)), 0.75, clamp(dpr, 1, 2)), o = clamp(dpr, 1, 3);
-    if (w === cw && h === ch && d === rs && o === os && img) return;
+    if (w === cw && h === ch && d === rd && o === os && img) return;
     /* a turned phone or a new window size fits the model again, unless the view was zoomed or moved by hand */
     var refit = !cam.fitted || (cam.auto && (Math.abs(w - cw) > 40 || Math.abs(h - ch) > 80));
     if (cw && !refit) { cam.ox += (w - cw) / 2; cam.oy += (h - ch) / 2; }
-    cw = w; ch = h; rs = d; os = o; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
-    cv.width = bw; cv.height = bh; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
-    ghost = null; var pic = PIC.size(rctx, bw, bh); img = pic.img; zb = pic.zb; idb = pic.idb;
+    cw = w; ch = h; rd = d; os = o; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
+    sizes();
     if (refit) fitView();
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
+  /* the picture at its sharpness at rest (rd), or at half of it while the model is moved by hand */
+  function sizes() {
+    var w = Math.max(1, Math.round(cw * rd)), h = Math.max(1, Math.round(ch * rd));
+    rs = soft ? Math.min(rd, Math.max(rd / 2, 0.5)) : rd; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
+    cv.width = bw; cv.height = bh;
+    ghost = null; var pic = PIC.size(rctx, w, h, bw, bh); img = pic.img; zb = pic.zb; idb = pic.idb;
+  }
+  /* the view was turned, moved or pinched: the first time, the picture goes to half size, which is drawn at once since the canvas is wiped */
+  function moving() { if (soft || !img) { draw(); return; } soft = true; sizes(); drawNow(); }
+  /* the moving stopped: the picture is sharp again, and fresh for the next tap */
+  function still() { if (soft) { soft = false; sizes(); drawNow(); } }
   /* a closed screen gives its pictures back to the phone; opening it again makes new ones */
-  function rest() { img = zb = idb = ghost = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
+  function rest() { soft = false; img = zb = idb = ghost = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
   function open(id) {
     if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
     if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; S.level = 1; EX = null; camSaved = false; }

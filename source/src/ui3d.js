@@ -71,7 +71,7 @@
   var ui = { wMore: false, on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, vec: [1, 1, 0], useVec: false, wat: null, val: { F: 2.5, M: 100, q: 50, p: 1 }, pw: false, wvec: [1, 0, 0], sel3: { on: 'p', way: 'tap', L: { p: [], m: [], f: [] } }, box3: null, rm: { way: 'tap', what: 'both', items: null, src: '' }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
     modes: null, modeIx: 0, amp: 1, field: 'u', ss: null, sc: null, ranges: {}, uLo: 0, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
-  var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, os = 1, bw = 0, bh = 0, img = null, zb = null, idb = null, pal, brand0 = '', PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
+  var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, rd = 1, os = 1, soft = false, bw = 0, bh = 0, img = null, zb = null, idb = null, pal, brand0 = '', PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
   var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), fIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null, C = null, CL = false, BB = [[0, 0], [0, 0], [0, 0]];
   var toastTimer = null, raf = 0, animT0 = 0, saveTimer = null, ptrs = {}, gest = null, paused = false, calm = false, busy = false, bgJob = null, glyphCol = null;
   function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
@@ -681,7 +681,7 @@
   function onDown(e) {
     if (e.pointerType === 'mouse' && e.button > 2) return;
     blurLoad();
-    if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; }   // a finger whose end never arrived must not turn the next touch into a pinch
+    if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; still(); }   // a finger whose end never arrived must not turn the next touch into a pinch
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
     var p = pos(e); ptrs[e.pointerId] = p;
     if (nPtr() === 1) gest = { kind: (e.button === 2 || e.shiftKey) ? 'pan' : ((ui.mode === 'select' && ui.sel3.way === 'box') || (ui.mode === 'erase' && ui.rm.way === 'box')) && !e.button ? 'box' : 'turn', btn: e.button || 0, x: p[0], y: p[1], x0: p[0], y0: p[1], t: Date.now(), moved: false };
@@ -695,17 +695,17 @@
     if (gest.kind === 'box') { if (!gest.moved && Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 6) return; gest.moved = true; ui.box3 = [gest.x0, gest.y0, p[0], p[1]]; draw(); return; }
     if (gest.kind === 'two') {
       if (nPtr() < 2) return;
-      var t = two(); cam.ox += t.cx - gest.cx; cam.oy += t.cy - gest.cy; zoomAt(t.cx, t.cy, t.d / gest.d); gest.cx = t.cx; gest.cy = t.cy; gest.d = t.d; draw(); return;
+      var t = two(); cam.ox += t.cx - gest.cx; cam.oy += t.cy - gest.cy; zoomAt(t.cx, t.cy, t.d / gest.d); gest.cx = t.cx; gest.cy = t.cy; gest.d = t.d; moving(); return;
     }
     if (!gest.moved) { if (Math.hypot(p[0] - gest.x0, p[1] - gest.y0) < 8) return; gest.moved = true; gest.x = p[0]; gest.y = p[1]; return; }
     var dx = p[0] - gest.x, dy = p[1] - gest.y; gest.x = p[0]; gest.y = p[1];
     if (gest.kind === 'pan') { cam.ox += dx; cam.oy += dy; cam.auto = false; } else { cam.az -= dx * 0.009; cam.el = clamp(cam.el + dy * 0.009, -1.5, 1.5); }
-    draw();
+    moving();
   }
   function onUp(e) {
     if (!(e.pointerId in ptrs)) return;
     delete ptrs[e.pointerId];
-    var n = nPtr();
+    var n = nPtr(); if (n < 2) still();
     if (gest && gest.kind === 'box' && n === 0 && e.type !== 'pointercancel') { var bx = ui.box3; ui.box3 = null; if (gest.moved && bx) { if (ui.mode === 'erase') rmBox(bx); else boxSel(bx); } else tap(gest.x0, gest.y0); draw(); }
     else if (gest && (gest.kind === 'turn' || gest.kind === 'pan') && !gest.moved && !gest.btn && n === 0 && e.type !== 'pointercancel' && Date.now() - gest.t < 800) tap(gest.x0, gest.y0);
     if (n === 0) { gest = null; if (ui.box3) { ui.box3 = null; draw(); } saveSoon(); }
@@ -1514,13 +1514,12 @@
     if (!ui.on) return;
     var r = stage.getBoundingClientRect(), w = Math.round(r.width), h = Math.round(r.height); if (w < 2 || h < 2) return;
     var dpr = window.devicePixelRatio || 1, d = clamp(Math.sqrt(MAXPIX / (w * h)), 0.75, clamp(dpr, 1, 2)), o = clamp(dpr, 1, 3);
-    if (w === cw && h === ch && d === rs && o === os && img) return;
+    if (w === cw && h === ch && d === rd && o === os && img) return;
     /* a turned phone or a new window size fits the model again, unless the view was zoomed or moved by hand */
     var refit = !cam.fitted || (cam.auto && (Math.abs(w - cw) > 40 || Math.abs(h - ch) > 80));
     if (cw && !refit) { cam.ox += (w - cw) / 2; cam.oy += (h - ch) / 2; }
-    cw = w; ch = h; rs = d; os = o; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
-    cv.width = bw; cv.height = bh; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
-    var pic = PIC.size(rctx, bw, bh); img = pic.img; zb = pic.zb; idb = pic.idb;
+    cw = w; ch = h; rd = d; os = o; ov.width = Math.max(1, Math.round(cw * os)); ov.height = Math.max(1, Math.round(ch * os));
+    sizes();
     if (refit) fitView();
     drawNow();   // a canvas is wiped when its size changes, so draw at once
   }
@@ -1534,8 +1533,19 @@
     S.open = true; save(); sync(); resize(); draw();
     resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
   }
+  /* the picture at its sharpness at rest (rd), or at half of it while the model is moved by hand */
+  function sizes() {
+    var w = Math.max(1, Math.round(cw * rd)), h = Math.max(1, Math.round(ch * rd));
+    rs = soft ? Math.min(rd, Math.max(rd / 2, 0.5)) : rd; bw = Math.max(1, Math.round(cw * rs)); bh = Math.max(1, Math.round(ch * rs));
+    cv.width = bw; cv.height = bh;
+    var pic = PIC.size(rctx, w, h, bw, bh); img = pic.img; zb = pic.zb; idb = pic.idb;
+  }
+  /* the view was turned, moved or pinched: the first time, the picture goes to half size, which is drawn at once since the canvas is wiped */
+  function moving() { if (soft || !img) { draw(); return; } soft = true; sizes(); drawNow(); }
+  /* the moving stopped: the picture is sharp again, and fresh for the next tap */
+  function still() { if (soft) { soft = false; sizes(); drawNow(); } }
   /* a closed screen gives its pictures back to the phone; opening it again makes new ones */
-  function rest() { img = zb = idb = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
+  function rest() { soft = false; img = zb = idb = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
   function close() {
     if (!ui.on) return;
     hideToast(); closeSheets();
