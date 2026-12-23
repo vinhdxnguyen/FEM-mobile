@@ -9,6 +9,7 @@ use crate::meter::{ops, span};
 use crate::order::{min_degree, nested_dissection, neighbours, Graph};
 use crate::skyline::{Numbering, Skyline};
 use crate::spchol::SparseChol;
+use std::rc::Rc;
 
 pub const CAP: f64 = 1.2e9;
 /// Memory a sparse factor may take before the automatic choice turns to the iterative solver (bytes).
@@ -33,6 +34,8 @@ pub struct Model3s {
     /// Parts that are not elements of the mesh: beams, rods, springs and stiff links between two nodes,
     /// and springs from one node to the ground.
     pub ext: Vec<Ext>,
+    /// The distinct tables of those parts.
+    tables: Tables,
 }
 
 /// A part joined to one or two nodes of the mesh, given by its stiffness in the model's own axes:
@@ -42,15 +45,11 @@ pub struct Ext { pub nodes: Vec<u32>, pub k: Table, pub m: Table }
 /// Unknowns of a part at most: two nodes with six each.
 const PART: usize = 12;
 /// A symmetric table of a part, kept as one half: row after row from the diagonal on. A hull with a beam along every stiffener has
-/// tens of thousands of these, and whole they would take twice the room.
-pub struct Table { n: usize, v: Box<[f64]> }
+/// tens of thousands of these, and whole they would take twice the room. Most of them are alike: parts with the same table hold it
+/// together (see `Tables`), so it is never changed.
+#[derive(Clone)]
+pub struct Table { n: usize, v: Rc<[f64]> }
 impl Table {
-    /// From the whole table, n rows of n; an empty one stays empty.
-    pub fn new(n: usize, whole: &[f64]) -> Table {
-        if whole.is_empty() { return Table { n, v: Box::new([]) }; }
-        assert!(n <= PART); let mut v = Vec::with_capacity(n * (n + 1) / 2); for a in 0..n { v.extend_from_slice(&whole[a * n + a..a * n + n]); }
-        Table { n, v: v.into_boxed_slice() }
-    }
     pub fn is_empty(&self) -> bool { self.v.is_empty() }
     pub fn some(&self) -> bool { self.v.iter().any(|&v| v != 0.0) }
     pub fn at(&self, a: usize, b: usize) -> f64 { let (a, b) = if a <= b { (a, b) } else { (b, a) }; self.v[a * (2 * self.n - a + 1) / 2 + b - a] }
@@ -61,9 +60,31 @@ impl Table {
         &out[..n * n]
     }
 }
+/// Every table of a model's parts once: a new part whose table is one of these, to the last bit, gets that one.
+/// They are looked up by a number worked out from their bits, the ones with the same first bits of it chained one after the other.
+#[derive(Default)]
+struct Tables { held: Vec<(u64, u32, Table)>, head: Vec<u32> }
+impl Tables {
+    /// There are two to this power chains.
+    const HEADS: u32 = 10;
+    /// The table with one half of the whole one, n rows of n; an empty one stays empty.
+    fn get(&mut self, n: usize, whole: &[f64]) -> Table {
+        assert!(n <= PART); let mut half = [0.0f64; PART * (PART + 1) / 2]; let mut len = 0;
+        if !whole.is_empty() { for a in 0..n { half[len..len + n - a].copy_from_slice(&whole[a * n + a..a * n + n]); len += n - a; } }
+        let half = &half[..len]; let mut h = n as u64;
+        for v in half { h = (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x9e37_79b9_7f4a_7c15); }
+        if self.head.is_empty() { self.head = vec![u32::MAX; 1 << Self::HEADS]; }
+        let at = (h >> (64 - Self::HEADS)) as usize; let mut i = self.head[at];
+        while i != u32::MAX {
+            let (g, next, t) = &self.held[i as usize];
+            if *g == h && t.n == n && t.v.len() == len && t.v.iter().zip(half).all(|(a, b)| a.to_bits() == b.to_bits()) { return t.clone(); }
+            i = *next;
+        }
+        let t = Table { n, v: half.into() }; self.held.push((h, self.head[at], t.clone())); self.head[at] = self.held.len() as u32 - 1;
+        t
+    }
+}
 impl Ext {
-    /// A part from its whole tables; `m` empty when it has no mass.
-    pub fn new(nodes: Vec<u32>, nd: usize, k: &[f64], m: &[f64]) -> Ext { let n = nodes.len() * nd; Ext { nodes, k: Table::new(n, k), m: Table::new(n, m) } }
     /// The mass that moves when the part is shifted along x as a whole.
     pub fn mass(&self, nd: usize) -> f64 {
         if self.m.is_empty() { return 0.0; }
@@ -105,8 +126,10 @@ pub struct ModesState {
 
 impl Model3s {
     pub fn new(kind: i32, x: Vec<f64>, conn: Vec<u32>, emat: Vec<u32>, mats: Vec<Mat>, kd: f64) -> Model3s {
-        Model3s { kind, elem: by_kind(kind), x, conn, emat, mats, kd, modes: None, bad: std::cell::Cell::new(false), ext: Vec::new() }
+        Model3s { kind, elem: by_kind(kind), x, conn, emat, mats, kd, modes: None, bad: std::cell::Cell::new(false), ext: Vec::new(), tables: Tables::default() }
     }
+    /// Add a part from its whole tables; `m` empty when it has no mass.
+    pub fn part(&mut self, nodes: Vec<u32>, k: &[f64], m: &[f64]) { let n = nodes.len() * self.nd(); let (k, m) = (self.tables.get(n, k), self.tables.get(n, m)); self.ext.push(Ext { nodes, k, m }); }
     pub fn nen(&self) -> usize { self.elem.nen() }
     pub fn nd(&self) -> usize { self.elem.nd() }
     pub fn nn(&self) -> usize { self.x.len() / 3 }
@@ -216,13 +239,13 @@ impl Model3s {
         }
     }
     /// Structure of the sparse factor, on whichever order needs less work: minimum degree, or nested dissection by coordinates.
+    /// The second is given up as soon as it has come to the work of the first.
     pub fn sparse_symbolic(&self, g: &Graph) -> SparseChol {
         let (nn, nd) = (self.bn(), self.bd());
         let a = SparseChol::plan(g, nd, min_degree(nn, g));
         // a joined model: the two blocks of a node sit at the node's place
         let xs: std::borrow::Cow<'_, [f64]> = if self.kind == 2 { let mut v = Vec::with_capacity(2 * self.x.len()); for c in self.x.chunks(3) { v.extend_from_slice(c); v.extend_from_slice(c); } std::borrow::Cow::Owned(v) } else { std::borrow::Cow::Borrowed(&self.x[..]) };
-        let b = SparseChol::plan(g, nd, nested_dissection(nn, g, &xs));
-        if b.flops < a.flops { b } else { a }
+        SparseChol::plan_under(g, nd, nested_dissection(nn, g, &xs), a.flops).unwrap_or(a)
     }
     pub fn numbering(&self, fix: &[u8]) -> Numbering { Numbering::best(self.nn(), self.nd(), self.nen(), &self.conn_all(), fix, &self.graph()) }
 
@@ -755,8 +778,8 @@ mod tests {
         let (k1, k2, f0) = (2000.0, 500.0, 30.0);
         for method in [1, 2] {
             let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
-            m.ext.push(Ext::new(vec![0, 1], 3, &spring(k1, [1.0, 0.0, 0.0]), &[]));
-            m.ext.push(Ext::new(vec![1, 2], 3, &spring(k2, [1.0, 0.0, 0.0]), &[]));
+            m.part(vec![0, 1], &spring(k1, [1.0, 0.0, 0.0]), &[]);
+            m.part(vec![1, 2], &spring(k2, [1.0, 0.0, 0.0]), &[]);
             let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1, 0, 1, 1]; let mut f = vec![0.0; 9]; f[6] = f0;
             let o = Opts { cap: 0.0, method, mem: 1e9, rtol: 1e-10 };
             let r = m.solve(&fix, &f, &o, &mut |_, _| true).ok().expect("solves");
@@ -771,9 +794,9 @@ mod tests {
         let (kg, kj, f0) = (1000.0, 4000.0, 60.0);
         for method in [1, 2] {
             let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
-            m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &[]));
+            m.part(vec![0, 1], &spring(kj, [1.0, 0.0, 0.0]), &[]);
             let ground = vec![kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg];
-            m.ext.push(Ext::new(vec![0], 3, &ground, &[])); m.ext.push(Ext::new(vec![1], 3, &ground, &[]));
+            m.part(vec![0], &ground, &[]); m.part(vec![1], &ground, &[]);
             let fix = vec![0u8; 6]; let f = vec![0.0, 0.0, 0.0, f0, 0.0, 0.0];
             let r = m.solve(&fix, &f, &Opts { cap: 0.0, method, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true).ok().expect("solves");
             // the load splits between the near ground spring and the way through the joining spring and the far one
@@ -789,7 +812,7 @@ mod tests {
         let (k, mass) = ([400.0, 900.0, 2500.0], 4.0);
         for method in [1, 2] {
             let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
-            m.ext.push(Ext::new(vec![0], 3, &[k[0], 0.0, 0.0, 0.0, k[1], 0.0, 0.0, 0.0, k[2]], &[mass, 0.0, 0.0, 0.0, mass, 0.0, 0.0, 0.0, mass]));
+            m.part(vec![0], &[k[0], 0.0, 0.0, 0.0, k[1], 0.0, 0.0, 0.0, k[2]], &[mass, 0.0, 0.0, 0.0, mass, 0.0, 0.0, 0.0, mass]);
             m.modes_begin(&[0u8; 3], 3, &Opts { cap: 0.0, method, mem: 1e9, rtol: 0.0 }, 1e-10, 40).ok().expect("begins");
             while !m.modes_round().ok().expect("round") {}
             let st = m.modes.as_ref().unwrap();
@@ -805,8 +828,8 @@ mod tests {
         for method in [1, 2] { for held in [false, true] {
             let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
             let mut mm = vec![0.0; 36]; for i in 0..6 { mm[i * 7] = mass; }
-            m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &mm));
-            for n in 0..3 { m.ext.push(Ext::new(vec![n], 3, &[kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg], &[])); }
+            m.part(vec![0, 1], &spring(kj, [1.0, 0.0, 0.0]), &mm);
+            for n in 0..3 { m.part(vec![n], &[kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg], &[]); }
             let fix = [0, 0, held as u8, 0, 0, 0, 1, 1, 1];
             m.modes_begin(&fix, 3, &Opts { cap: 0.0, method, mem: 1e9, rtol: 0.0 }, 1e-10, 40).ok().expect("begins");
             let sig = m.modes.as_ref().unwrap().sig; let sway = 2.0 * kg / (2.0 * mass);
@@ -819,9 +842,21 @@ mod tests {
     #[test]
     fn a_table_gives_back_the_whole() {
         let n = 12; let whole: Vec<f64> = (0..n * n).map(|i| { let (a, b) = (i / n, i % n); (a.min(b) * 100 + a.max(b)) as f64 + 0.5 }).collect();
-        let t = Table::new(n, &whole); let mut out = [0.0; PART * PART];
+        let mut all = Tables::default(); let t = all.get(n, &whole); let mut out = [0.0; PART * PART];
         assert_eq!(t.whole(&mut out), &whole[..]); for a in 0..n { for b in 0..n { assert_eq!(t.at(a, b), whole[a * n + b]); } }
-        assert!(Table::new(n, &[]).is_empty() && !Table::new(2, &[0.0; 4]).some() && t.some());
+        assert!(all.get(n, &[]).is_empty() && !all.get(2, &[0.0; 4]).some() && t.some());
+    }
+    /// The same table is held once, however many parts have it; one that differs in a single bit, a zero's sign or its size is another.
+    #[test]
+    fn like_tables_are_held_once() {
+        let mut all = Tables::default(); let a = [2.0, -1.0, -1.0, 2.0]; let t = all.get(2, &a);
+        for _ in 0..5 { assert!(Rc::ptr_eq(&t.v, &all.get(2, &a).v)); } assert_eq!(all.held.len(), 1);
+        let (mut b, mut c) = (a, [0.0; 4]); b[3] = f64::from_bits(2f64.to_bits() + 1); let (tb, tc) = (all.get(2, &b), all.get(2, &c)); c[0] = -0.0; let td = all.get(2, &c);
+        assert!(tb.at(1, 1) == b[3] && t.at(1, 1) == 2.0 && tc.at(0, 0).is_sign_positive() && td.at(0, 0).is_sign_negative()); assert_eq!(all.held.len(), 4);
+        assert!(all.get(1, &[]).is_empty() && all.get(2, &[]).n == 2); assert_eq!(all.held.len(), 6);
+        // more tables than chains: each is still found, and is its own
+        let many: Vec<Table> = (0..5000).map(|i| all.get(1, &[i as f64])).collect(); let n = all.held.len();
+        for (i, t) in many.iter().enumerate() { assert!(t.at(0, 0) == i as f64 && Rc::ptr_eq(&t.v, &all.get(1, &[i as f64]).v)); } assert_eq!(all.held.len(), n);
     }
     /// The force of a stiff link on a body that has drifted: both ends moved by 0.3, the link gives a tiny bit more, and the force is that
     /// bit times its stiffness, to the last digits, as if the body had not moved.
@@ -829,7 +864,7 @@ mod tests {
     fn a_link_keeps_its_digits_on_a_drifting_body() {
         let (k, give) = (2f64.powi(44), 2f64.powi(-50));
         let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
-        m.ext.push(Ext::new(vec![0, 1], 3, &spring(k, [0.6, 0.8, 0.0]), &[]));
+        m.part(vec![0, 1], &spring(k, [0.6, 0.8, 0.0]), &[]);
         let f = m.internal(&[0.3, 0.3, 0.3, 0.3 + give, 0.3, 0.3]);
         let want = k * 0.36 * ((0.3 + give) - 0.3);
         assert!((f[3] - want).abs() < 1e-12 * want && (f[0] + want).abs() < 1e-12 * want, "{} {} {}", f[0], f[3], want);
@@ -838,7 +873,7 @@ mod tests {
     #[test]
     fn parts_force_a_factor() {
         let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
-        m.ext.push(Ext::new(vec![0, 1], 3, &spring(100.0, [1.0, 0.0, 0.0]), &[]));
+        m.part(vec![0, 1], &spring(100.0, [1.0, 0.0, 0.0]), &[]);
         let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1]; let f = vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0];
         for method in [0, 3, 4, 5] {
             let r = m.solve(&fix, &f, &Opts { cap: 0.0, method, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true).ok().expect("solves");

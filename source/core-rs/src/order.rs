@@ -212,6 +212,9 @@ mod tests {
         let mut seen = vec![false; nn]; for &v in &o { assert!(!seen[v as usize]); seen[v as usize] = true; } assert!(seen.iter().all(|&s| s));
         let (a, b): (SparseChol, SparseChol) = (SparseChol::plan(&g, 6, o), SparseChol::plan(&g, 6, nested_dissection(nn, &g, &x)));
         assert!(a.flops < 1.6 * b.flops, "{:e} {:e}", a.flops, b.flops);
+        // a plan with a limit on its work: given up where that is reached, the same as ever where it is not
+        let again = |most: f64| SparseChol::<f64>::plan_under(&g, 6, min_degree(nn, &g), most);
+        assert!(again(a.flops).is_none() && again(0.5 * a.flops).is_none()); let c = again(a.flops * (1.0 + 1e-12)).expect("fits"); assert!(c.flops == a.flops && c.perm == a.perm && c.bytes() == a.bytes());
         let g2 = neighbours(2 * nn, 8, &twin); let o2 = min_degree(2 * nn, &g2); let c: SparseChol = SparseChol::plan(&g2, 3, o2);
         assert!(c.flops < 1.6 * b.flops, "{:e} {:e}", c.flops, b.flops);
         for bad in [0usize, 1, 2] { let g = Graph { ptr: (0..=bad).map(|_| 0).collect(), list: Vec::new() }; assert_eq!(min_degree(bad, &g).len(), bad); }

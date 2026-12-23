@@ -76,7 +76,9 @@ struct Pan { c0: usize, c1: usize, rows: Vec<u32>, zeros: f64 }
 impl<T: Store> SparseChol<T> {
     /// Structure of the factor of a matrix on this graph (a node may be missing from its own list), b unknowns a node.
     /// Cheap; tells the memory and the work before any number is computed.
-    pub fn plan(g: &Graph, b: usize, perm: Vec<u32>) -> SparseChol<T> {
+    pub fn plan(g: &Graph, b: usize, perm: Vec<u32>) -> SparseChol<T> { SparseChol::plan_under(g, b, perm, f64::INFINITY).unwrap() }
+    /// The same for an order that is wanted only if it needs less work than `most_work`: None as soon as that is reached.
+    pub fn plan_under(g: &Graph, b: usize, perm: Vec<u32>, most_work: f64) -> Option<SparseChol<T>> {
         let nn = perm.len(); let mut place = vec![0u32; nn]; for (k, &v) in perm.iter().enumerate() { place[v as usize] = k as u32; }
         let perm = by_branches(&perm, &tree(g, &perm, &place)); for (k, &v) in perm.iter().enumerate() { place[v as usize] = k as u32; }
         let most = (WIDE / b).max(1); let mut pans: Vec<Pan> = Vec::new();
@@ -88,7 +90,7 @@ impl<T: Store> SparseChol<T> {
             let mut rows: Vec<u32> = Vec::new(); mark[j] = j as u32; let v = perm[j] as usize;
             for &m in &g.list[g.ptr[v]..g.ptr[v + 1]] { let i = place[m as usize]; if i as usize > j && mark[i as usize] != j as u32 { mark[i as usize] = j as u32; rows.push(i); } }
             for c in std::mem::take(&mut kids[j]) { for &i in &pans[c as usize].rows { if i as usize > j && mark[i as usize] != j as u32 { mark[i as usize] = j as u32; rows.push(i); } } }
-            rows.sort_unstable(); fill += rows.len(); let c = rows.len() as f64 + 1.0; flops += c * c * (b * b * b) as f64;
+            rows.sort_unstable(); fill += rows.len(); let c = rows.len() as f64 + 1.0; flops += c * c * (b * b * b) as f64; if flops >= most_work { return None; }
             let mut p = Pan { c0: j, c1: j + 1, rows, zeros: 0.0 };
             // join the panel right before this one while its columns end here, its rows start here and few zeros come in
             while let Some(q) = pans.last() {
@@ -106,7 +108,7 @@ impl<T: Store> SparseChol<T> {
         let mut first = Vec::with_capacity(done.len() + 1); let mut rptr = vec![0usize]; let mut vptr = vec![0usize]; let mut rows = Vec::with_capacity(done.iter().map(|p| p.rows.len()).sum());
         for p in done { let n = (p.c1 - p.c0) * b; first.push(p.c0 as u32); vptr.push(vptr[vptr.len() - 1] + n * (n + 1) / 2 + p.rows.len() * b * n); rows.extend_from_slice(&p.rows); rptr.push(rows.len()); }
         first.push(nn as u32);
-        SparseChol { b, nn, perm, place, first, rptr, rows, vptr, val: Vec::new(), fill, flops }
+        Some(SparseChol { b, nn, perm, place, first, rptr, rows, vptr, val: Vec::new(), fill, flops })
     }
     /// The same from a block matrix (its own nodes in its lists or not).
     pub fn symbolic(a: &BlockCsr, perm: Vec<u32>) -> SparseChol<T> { let g = Graph { ptr: a.ptr.clone(), list: a.col.clone() }; SparseChol::plan(&g, a.b, perm) }

@@ -257,8 +257,8 @@ enum HFac { Sparse(SparseChol), Cg(BlockCsr, Vec<f64>) }
 struct Later { x: Vec<f64>, mem: f64 }
 /// The structure of the factor, on whichever order needs less work: nested dissection by coordinates or minimum degree.
 fn plan_factor(nn: usize, g: &Graph, x: &[f64]) -> SparseChol {
-    let (a, b): (SparseChol, SparseChol) = (SparseChol::plan(g, 1, nested_dissection(nn, g, x)), SparseChol::plan(g, 1, min_degree(nn, g)));
-    if b.flops < a.flops { b } else { a }
+    let a = SparseChol::plan(g, 1, nested_dissection(nn, g, x));
+    SparseChol::plan_under(g, 1, min_degree(nn, g), a.flops).unwrap_or(a)
 }
 /// The operator of the steps in time, and of the solve at rest (s = 0). All vectors run over all the nodes; held ones stay zero.
 pub struct HeatOp { n: usize, fix: Vec<u8>, cap: Vec<f64>, fac: HFac, rtol: f64, pub its: usize, pub kind: i32, pub bytes: f64, pub cancelled: bool, last: Vec<f64>, r: Vec<f64>, d: Vec<f64>, w: Vec<f64>, later: Option<Later>, solves: usize }
