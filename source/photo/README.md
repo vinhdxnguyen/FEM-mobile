@@ -20,6 +20,7 @@ scan.objects[0].outline                               // { pts: [[x, y], ...], s
 - `wider(scan, object, dir)`: the next wider (`dir` 1) or narrower (`dir` -1) find at the spot of an object that `grow` found, or `null`. The evenly coloured pieces come first and the whole object inside its closed edge last.
 - `join(scan, a, b)`: two objects as one. They must touch, or face each other, one above the other or side by side, no further apart than a tenth of the picture; that gap is filled straight across and the result has `bridged` set. A part joined later against one side of such a gap widens the fill. The new object takes their place in the list. `null` when they lie further apart.
 - `part(scan, x, y)`: the piece that has the colour under the point. It parts two touching objects of different colours.
+- `cutout(scan, m, w, h)`: the object that a rough cut-out shows. `m` holds `w` x `h` numbers from 0 (ground) to 1 (object) over the whole picture, as a trained network gives them. Where the search found the same object by itself, that find is taken, because its edge is closer and it sees small holes. Otherwise the cut-out is laid onto the edges of the photo with a guided filter, from far to near, and traced. The object comes first in `scan.objects`. `null` when the cut-out is empty or covers everything.
 - `fit(contour, tol, fine)`: fits a traced edge again, coarser or finer.
 - `hole(scan, outline, x, y)`: the outline of a hole round a touched spot inside an outline, or `null` where the picture shows no closed edge there. It leaves `scan.objects` as it is.
 - `square(outline)`: turns an outline that lies a little askew and sets nearly level or plumb sides exactly so. The result has `turn: { by, about }`, the turn that was made.
@@ -49,10 +50,14 @@ The rim of a hole is set anew once it is found. What shows through a hole mostly
 - `measure(surface)`: `{ volume, area, closed }` of any such surface.
 - `volume(part)`, `area(part)`, `check(part)`, `read(data)`: the exact volume and area, what is wrong with a part (an empty text when it is sound), and a part from what was saved.
 
+## The object finder
+
+In the app the object is found by U²-Net in its small form (`u2netp`, 4.6 MB, Apache 2.0). `full3d/cut.js` runs it in a worker and gives the cut-out that `cutout` takes. It knows what the object is and only roughly where it ends; `cutout` finds the edge. `try.html`, opened in a browser on the published site, runs the real network on the drawn pictures of this folder, or with `?pic=` on any picture whose site allows it, and holds the outlines against the true ones.
+
 ## Tests
 
 The tools come from `source/build` (`npm install` there once).
 
 - `node make-pictures.js` draws the 18 test pictures in `pictures/` and writes `pictures/truth.json` with the true outlines. The pictures are drawn by the script. None is a real photo. `room.jpg` is a busy scene with a shaded mug of three colours, for the search from a touched spot, and `flange.jpg` a plate with four holes.
-- `node test-outline.js` checks the fit on exact shapes and on every picture: how many objects, how far the outline lies from the true one, sides, arcs, holes, cut flags, picking by a point, the search from a touched spot, joining parts, the outlines of holes and the change to metres.
+- `node test-outline.js` checks the fit on exact shapes and on every picture: how many objects, how far the outline lies from the true one, sides, arcs, holes, cut flags, picking by a point, the search from a touched spot, joining parts, the outlines of holes, rough cut-outs laid onto the edges, and the change to metres.
 - `node test-solid.js` checks the solid against shapes with a known volume, the rule for a changed size, what is refused, that every surface is closed, and the models of nine pictures against the true drawings.

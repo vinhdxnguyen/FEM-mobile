@@ -1,15 +1,18 @@
 /* FEM Sketch: Photo, the place beside the 2D sketch and 3D. The picture is read on this device and never sent anywhere.
-   It opens on Add photo and the model kept last (#phHome). Steps: add a photo -> pick the object (only when the photo shows none or more than one) -> check the outline by hand
-   -> give one known length -> choose what to build: a 3D model or a 2D sketch. The search and the fitting are in source/photo/outline.js
-   (FEMPhoto); this file is only the screen for it. The finished outline goes to the 2D sketch through FEMSketch.x.addOutline, or with its
-   holes into a solid (source/photo/solid.js) that uimodel.js (FEMModelUI) shows on this same screen, where its sizes are typed. */
+   It opens on Add photo and the models kept last (#phHome). Steps: add a photo -> the object is found -> choose a flat part or a full 3D object.
+   Flat part: check the outline by hand -> give one known length -> choose what to build: a 3D model or a 2D sketch. The outline goes to the 2D sketch
+   through FEMSketch.x.addOutline, or with its holes into a solid (source/photo/solid.js) that uimodel.js (FEMModelUI) shows on this same screen, where its sizes are typed.
+   Full 3D object: the cut-out goes into a store on the device (FEMKept, full3d/keep.js), and the page in full3d/ takes it from there.
+   The object is found by a small trained network (full3d/cut.js), and its edge by the search in source/photo/outline.js (FEMPhoto), which also works alone
+   where the network cannot be had. The version of the app that is one single file has no folder beside it: there is only the flat part, found by the search alone. */
 (function () {
   'use strict';
   var P = window.FEMPhoto, F = window.FEMSolid, M = window.FEMModelUI, hyp = Math.hypot, PI = Math.PI;
   function $(id) { return document.getElementById(id); }
+  var K = window.FEMKept, FULL = window.__PWA__ && K ? 'full3d/' : '';      // the folder with the full 3D object, beside the page
   var MAXSIDE = 1280;          // a photo is made this small before the search: enough for an outline, and light on a phone's memory
   var COLORS = ['#ff2d95', '#00b7ff', '#ffb400', '#2fd07a', '#b388ff', '#ff7043', '#26c6da', '#d4e157'];
-  var TITLE = { busy: 'Add photo', pick: 'Pick the object', correct: 'Check the outline', size: 'Give one length', build: 'Build it as', model: 'Your 3D model' };
+  var TITLE = { busy: 'Add photo', pick: 'Pick the object', kind: 'Your object', correct: 'Check the outline', size: 'Give one length', build: 'Build it as', model: 'Your 3D model' };
   var HOLE = '#00b7ff';
   var UNIT = { mm: 0.001, cm: 0.01, m: 1 };
   var st = null;               // the flow while it is open
@@ -80,9 +83,30 @@
       if (src.close) src.close();
       if (src.blobUrl) URL.revokeObjectURL(src.blobUrl);
       var img = x.getImageData(0, 0, c.width, c.height);
-      setTimeout(function () { if (st === job) open(img, c); }, 30);      // the busy line shows before the search starts
+      return find(job, img, c).then(function (cut) { setTimeout(function () { if (st === job) open(img, c, cut, job); }, 30); });      // the busy line shows before the search starts
     }).catch(function () { if (st === job) { close(); say('That file could not be read as a picture.', 'warn'); } });
   }
+  /* Where the object is, roughly: { m, w, h }, w x h numbers from 0 to 1 over the whole picture. From the picture itself where it is cut out already, and
+     otherwise from the trained network, which works away from the page. Null where that cannot be had: then the search in outline.js finds it alone. */
+  function find(job, img, c) {
+    var n = img.width * img.height, D = img.data, clear = 0, i, side = 320; for (i = 0; i < n; i++) if (D[4 * i + 3] < 20) clear++;
+    if (clear > 0.02 * n) { var a = new Float32Array(n); for (i = 0; i < n; i++) a[i] = D[4 * i + 3] / 255; return Promise.resolve({ m: a, w: img.width, h: img.height }); }
+    if (!FULL || !window.Worker) return Promise.resolve(null);
+    var s = document.createElement('canvas'); s.width = s.height = side; var g2 = s.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(c, 0, 0, side, side);
+    return new Promise(function (ok) {
+      var w = null; function over(v) { job.skip = null; if (w) w.terminate(); w = null; ok(v); }
+      try { w = new window.Worker(FULL + 'cut.js', { type: 'module' }); } catch (e) { return over(null); }
+      job.skip = function () { over(null); }; job.first = !flag('finder');
+      w.onmessage = function (e) {
+        var d = e.data; if (d.m) return over({ m: d.m, w: side, h: side });
+        if (d.bad) { job.lost = true; return over(null); }
+        job.first = false; flag('finder', '1'); if (st === job) sync();       // everything is here, now it looks
+      };
+      w.onerror = function () { job.lost = true; over(null); };
+      w.postMessage({ px: g2.getImageData(0, 0, side, side).data }); sync();
+    });
+  }
+  function flag(k, v) { try { if (v) localStorage.setItem('femmobile.' + k, v); return localStorage.getItem('femmobile.' + k); } catch (e) { return ''; } }
   /* a short message over Photo, with a button when there is something to take back */
   var sayT = 0;
   function say(msg, kind, btn, fn) {
@@ -91,22 +115,24 @@
   }
   function hush() { clearTimeout(sayT); var t = $('toastP'); t.hidden = true; t.lastElementChild.onclick = null; }
   function place(to) { var x = window.FEMSketch && window.FEMSketch.x; if (x && x.go) x.go(to); }
-  /* img = { data, width, height }; pic = something to draw as the backdrop (a canvas), or nothing */
-  function open(img, pic) {
-    st = { step: 'pick', W: img.width, H: img.height, pic: pic || null, scan: P.scan(img), obj: null, tap: null, o: null, holes: [], turns: [], hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm' };
+  /* img = { data, width, height }; pic = something to draw as the backdrop (a canvas), or nothing; cut = where the object is, from find(), or nothing */
+  function open(img, pic, cut, job) {
+    st = { cut: cut || null, net: null, way: '', step: 'pick', W: img.width, H: img.height, pic: pic || null, scan: P.scan(img), obj: null, tap: null, o: null, holes: [], turns: [], hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm' };
     $('photo').hidden = false; $('phLen').value = ''; $('phUnit').value = 'm';
     cv = $('phCv'); g = cv.getContext('2d');
+    st.net = cut ? P.cutout(st.scan, cut.m, cut.w, cut.h) : null; var lost = job && job.lost ? 'The tool that finds objects could not be loaded, so the app looked for the outline by itself.' : '';
+    if (st.net) { choose(st.net, null); return resize(); }
     var mid = st.scan.objects.length ? null : P.at(st.scan, st.W / 2, st.H / 2);   // nothing stood out: most photos have the object in the middle
-    if (mid) { choose(mid, null); st.msg = 'This is what lies in the middle of the photo. If it is not your object, go Back and tap your object.'; sync(); }
-    else if (st.scan.objects.length === 1) choose(st.scan.objects[0], null); else go('pick');
-    resize();
+    if (mid) { choose(mid, null); st.msg = 'This is what lies in the middle of the photo. If it is not your object, go Back and tap your object.'; }
+    else if (st.scan.objects.length === 1) { choose(st.scan.objects[0], null); st.msg = lost; } else { go('pick'); st.msg = lost; }
+    fresh();
   }
-  function close() { st = null; if (M) M.stop(); $('photo').hidden = true; }
-  function choose(obj, tap, more) {   // more: the same object grown or joined, so Undo leads back to what it was
+  function close() { if (st && st.skip) st.skip(); st = null; if (M) M.stop(); $('photo').hidden = true; }
+  function choose(obj, tap, more, stay) {   // more: the same object grown or joined, so Undo leads back to what it was; stay: the outline is being checked already
     if (more) keep(); else st.hist = [];
     st.obj = obj; st.tap = tap; st.o = copy(obj.outline); st.tol = obj.tol; st.sel = -1; st.msg = ''; st.adding = st.holing = false; if (!more) st.made = null;
     st.holes = holesOf(obj, more ? st.holes : null); st.turns = [];
-    st.A = st.B = null; st.marked = false; $('phLen').value = ''; go('correct');
+    st.A = st.B = null; st.marked = false; $('phLen').value = ''; go(more || stay || !FULL ? 'correct' : 'kind');
   }
   /* The known length starts on the longest straight side, or right across where there is none. Markers that the user has not placed
      follow the outline as it is corrected; a length typed for another pair of points is taken out, so that it cannot set a wrong scale. */
@@ -133,8 +159,9 @@
   function metres() { return P.toMetres(st.o, scale()); }
   function sync() {
     var s = st.step, n = st.scan ? st.scan.objects.length : 0, o = st.o, hint = '', note = '';
-    $('phTitle').textContent = TITLE[s];
-    if (s === 'busy') hint = 'Looking for the object in the photo...';
+    $('phTitle').textContent = st.leaving ? 'Full 3D object' : TITLE[s];
+    if (s === 'busy') hint = st.leaving ? 'Opening the full 3D object...' : st.first ? 'Getting the tool that finds the object, about 20 MB. It stays on this device for the next photos.' : 'Looking for the object in the photo...';
+    if (s === 'kind') hint = 'What should it become?' + (st.msg ? '' : ' If this is not your object, go Back and tap it.');
     if (s === 'pick') hint = n > 1 ? 'This photo shows ' + n + ' objects. Tap the one to use.' : n === 1 ? 'Tap the object to use, or another spot to look for an object there.' : 'No object stood out in this photo. Tap the object to look for it there.';
     if (s === 'correct') {
       hint = st.holing ? 'Tap a hole of the object to take it in. A tap on a hole that is marked leaves it out.' : st.adding ? 'Tap another part of the object, such as a lid or a base, to add it to the outline.' : (st.obj.grown ? 'If the outline misses a part, such as a lid or a base, press Add a part and tap it. ' : '') + 'Drag a corner to move it. Drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
@@ -158,12 +185,13 @@
     $('phHint').textContent = hint;
     $('phNote').textContent = note; $('phNote').hidden = !note; $('phNote').classList.toggle('warn', !!st.msg || !!st.msg3 || (s === 'model' && said[1]));
     $('phTools').hidden = s !== 'correct';
+    $('phKind').hidden = s !== 'kind'; $('phSkip').hidden = !(s === 'busy' && st.skip);
     $('phSize').hidden = s !== 'size';
     $('phBuild').hidden = s !== 'build';
     $('phModel').hidden = s !== 'model'; if (s === 'model') M.sync();
     $('phRemove').hidden = !(s === 'model' && !st.o);
     $('phBack').hidden = s === 'busy' || s === 'pick' || (s === 'model' && !st.o);
-    $('phOther').hidden = !(s === 'pick' || s === 'correct');
+    $('phOther').hidden = !(s === 'pick' || s === 'kind' || s === 'correct');
     $('phNext').hidden = !(s === 'correct' || s === 'size' || s === 'model'); $('phNext').textContent = s === 'model' ? 'Done' : 'Next';
     if (s === 'correct') {
       $('phUndo').disabled = !st.hist.length;
@@ -381,8 +409,98 @@
     st = { step: 'model', o: null, hist: [], drag: null, msg: '' }; $('photo').hidden = false; cv = $('phCv'); g = cv.getContext('2d');
     M.start(d.part, { unit: d.unit, fresh: redo }); go('model');
   }
-  function kept() { var d = M.saved(); $('phKept').hidden = !d; $('phKeptTxt').textContent = d ? M.words(d) : ''; }
-  function home() { kept(); $('phHome').scrollTop = 0; }
+  var asked = 0;
+  function kept() {
+    var d = M.saved(), now = ++asked; $('phFlatRow').hidden = !d; $('phKeptTxt').textContent = d ? (FULL ? 'Flat part: ' : '') + M.words(d) : '';
+    if (!FULL) { $('phKept').hidden = !d; return Promise.resolve(); }
+    $('phFirst').hidden = !!flag('finder');
+    return Promise.all([K.has('shape'), K.get('about'), K.has('photo')]).then(function (r) {
+      if (now !== asked) return; var a = r[1] || {};       // a later look has its own answer
+      $('phFullRow').hidden = !r[0]; $('phFullTxt').textContent = 'Full 3D object' + (/[a-z]$/.test(a.width || '') ? ': ' + a.width + ' wide, ' + a.height + ' high, ' + a.depth + ' deep.' : ', without a typed length so far.');
+      $('phHalfRow').hidden = !r[2]; $('phKept').hidden = !(d || r[0] || r[2]);
+    });
+  }
+  function home() { kept(); $('phHome').scrollTop = 0; helper(); }
+
+  /* ---------- the full 3D object, in its own folder ---------- */
+  /* The folder has a small helper of its own (full3d/sw.js), which lets that page use several processor threads. It is started when Photo opens, so it is there in time. */
+  var helped = null;
+  function helper() {
+    if (!FULL || !navigator.serviceWorker) return Promise.resolve();
+    return helped || (helped = navigator.serviceWorker.register(FULL + 'sw.js').then(function (r) {
+      return r.active ? null : new Promise(function (ok) { var w = r.installing || r.waiting; if (!w) return ok(); w.addEventListener('statechange', function () { if (w.state === 'activated' || w.state === 'redundant') ok(); }); });
+    }).catch(function () { helped = null; }));
+  }
+  function visit(to, wanted) {      // with no connection the page opens only when it was kept before. wanted: is it still asked for after the wait
+    var there = navigator.onLine !== false ? Promise.resolve(true) : window.caches ? window.caches.match(new URL(FULL, location.href).href).catch(function () { return null; }) : Promise.resolve(null);
+    return there.then(function (yes) {
+      if (!yes) { say('The full 3D object needs a connection the first time.', 'warn'); return false; }
+      return Promise.race([helper(), new Promise(function (ok) { setTimeout(ok, 6000); })]).then(function () { if (wanted && !wanted()) return false; window.FEMSketch.x.photo.leave(FULL + to); return true; });
+    });
+  }
+  /* The photo with how much of each dot belongs to the object, no larger than the network can use. Without a change by hand that is what the finder said, dot by
+     dot. Where the outline or its holes were changed by hand, and close to there, the outline as it is now counts. */
+  function cutOut() {
+    var k = Math.min(1, 1024 / Math.max(st.W, st.H)), w = Math.max(1, Math.round(st.W * k)), h = Math.max(1, Math.round(st.H * k)), n = w * h, i, x, y, c = document.createElement('canvas'); c.width = w; c.height = h;
+    var x2 = c.getContext('2d'), net = st.net && st.obj === st.net, D, A = null, B = null, m = st.cut;
+    x2.setTransform(1, 0, 0, 1, 0, 0); x2.drawImage(st.pic, 0, 0, w, h); D = x2.getImageData(0, 0, w, h);
+    function painted(o, holes) {     // the inside of an outline without its holes
+      x2.setTransform(1, 0, 0, 1, 0, 0); x2.clearRect(0, 0, w, h); x2.fillStyle = x2.strokeStyle = '#000'; x2.beginPath();
+      [o].concat(holes).forEach(function (o) { P.sample(o, 96).forEach(function (p, j) { if (j) x2.lineTo(p[0] * k, p[1] * k); else x2.moveTo(p[0] * k, p[1] * k); }); x2.closePath(); });
+      x2.fill('evenodd'); return x2.getImageData(0, 0, w, h).data;
+    }
+    function wider(M, r) {      // within r dots to each side of a dot that is on
+      var O = new Uint8Array(n), S = new Uint8Array(n), a, b;
+      for (b = 0; b < h; b++) for (a = 0, i = -1e9; a < w + r; a++) { if (a < w && M[b * w + a]) i = a; if (a >= r && a - i <= 2 * r) S[b * w + a - r] = 1; }
+      for (a = 0; a < w; a++) for (b = 0, i = -1e9; b < h + r; b++) { if (b < h && S[b * w + a]) i = b; if (b >= r && b - i <= 2 * r) O[(b - r) * w + a] = 1; }
+      return O;
+    }
+    /* a hole that the search saw and the finder did not */
+    function missed(q) { var c = F.middle(q.o); return m.m[Math.min(m.h - 1, Math.floor(c[1] / st.H * m.h)) * m.w + Math.min(m.w - 1, Math.floor(c[0] / st.W * m.w))] > 0.5; }
+    var rings = net ? holesOf(st.net) : [], rim = net ? Math.ceil(1.2 * st.net.tol * k) : 0;
+    if (!net || st.hist.length || rings.some(missed)) A = painted(st.o, holesOn().map(shown));
+    if (net && A) {
+      var was = painted(st.net.outline, rings.filter(function (q) { return !missed(q); }).map(function (q) { return q.o; })), N = new Uint8Array(n); B = new Uint8Array(n);
+      for (i = 0; i < n; i++) { N[i] = A[4 * i + 3] > 127 ? 1 : 0; B[i] = N[i] !== (was[4 * i + 3] > 127 ? 1 : 0) ? 1 : 0; }
+      B = wider(B, rim); N = wider(N, rim); for (i = 0; i < n; i++) if (!N[i]) B[i] = 1;       // and well outside of the outline nothing is left of what was cut off
+    }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      i = 4 * (y * w + x) + 3; if (A && !(B && !B[y * w + x])) { D.data[i] = A[i]; continue; }
+      var u = Math.max(0, Math.min(m.w - 1.001, (x + 0.5) * m.w / w - 0.5)), v = Math.max(0, Math.min(m.h - 1.001, (y + 0.5) * m.h / h - 0.5)), a = Math.floor(u), b = Math.floor(v), fu = u - a, fv = v - b, o = b * m.w + a;
+      D.data[i] = 255 * ((m.m[o] * (1 - fu) + m.m[o + 1] * fu) * (1 - fv) + (m.m[o + m.w] * (1 - fu) + m.m[o + m.w + 1] * fu) * fv);
+    }
+    function small(q) { return { pts: q.pts.map(function (p) { return [p[0] * k, p[1] * k]; }), sweep: q.sweep.slice() }; }
+    return { px: D.data, w: w, h: h, made: Date.now(), outline: { o: small(st.o), tol: st.tol * k, holes: st.holes.map(function (q) { return { o: small(shown(q)), on: q.on, own: q.own }; }) } };
+  }
+  function toFull() {
+    var job = st, d = cutOut(); st.step = 'busy'; st.leaving = true;
+    return K.put('photo', d).then(function (ok) {
+      function wanted() { if (st === job) return true; K.del('photo').then(kept); return false; }       // Cancel was pressed meanwhile
+      if (!ok) { if (st !== job) return; st.leaving = false; go('kind'); st.msg = 'This browser did not let the app keep the photo for the next step. It works in a normal tab, not a private one, on a device with some free space.'; return fresh(); }
+      return !wanted() ? null : visit('', wanted).then(function (gone) { if (st !== job) return; if (gone) { close(); kept(); } else { st.leaving = false; go('kind'); } });
+    });
+  }
+  /* Back from the page of the full 3D object to correct the outline: the photo is still kept, with the cut-out and the outline as they were. */
+  function again3() {
+    var on = ''; try { on = sessionStorage.getItem('femmobile.full.fix'); sessionStorage.removeItem('femmobile.full.fix'); } catch (e) { /* then not */ }
+    if (!on) return false;
+    place('photo'); K.get('photo').then(function (d) {
+      if (!d || st) return; var c = document.createElement('canvas'), n = d.w * d.h, m = new Float32Array(n), i, x2, img; c.width = d.w; c.height = d.h; x2 = c.getContext('2d'); img = x2.createImageData(d.w, d.h);
+      for (i = 0; i < 4 * n; i++) if (i % 4 === 3) { m[i >> 2] = d.px[i] / 255; img.data[i] = 255; } else img.data[i] = d.px[i];
+      x2.putImageData(img, 0, 0); open(img, c, { m: m, w: d.w, h: d.h }); if (!st.obj) return;
+      if (st.net && d.outline) { st.o = d.outline.o; st.tol = d.outline.tol; st.holes = d.outline.holes; }
+      st.way = 'full'; go('correct');
+    });
+    return true;
+  }
+  function removeFull(keys, said) {
+    return Promise.all(keys.map(K.get)).then(function (was) {
+      return Promise.all(keys.map(K.del)).then(function (gone) {
+        kept(); if (!gone[0]) return say('This browser did not let the app remove it.', 'warn');
+        say(said, '', 'Undo', function () { Promise.all(keys.map(function (k, i) { return was[i] === undefined ? null : K.put(k, was[i]); })).then(kept); });
+      });
+    });
+  }
   /* The kept model goes from the device at once. Until the message is gone, Undo can write it back. */
   function remove() {
     var was = M.drop(); if (st) close(); place('photo'); kept();
@@ -420,7 +538,7 @@
     phLess: function () { var ob = P.wider(st.scan, st.obj, -1); if (ob) choose(ob, null, true); else st.msg = 'There is no narrower find at this spot.'; },
     phColor: function () {
       var ob = st.tap && P.part(st.scan, st.tap[0], st.tap[1]);
-      if (ob) return choose(ob, null);
+      if (ob) return choose(ob, null, false, true);
       st.msg = 'That colour gave no outline of its own.';
     },
     phBack: function () {
@@ -428,11 +546,12 @@
       if (st.step === 'model') return go('build');
       if (st.step === 'build') return go('size');
       if (st.step === 'size') return go('correct');
+      if (st.step === 'correct' && FULL) return go('kind');
       if (st.obj && st.obj.picked) { drop(st.obj); st.hist.forEach(function (h) { if (h.obj.picked) drop(h.obj); }); }   // a find from a tap is given up, so a new tap searches afresh
       return go('pick');
     },
     phNext: function () {
-      if (st.step === 'correct') { st.sel = -1; markers(); return go('size'); }
+      if (st.step === 'correct') { st.sel = -1; if (st.way === 'full') return go('kind'); markers(); return go('size'); }
       if (st.step === 'model') {
         if (!M.state().p.depth) { M.state().sel = 'all'; st.msg = 'Type the depth first: measure it on the object.'; fresh(); $('pmD').focus(); return; }
         if (!M.save()) { st.msg = 'This browser did not let the app keep the model. It stays open here; Cancel closes it.'; return; }
@@ -445,7 +564,11 @@
       var x = window.FEMSketch && window.FEMSketch.x, m = metres();
       close(); place('2d'); if (x && x.addOutline) x.addOutline(m);
     },
-    ph3d: toModel
+    ph3d: toModel,
+    phSkip: function () { if (st.skip) st.skip(); },
+    phFlat: function () { st.way = 'flat'; go('correct'); },
+    phFix: function () { st.way = 'full'; go('correct'); },
+    phFull: toFull
   };
   function bind() {
     cv = $('phCv'); if (!cv || !P || !F || !M) return;
@@ -456,11 +579,20 @@
     cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', function () { if (st) { st.drag = null; if (st.step === 'model') M.cancel(); draw(); } });
     cv.addEventListener('wheel', function (e) { if (!st || st.step !== 'model') return; var p = where(e); e.preventDefault(); M.wheel(p[0], p[1], Math.exp(-e.deltaY * 0.0015)); soon(); }, { passive: false });
-    $('bModel3').addEventListener('click', again); $('bModelRm').addEventListener('click', remove); kept();
+    $('bModel3').addEventListener('click', again); $('bModelRm').addEventListener('click', remove);
+    if (FULL) {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-full]'), function (e) { e.hidden = false; });
+      $('bFull3').addEventListener('click', function () { say('Opening the full 3D object...'); visit('#open'); }); $('bFullRm').addEventListener('click', function () { removeFull(['shape', 'about'], 'The full 3D object is removed from this device.'); });
+      $('bHalf').addEventListener('click', function () { say('Opening the full 3D object...'); visit(''); }); $('bHalfRm').addEventListener('click', function () { removeFull(['photo', 'run'], 'The photo and what was built of it are removed from this device.'); });
+      window.addEventListener('pageshow', function (e) { if (e.persisted) { hush(); kept(); again3(); } });      // back from the full 3D object, with the page as it was left
+    }
+    kept();
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new window.ResizeObserver(function () { if (st) resize(); }).observe($('phStage'));
     var x = window.FEMSketch && window.FEMSketch.x;
-    if (x) x.photo = { home: home, hush: hush, open: open, close: close, state: function () { return st; }, view: view, resize: resize };
+    if (x) x.photo = { home: home, hush: hush, open: open, close: close, state: function () { return st; }, view: view, resize: resize, leave: function (to) { location.href = to; } };
+    if (FULL && /\/full3d\/(index\.html)?$/.test(location.pathname)) { location.replace('../'); return; }      // the kept copy of the app answered for the page beside it: back to where it belongs
+    if (FULL && again3()) return;
     /* left from Photo last time, or a phone that dropped the page while its camera was open: back to it, unless a link names something else */
     try { if (x && !/^#./.test(location.hash) && x.places() === '2d' && localStorage.getItem('femmobile.place') === 'photo') x.go('photo'); } catch (e) { /* the sketch it is */ }
   }

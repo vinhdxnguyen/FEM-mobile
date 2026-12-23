@@ -204,6 +204,37 @@ function arcs(o) { return o.sweep.filter((s) => s !== 0).length; }
     ok(P.scan(tiny).objects.length === 0, 'a picture of a few pixels is taken without an error');
   })();
 
+  // ---- a rough cut-out laid onto the edges of the photo ----
+  // rough: the true shape on 320 x 320 dots, soft, with its rim pushed in and out by up to d pixels of the picture, as a small network leaves it
+  function rough(T, W, H, d) {
+    const n = 320, m = new Float32Array(n * n), c = createCanvas(W, H), g = c.getContext('2d'); g.fillStyle = '#000'; g.beginPath(); T.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); g.fill();
+    const D = g.getImageData(0, 0, W, H).data, at = (x, y) => (x < 0 || y < 0 || x >= W || y >= H ? 0 : D[4 * (Math.floor(y) * W + Math.floor(x)) + 3] / 255);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const X = (x + 0.5) * W / n, Y = (y + 0.5) * H / n, dx = d * Math.sin(X * 0.021 + 1 + 2 * Math.sin(Y * 0.013)), dy = d * Math.sin(Y * 0.024 + 2 + 2 * Math.sin(X * 0.017)); let s = 0;
+      for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) s += at(X + dx + 2 * i, Y + dy + 2 * j); m[y * n + x] = s / 25;
+    }
+    return m;
+  }
+  const rms = (A, B) => Math.sqrt(A.reduce((s, p) => { let b = Infinity; for (let k = 0; k < B.length; k++) b = Math.min(b, segDist(p, B[k], B[(k + 1) % B.length])); return s + b * b; }, 0) / A.length);
+  for (const name of ['plate', 'bracket', 'disc', 'slot', 'rounded', 'arch', 'skew', 'faint', 'stripes', 'gusset', 'desk', 'deep']) {
+    const img = await pixels(name), T = truth[name].objects[0], m = rough(T, img.width, img.height, 6), a = P.scan(img), b = P.scan(img), n = a.objects.length; b.objects = [];
+    const alone = P.cutout(b, m, 320, 320), both = P.cutout(a, m, 320, 320);
+    ok(alone && rms(alone.contour, T) < 2, name + ': a cut-out up to 8 pixels off is brought back to the edge', alone && rms(alone.contour, T).toFixed(2));
+    ok(both && rms(both.contour, T) < 3 && a.objects[0] === both && a.objects.length <= n && a.objects.every((o, i) => o.id === i + 1), name + ': beside the search it is one object, the first', both && [rms(both.contour, T).toFixed(2), a.objects.length, n]);
+  }
+  {
+    const img = await pixels('dshape'), T = truth.dshape.objects[0], sc = P.scan(img), o = P.cutout(sc, rough(T, img.width, img.height, 2), 320, 320);
+    ok(o && o.rings.length === 1, 'a hole that the cut-out does not show comes from the search', o && o.rings.length);
+    const two = await pixels('two'), s2 = P.scan(two), right = P.cutout(s2, rough(truth.two.objects[1], two.width, two.height, 4), 320, 320);
+    ok(right && s2.objects.length === 2 && s2.objects[0] === right && rms(right.contour, truth.two.objects[1]) < 2, 'of two objects the one the cut-out means comes first, and the other stays', s2.objects.length);
+    ok(P.cutout(P.scan(img), new Float32Array(320 * 320), 320, 320) === null, 'an empty cut-out gives nothing'); ok(P.cutout(P.scan(img), new Float32Array(320 * 320).fill(1), 320, 320) === null, 'nor does a full one');
+    // a cluttered picture, where the search by itself has nothing to go by
+    let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, W = 1280, H = 960, c = createCanvas(W, H), g = c.getContext('2d'), col = () => 'rgb(' + [0, 1, 2].map(() => Math.floor(40 + 190 * rnd())).join() + ')';
+    g.fillStyle = col(); g.fillRect(0, 0, W, H); for (let i = 0; i < 30; i++) { g.fillStyle = col(); g.fillRect(rnd() * W - 100, rnd() * H - 100, 60 + 300 * rnd(), 60 + 200 * rnd()); }
+    const Q = [[380, 260], [860, 200], [980, 640], [700, 800], [330, 700]]; g.save(); g.beginPath(); Q.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); g.clip(); g.fillStyle = col(); g.fillRect(0, 0, W, H); g.fillStyle = col(); g.fillRect(600, 300, 500, 250); g.restore();
+    const s3 = P.scan(g.getImageData(0, 0, W, H)), t0 = Date.now(), found = P.cutout(s3, rough(Q, W, H, 14), 320, 320); ok(found && rms(found.contour, Q) < 5 && Date.now() - t0 < 1500, 'an object of two colours in a cluttered picture is brought to its edges', found && [rms(found.contour, Q).toFixed(1), Date.now() - t0]);
+  }
+
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();

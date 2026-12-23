@@ -8,6 +8,7 @@
    at(scan, x, y)       the object under a point; where none was found there, the object is searched from that point's colour.
    hole(scan, o, x, y)  the outline of what lies round a point inside the outline o: a hole that a busy picture did not show by itself.
    part(scan, x, y)     always that search from the point's colour: one of two objects that touch and differ in colour.
+   cutout(scan, m, w, h)  the object that a rough cut-out shows, m = w x h numbers from 0 to 1 over the whole picture, with its edge laid onto the photo's.
    fit(contour, tol)    lines and arcs through a traced contour: { pts, sweep }. Side k runs from pts[k] to pts[k + 1] (the last one
                         back to pts[0]). sweep[k] is 0 for a straight side, else the angle in radians that the arc turns through,
                         positive when the angle atan2(y, x) about its centre grows.
@@ -912,6 +913,63 @@ var FEMPhoto = (function () {
     at = sc.objects.indexOf(b); if (at >= 0) sc.objects.splice(at, 1);
     return o;
   }
+  /* ---------- from a rough cut-out ---------- */
+  /* The mean of a over the square of r pixels to each side of every pixel, less where the square runs out of the picture. */
+  function mean(a, w, h, r) {
+    var S = new Float64Array((w + 1) * (h + 1)), o = new Float32Array(w * h), x, y, W = w + 1;
+    for (y = 0; y < h; y++) { var row = 0; for (x = 0; x < w; x++) { row += a[y * w + x]; S[(y + 1) * W + x + 1] = S[y * W + x + 1] + row; } }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+      o[y * w + x] = (S[y1 * W + x1] - S[y0 * W + x1] - S[y1 * W + x0] + S[y0 * W + x0]) / ((x1 - x0) * (y1 - y0));
+    }
+    return o;
+  }
+  /* A soft mask laid onto the edges of the photo (a guided filter). Round each pixel the mask is written as a sum of the three colours, as well
+     as that can be done in a small square: where object and ground differ in colour, the step of the mask moves to the step of the colour, and
+     where they do not, the mask stays as it was, only softer. eps is the change of colour that still counts as the same surface. */
+  function onEdges(p, a, r, eps) {
+    var w = p.w, h = p.h, n = w * h, i, c, d, I = p.ch, m = [], ma = mean(a, w, h, r), t = new Float32Array(n), C = {}, ca = [], A = [new Float32Array(n), new Float32Array(n), new Float32Array(n)], B = new Float32Array(n);
+    for (c = 0; c < 3; c++) m.push(mean(I[c], w, h, r));
+    for (c = 0; c < 3; c++) {
+      for (i = 0; i < n; i++) t[i] = I[c][i] * a[i];
+      ca.push(mean(t, w, h, r));
+      for (d = c; d < 3; d++) { for (i = 0; i < n; i++) t[i] = I[c][i] * I[d][i]; C[c + '' + d] = mean(t, w, h, r); }
+    }
+    for (i = 0; i < n; i++) {
+      var q = [m[0][i], m[1][i], m[2][i]], e = eps * eps, xx = C['00'][i] - q[0] * q[0] + e, xy = C['01'][i] - q[0] * q[1], xz = C['02'][i] - q[0] * q[2], yy = C['11'][i] - q[1] * q[1] + e, yz = C['12'][i] - q[1] * q[2], zz = C['22'][i] - q[2] * q[2] + e;
+      var u = ca[0][i] - q[0] * ma[i], v = ca[1][i] - q[1] * ma[i], s = ca[2][i] - q[2] * ma[i];
+      var k0 = yy * zz - yz * yz, k1 = xz * yz - xy * zz, k2 = xy * yz - xz * yy, det = xx * k0 + xy * k1 + xz * k2;   // never 0: eps stands on the diagonal
+      A[0][i] = (k0 * u + k1 * v + k2 * s) / det; A[1][i] = (k1 * u + (xx * zz - xz * xz) * v + (xy * xz - xx * yz) * s) / det; A[2][i] = (k2 * u + (xy * xz - xx * yz) * v + (xx * yy - xy * xy) * s) / det;
+      B[i] = ma[i] - A[0][i] * q[0] - A[1][i] * q[1] - A[2][i] * q[2];
+    }
+    var o = mean(B, w, h, r); for (c = 0; c < 3; c++) { var g = mean(A[c], w, h, r); for (i = 0; i < n; i++) o[i] += g[i] * I[c][i]; }
+    return o;
+  }
+  /* An object from a rough cut-out of the whole picture: m = mw x mh numbers from 0 (ground) to 1 (object), as a trained network gives them.
+     It knows what the object is and only roughly where it ends. Where the search by itself found the same object, that find is taken, because
+     its edge is the closer one and it sees small holes. Otherwise the cut-out is laid onto the edges of the photo and traced. The object is put
+     first in the list. Null where the cut-out holds nothing, or everything. */
+  function cutout(sc, m, mw, mh) {
+    var wk = sc.work, p = wk && wk.p; if (!p || p.w < 16 || p.h < 16 || !(mw > 1 && mh > 1)) return null;
+    var w = p.w, h = p.h, n = w * h, a = new Float32Array(n), x, y, i, k;
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var u = Math.max(0, Math.min(mw - 1.001, (x + 0.5) * p.f / sc.width * mw - 0.5)), v = Math.max(0, Math.min(mh - 1.001, (y + 0.5) * p.f / sc.height * mh - 0.5)), c = Math.floor(u), d = Math.floor(v), fu = u - c, fv = v - d, q = d * mw + c;
+      a[y * w + x] = (m[q] * (1 - fu) + m[q + 1] * fu) * (1 - fv) + (m[q + mw] * (1 - fu) + m[q + mw + 1] * fu) * fv;
+    }
+    function most(M) { var best = null; pieces(tidy(M, w, h), w, h).forEach(function (pc) { if (!best || pc.area > best.area) best = pc; }); return best; }
+    var M = new Uint8Array(n); for (i = 0; i < n; i++) M[i] = a[i] > 0.5 ? 1 : 0;
+    var rough = most(M); if (!rough || rough.area < Math.max(40, 0.002 * n) || rough.area > 0.95 * n) return null;
+    var In = new Uint8Array(n), twin = null, like = 0; for (i = 0; i < rough.area; i++) In[rough.px[i]] = 1;
+    sc.objects.forEach(function (o) { var both = 0; for (k = 0; k < o.px.length; k++) both += In[o.px[k]]; var s = both / (rough.area + o.px.length - both); if (s > like) { like = s; twin = o; } });
+    if (like < 0.86) {
+      var b = a; [12, 8, 5].forEach(function (r) { b = onEdges(p, b, r, 6); for (i = 0; i < n; i++) b[i] = M[i] = b[i] > 0.5 ? 1 : 0; });   // from far to near: the first look brings a rim that lies well off back to the edge
+      twin = describe(p, most(M) || rough, 0); if (!twin) return null;
+      sc.objects = [twin].concat(sc.objects.filter(function (o) { var both = 0; for (k = 0; k < o.px.length; k++) both += In[o.px[k]]; return both < 0.5 * o.px.length; }));   // what lies on the object is a part of it, not another object
+    } else sc.objects = [twin].concat(sc.objects.filter(function (o) { return o !== twin; }));
+    sc.objects.forEach(function (o, j) { o.id = j + 1; });
+    return twin;
+  }
+
   /* The pixels that look more like the spot at (x, y) than like the background, as far as they hang together with it: an object
      the search missed, or one of two objects that touch and differ in colour. The new object is added to the list. */
   function part(sc, x, y) {
@@ -936,6 +994,6 @@ var FEMPhoto = (function () {
     return o;
   }
 
-  return { VERSION: VERSION, scan: scan, at: at, part: part, grow: grow, wider: wider, join: join, hole: hole, fit: fit, square: square, turn: turn, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
+  return { VERSION: VERSION, scan: scan, at: at, part: part, cutout: cutout, grow: grow, wider: wider, join: join, hole: hole, fit: fit, square: square, turn: turn, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMPhoto;

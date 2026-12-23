@@ -1,0 +1,35 @@
+/* Full 3D object: what the app keeps of it on this device, in a store of its own, so that a try on the test pages never touches it.
+   'photo': the picture with its object cut out, on its way from Photo in the app to this folder, { px (RGBA), w, h, outline }. It goes when the shape is
+            there.
+   'run':   a calculation that was cut short, as photo3d/light/work.js writes it.
+   'shape': the finished shape with every change made to it, as photo3d/shape.js writes it.
+   'about': its sizes in words, for the list in the app.
+   The network lies in the other store, photo3d, which the test pages use too, so a device that has it never loads it again. */
+globalThis.FEMKept = (function () {
+  'use strict';
+  var base = null;
+  function open() {
+    return base || (base = new Promise(function (ok) {
+      try {
+        var q = indexedDB.open('femmobile-full3d', 1); q.onupgradeneeded = function () { q.result.createObjectStore('kept'); };
+        q.onsuccess = function () { ok(q.result); }; q.onerror = q.onblocked = function () { ok(null); };
+      } catch (e) { ok(null); }
+    }).then(function (d) { if (!d) base = null; else d.onclose = function () { base = null; }; return d; }));
+  }
+  function ask(mode, f, again) {   // undefined: not there, or this browser keeps nothing. For a change: true when it is done
+    return open().then(function (d) {
+      return d ? new Promise(function (ok) {
+        try {
+          var t = d.transaction('kept', mode), q = f(t.objectStore('kept')), v; q.onsuccess = function () { v = q.result; };
+          t.oncomplete = function () { ok(mode === 'readwrite' ? true : v); }; t.onabort = t.onerror = function () { ok(undefined); };
+        } catch (e) { base = null; ok(again ? undefined : ask(mode, f, true)); }   // a phone may close the store of a page that was away: it is opened once more
+      }) : undefined;
+    });
+  }
+  return {
+    get: function (k) { return ask('readonly', function (s) { return s.get(k); }); },
+    has: function (k) { return ask('readonly', function (s) { return s.count(k); }).then(function (n) { return n > 0; }); },
+    put: function (k, v) { return ask('readwrite', function (s) { return s.put(v, k); }); },
+    del: function (k) { return ask('readwrite', function (s) { return s.delete(k); }); }
+  };
+})();

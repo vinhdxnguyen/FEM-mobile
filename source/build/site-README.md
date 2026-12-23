@@ -12,8 +12,9 @@ It is one web page with no server behind it. Sketches are kept on the device tha
 - `femmesh.wasm`: the mesher, read when a shape is meshed.
 - `ml-plate.json`: the trained model of the ML Plate example.
 - `reference.html`: the Reference part of the menu, read when it is first opened.
+- `full3d/` and `photo3d/`: the full 3D object from a photo, a page of its own that Photo opens, and the calculation it uses. Without these two folders Photo still makes flat parts.
 
-Keep all these files together at the top level of the repository.
+Keep all these files and the two folders together at the top level of the repository.
 
 ## Put it on GitHub Pages
 
@@ -60,7 +61,12 @@ Undo, redo, three examples and the material settings are in the top bar and the 
 
 ## Start from a photo
 
-**Photo**, beside **2D** and **3D** at the top left, turns a picture of an object, taken straight on, on the spot or from the library, into a 3D model or a 2D sketch. Press **Add photo**, tap the object when the photo shows more than one, check its outline of straight sides and arcs and its holes by hand, and give one length you know. **3D model** then asks for the depth, which a photo cannot show, and gives a solid that you turn with a finger and whose sizes you can type: width, height and depth, or those of a side or a hole you tap. The straight parts take up a change; round corners and holes keep their size. The model is solid all through, so a hollow object comes out as a full block. **Done** keeps it on the device under **My 3D model**, where **Open** goes on with it and **Remove** takes it off the device, with **Undo** for a few seconds; meshing and solving it is not in the app yet. **2D sketch** adds the outline to the sketch as a closed frame of members along its edge, not a filled plate, without holes. The picture is read on the device and sent nowhere. A plain or even background works best, and there an object of several colours is found whole. On a cluttered one, tap an evenly coloured part of the object and use **Add a part** for its other parts; they are joined into one outline.
+**Photo**, beside **2D** and **3D** at the top left, turns a picture of an object, taken on the spot or from the library, into a 3D model or a 2D sketch. Press **Add photo**. A small trained network finds the object; the first photo downloads it with the library that runs it, about 20 MB, once. **Go on without it** leaves that out, and the app then looks for the outline by itself, as it also does without a connection. If the wrong object is marked, go **Back** and tap yours. Then choose what it becomes.
+
+- **Flat part**, for a bracket or a plate, photographed straight on. Check the outline of straight sides and arcs and its holes by hand, and give one length you know. **3D model** then asks for the depth, which a photo cannot show, and gives a solid that you turn with a finger and whose sizes you can type: width, height and depth, or those of a side or a hole you tap. The straight parts take up a change; round corners and holes keep their size. The model is solid all through, so a hollow object comes out as a full block. **2D sketch** adds the outline to the sketch instead, as a closed frame of members along its edge, not a filled plate, without holes.
+- **Full 3D object**, for a chair, a car or a cup, photographed from a corner and a little above. It opens on a page of its own, `full3d/`, and builds the whole shape on the device with [TripoSR](https://github.com/VAST-AI-Research/TripoSR), a trained network of about 490 MB that is downloaded once and kept; the page says so and asks first. It takes some minutes on a phone. If the phone closes the page meanwhile, it goes on from the last finished part. The shape is rougher than a flat part: one photo cannot show how deep a thing is, and on objects of known size the depth was up to 30% off, more when seen straight from the front. So type one length you know, measure the depth, and set it. Sliders change the sizes, one part of the shape, or its upright position; **Mirror** copies the good side, **Round** makes a cup or a bottle truly round with a wall of a typed thickness, **Clean up** smooths and fills, and **Undo** takes any change back. **Save as STL** writes the shape in millimetres.
+
+The last model of each kind is kept on the device under **My 3D model**, where **Open** goes on with it and **Remove** takes it off the device, with **Undo** for a few seconds. Meshing and solving these models is not in the app yet. The picture stays on the device; the networks come from Hugging Face and jsDelivr, which see the device's address as any website does, and never the photo. On an iPhone the app on the Home Screen keeps its own files, so it may need the large download again even when Safari has it.
 
 ## The 3D floater
 

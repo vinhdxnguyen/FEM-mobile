@@ -110,19 +110,23 @@
   </nav>
   <section id="phHome" aria-label="Photo">
     <h2>A 3D model from a photo</h2>
-    <p>Take or choose a picture of an object. The app finds its outline. You type one length you know and the depth, and it becomes a 3D model whose sizes you can change.</p>
+    <p>Take or choose a picture of an object. The app finds it, you type a length you know, and it becomes a 3D model whose sizes you can change.</p>
     <label id="bPhoto" class="btn primary" for="phFile"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Add photo</label><input id="phFile" class="phfile" type="file" accept="image/*">
+    <p id="phFirst" hidden>The first photo downloads about 20 MB, once, for the tool that finds the object.</p>
     <div id="phKept" hidden>
       <h3>My 3D model</h3>
-      <p id="phKeptTxt"></p>
-      <div class="orow"><button id="bModel3" class="btn">Open</button><button id="bModelRm" class="btn danger">Remove</button></div>
+      <div id="phFlatRow" hidden><p id="phKeptTxt"></p>
+      <div class="orow"><button id="bModel3" class="btn">Open</button><button id="bModelRm" class="btn danger">Remove</button></div></div>
+      <div id="phFullRow" hidden><p id="phFullTxt"></p>
+      <div class="orow"><button id="bFull3" class="btn" aria-label="Open the full 3D object">Open</button><button id="bFullRm" class="btn danger" aria-label="Remove the full 3D object">Remove</button></div></div>
+      <div id="phHalfRow" hidden><p>A full 3D object from your last photo is not finished yet.</p>
+      <div class="orow"><button id="bHalf" class="btn">Go on</button><button id="bHalfRm" class="btn danger" aria-label="Remove the unfinished object">Remove</button></div></div>
     </div>
-    <h3>What works best</h3>
-    <ul class="l3">
-      <li>A flat object, such as a bracket or a plate, on a plain background.</li>
-      <li>The camera held straight on, so that no side looks shorter than it is.</li>
-    </ul>
-    <p>The picture stays on this device. The model is solid all through, so a hollow object comes out as a full block. The app cannot solve the model yet.</p>
+    <h3>Flat part</h3>
+    <p>The outline with a depth you type, with exact sizes. For a bracket or a plate, on a plain background, with the camera held straight on. It is solid all through, so a hollow object comes out as a full block.</p>
+    <div data-full hidden><h3>Full 3D object</h3>
+    <p>The whole shape, rougher and slower. For a chair, a car or a cup, seen from a corner and a little above. It needs a neural network of about 490 MB that is downloaded once; the app asks first.</p></div>
+    <p>The picture stays on this device. Meshing and solving these models from here is not in the app yet.</p>
   </section>
 </div>
 <div id="menu" class="sheet" hidden>
@@ -145,13 +149,15 @@
   <div data-how="photo" hidden>
   <h3>How to use</h3>
   <ol>
-    <li><b>Add photo</b>: take or choose a picture of an object, taken straight on. It stays on this device.</li>
-    <li><b>Pick the object</b> when the picture shows more than one. On a cluttered background, tap an evenly coloured part of it and use <b>Add a part</b> for the rest; the parts are joined into one outline.</li>
-    <li><b>Check the outline</b> and its holes. Drag a corner to move it, or the small dot on a side to bend it. Tap a hole to leave it out, or use <b>Add a hole</b> for one that was missed.</li>
+    <li><b>Add photo</b>: take or choose a picture of an object. It stays on this device. <span data-full hidden>The first photo downloads about 20 MB, once, for the tool that finds the object.</span></li>
+    <li>If the wrong object is marked, go <b>Back</b> and tap yours.</li>
+    <li data-full hidden>Choose <b>Flat part</b>, with exact sizes and a depth you type, or <b>Full 3D object</b>, where a neural network builds the whole shape. The next steps are those of a flat part.</li>
+    <li><b>Check the outline</b> and its holes. Drag a corner to move it, or the small dot on a side to bend it. Use <b>Add a part</b> and tap a part that is missing. Tap a hole to leave it out, or use <b>Add a hole</b> for one that was missed.</li>
     <li><b>Give one length</b> you know. It sets the size in both directions.</li>
     <li><b>3D model</b>: type the depth, which a photo cannot show, then turn the model with a finger. Every size can be changed: type the width, height or depth, or tap a side or a hole for its own sizes. The straight parts take up a change, and round corners and holes keep their size, unless Keep proportions is on. The model is solid all through. The app cannot solve it yet.</li>
     <li><b>2D sketch</b>, beside 3D model, puts the outline into the sketch as members instead, without its holes.</li>
-    <li><b>Done</b> keeps the last model on this device, where <b>My 3D model</b> opens it again. <b>Remove</b> takes it off the device, and Undo brings it back for a few seconds.</li>
+    <li data-full hidden><b>Full 3D object</b>: take the photo from a corner and a little above. The first time, the app asks before it downloads a neural network of about 490 MB, which is not your photo and stays on this device. One photo cannot show how deep a thing is, so measure the depth and set it with the sliders. <b>Round</b> makes a cup or a bottle truly round, <b>Mirror</b> copies the good side, and Undo takes any change back. If the phone closes the page, it goes on from the last finished part.</li>
+    <li><b>Done</b> keeps the last model of each kind on this device, where <b>My 3D model</b> opens it again. <b>Remove</b> takes it off the device, and Undo brings it back for a few seconds.</li>
   </ol>
   </div>
   <h3>Status box: time, memory, speed and mesh</h3>
@@ -250,6 +256,11 @@
       <button id="phLess" class="chip" hidden>Take less</button>
       <button id="phHole" class="chip">Add a hole</button>
     </div>
+    <div id="phKind" hidden>
+      <button id="phFlat" class="btn"><b>Flat part</b><span>For a bracket or a plate, with exact sizes</span></button>
+      <button id="phFull" class="btn"><b>Full 3D object</b><span>For a chair, a car or a cup, but rougher</span></button>
+      <button id="phFix" class="chip">Correct the outline</button>
+    </div>
     <div id="phSize" class="orow" hidden>
       <label for="phLen">Length between the markers</label>
       <input id="phLen" type="number" inputmode="decimal" step="any" min="0" placeholder="0">
@@ -286,6 +297,7 @@
     <div id="phNav" class="orow">
       <button id="phRemove" class="btn danger" hidden>Remove</button>
       <button id="phBack" class="btn ghost" hidden>Back</button>
+      <button id="phSkip" class="btn" hidden>Go on without it</button>
       <label id="phOther" class="btn ghost" for="phFile" style="display:inline-flex;align-items:center">Other photo</label>
       <button id="phNext" class="btn primary" hidden>Next</button>
     </div>

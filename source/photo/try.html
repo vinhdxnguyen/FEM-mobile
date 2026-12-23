@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Try the object finder</title>
+<style>
+body{margin:0;padding:12px;font:15px/1.4 system-ui,sans-serif;background:#fff;color:#111}
+figure{display:inline-block;margin:0 10px 14px 0;width:300px;vertical-align:top}
+canvas{display:block;width:300px;background:#ddd}
+pre{white-space:pre-wrap;font-size:12px}
+</style>
+</head>
+<body>
+<h1 style="font-size:18px">The object finder on known pictures</h1>
+<p>Runs the trained network of <code>full3d/cut.js</code> in this browser on the drawn pictures of this folder and holds each outline against the true one. Red is what the network says by itself, blue what is made of it on the edges of the photo, green the true outline. <code>?pic=</code> and the address of a picture tries that one, where its site allows it; more than one with a <code>|</code> between them.</p>
+<pre id="out"></pre>
+<div id="figs"></div>
+<script src="outline.js"></script>
+<script>
+/* A tool for whoever works on the outline search; the app does not use it. */
+(async function () {
+  var P = FEMPhoto, out = document.getElementById('out'), truth = await (await fetch('pictures/truth.json')).json(), q = new URLSearchParams(location.search).get('pic');
+  var list = q ? q.split('|').map(function (u) { return { name: decodeURIComponent(u.split('/').pop()).slice(0, 40), url: u }; }) : Object.keys(truth).map(function (n) { return { name: n, url: 'pictures/' + n + '.jpg', T: truth[n].objects }; });
+  function say(t) { out.textContent += t + '\n'; }
+  function photo(u) { return new Promise(function (ok, no) { var i = new Image(); i.crossOrigin = 'anonymous'; i.onload = function () { ok(i); }; i.onerror = function () { no(new Error('not loaded')); }; i.src = u; }); }
+  function drawn(i, w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; var g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, w, h); return c; }
+  function find(px) { return new Promise(function (ok, no) { var w = new Worker('../../full3d/cut.js', { type: 'module' }); w.onmessage = function (e) { if (e.data.m || e.data.bad) { w.terminate(); if (e.data.m) ok(e.data); else no(new Error(e.data.bad)); } }; w.onerror = function (e) { no(new Error(e.message || 'the worker stopped')); }; w.postMessage({ px: px }); }); }
+  function box(Q) { var x = Q.map(function (p) { return p[0]; }), y = Q.map(function (p) { return p[1]; }); return [Math.max.apply(null, x) - Math.min.apply(null, x), Math.max.apply(null, y) - Math.min.apply(null, y)]; }
+  function area(Q) { return Math.abs(Q.reduce(function (s, p, i) { var r = Q[(i + 1) % Q.length]; return s + p[0] * r[1] - r[0] * p[1]; }, 0) / 2); }
+  function off(o, T) { if (!o) return 'nothing'; var S = P.sample(o.outline, 96), a = box(S), b = box(T), f = function (x, y) { return (100 * x / y - 100).toFixed(1) + '%'; }; return 'width ' + f(a[0], b[0]) + ', height ' + f(a[1], b[1]) + ', area ' + f(area(S), area(T)) + ', ' + o.outline.pts.length + ' sides'; }
+  for (var n = 0; n < list.length; n++) {
+    var L = list[n]; try {
+      var im = await photo(L.url), k = Math.min(1, 1280 / Math.max(im.naturalWidth, im.naturalHeight)), w = Math.round(im.naturalWidth * k), h = Math.round(im.naturalHeight * k), c = drawn(im, w, h), img = c.getContext('2d').getImageData(0, 0, w, h);
+      var t = performance.now(), cut = await find(drawn(c, 320, 320).getContext('2d').getImageData(0, 0, 320, 320).data), ms = performance.now() - t, sc = P.scan(img), own = sc.objects.length, bare = P.scan(img); bare.objects = [];
+      t = performance.now(); var o = P.cutout(sc, cut.m, 320, 320), alone = P.cutout(bare, cut.m, 320, 320), ms2 = performance.now() - t, g = c.getContext('2d');
+      var T = L.T && L.T.slice().sort(function (a, b) { return area(b) - area(a); });
+      say(L.name + ': ' + w + ' x ' + h + ', the network covers ' + (100 * cut.share).toFixed(0) + '% in ' + (ms / 1000).toFixed(1) + ' s, edges in ' + ms2.toFixed(0) + ' ms, found by the search alone ' + own + (o && alone && o.contour.length !== alone.contour.length ? ', its find is used' : ''));
+      if (T) { var hit = T.filter(function (X) { var B = box(X); return o && Math.abs(o.box[0] - Math.min.apply(null, X.map(function (p) { return p[0]; }))) < 0.3 * B[0]; })[0] || T[0]; say('   used: ' + off(o, hit) + '   |   from the network alone: ' + off(alone, hit)); }
+      var m = drawn(c, w, h), d = g.createImageData(320, 320); for (var i = 0; i < 320 * 320; i++) { d.data[4 * i] = 255; d.data[4 * i + 3] = 90 * cut.m[i]; } m = document.createElement('canvas'); m.width = m.height = 320; m.getContext('2d').putImageData(d, 0, 0); g.drawImage(m, 0, 0, w, h);
+      var line = function (Q, col) { g.beginPath(); Q.forEach(function (p, i) { if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }); g.closePath(); g.strokeStyle = col; g.lineWidth = Math.max(2, w / 220); g.stroke(); };
+      if (T) T.forEach(function (X) { line(X, '#16a34a'); }); if (o) line(P.sample(o.outline, 96), '#1d4ed8');
+      var f = document.createElement('figure'); f.appendChild(c); f.appendChild(document.createTextNode(L.name)); document.getElementById('figs').appendChild(f);
+    } catch (e) { say(L.name + ': ' + e.message); }
+  }
+  say('DONE');
+})();
+</script>
+</body>
+</html>

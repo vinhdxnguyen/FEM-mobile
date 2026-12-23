@@ -30,7 +30,7 @@ const jsM = small(rd('uiml.js')), trained = rd('ml-plate.json');   // the ML Pla
 const reference = require('./reference').make(rd('reference.txt')).html;   // the theories and formulas: on the single page as plain text, in the PWA a file beside the page that is read when Reference is opened
 const part = (id, code) => '\n</script>\n<script' + (id ? ' id="' + id + '"' : '') + '>\n' + code;
 const photo = (f) => fs.readFileSync(path.join(__dirname, '..', 'photo', f), 'utf8');
-const jsP = small([photo('outline.js'), photo('solid.js'), rd('uimodel.js'), rd('uiphoto.js')].join('\n'));   // a start from a photo: the outline search, the solid with its sizes, the 3D model on the screen, and the steps
+const jsP = small([fs.readFileSync(path.join(__dirname, '..', '..', 'full3d', 'keep.js'), 'utf8'), photo('outline.js'), photo('solid.js'), rd('uimodel.js'), rd('uiphoto.js')].join('\n'));   // a start from a photo: what the app and the full 3D object keep for each other, the outline search, the solid with its sizes, the 3D model on the screen, and the steps
 const jsT = small(rd('uitime.js'));   // the response in time, on the sketch and on plates, shells and solids
 function build(headExtra, pre) {
   // function replacements so that "$" sequences in the sources are left alone
@@ -127,4 +127,5 @@ console.log('built', single.length, 'bytes');
   try { fs.unlinkSync(zip); } catch (e) { /* first build */ }
   fs.copyFileSync(path.join(__dirname, 'site-README.md'), path.join(out, 'pwa', 'README.md'));   // the how-to that travels with the files of the app
   execFileSync('zip', ['-j', '-q', '-X', zip, 'index.html', 'sw.js', 'manifest.webmanifest', 'fem-sketch-180.png', 'fem-sketch-192.png', 'fem-sketch-512.png', 'fem-sketch-icon.svg', 'fem-sketch-32.png', 'femcore-basic.js', 'ml-plate.json', 'femmesh.wasm', 'reference.html', 'README.md'], { cwd: path.join(out, 'pwa') });
+  const root = path.join(__dirname, '..', '..'); if (fs.existsSync(path.join(root, 'full3d'))) execFileSync('zip', ['-r', '-q', '-X', zip, 'full3d', 'photo3d'], { cwd: root });   // the full 3D object, which stands beside the page as it is, with the files of the test page that it uses
 })();

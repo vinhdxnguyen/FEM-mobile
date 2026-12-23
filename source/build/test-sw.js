@@ -58,6 +58,24 @@ function world(net) {
   mode = 'hang';
   const t0 = Date.now(), r = await w.get('');
   ok(r.body === 'APP v2' && Date.now() - t0 < 1000, 'a stalled connection falls back to the saved copy after the wait');
+  // ---------- the helper of the full 3D object's folder, which is another one ----------
+  {
+    const stores = new Map(), handlers = {}, base = ORIGIN + 'full3d/', all = (u) => new URL(typeof u === 'string' ? u : u.url, base).href; let up = true; const asked = [];
+    const cache = (n) => { if (!stores.has(n)) stores.set(n, new Map()); const m = stores.get(n); return { put: (q, r) => { m.set(all(q), r); return Promise.resolve(); }, match: (q) => { const r = m.get(all(q).split('?')[0]); return Promise.resolve(r && r.clone()); } }; };
+    class Req { constructor(q, o) { this.url = all(q); this.cache = o && o.cache; } }
+    const self = { location: new URL('sw.js', base), addEventListener: (t, f) => { handlers[t] = f; }, skipWaiting() {}, clients: { claim: () => Promise.resolve() } };
+    vm.runInNewContext(fs.readFileSync('../../full3d/sw.js', 'utf8').replace('WAIT = 4000', 'WAIT = 60'), { self, setTimeout, clearTimeout, URL, Headers, Response, Request: Req, Promise, caches: { open: (n) => Promise.resolve(cache(n)) }, fetch: (q, o) => { asked.push([all(q), q.cache || (o && o.cache)]); if (up === 'hang') return new Promise(() => {}); return up ? Promise.resolve(new Response('NEW ' + all(q).slice(ORIGIN.length), { status: /missing/.test(all(q)) ? 404 : 200 })) : Promise.reject(new Error('offline')); } });
+    const fire = async (type, extra) => { const ps = []; let ans; handlers[type](Object.assign({ waitUntil: (x) => ps.push(x), respondWith: (x) => { ans = x; } }, extra)); const r = ans && await ans; await Promise.race([Promise.all(ps), new Promise((ok) => setTimeout(ok, 100))]); return r; };
+    const get = (u, mode) => fire('fetch', { request: { url: all(u), method: 'GET', mode: mode || 'no-cors' } }), three = (r) => [r.headers.get('Cross-Origin-Opener-Policy'), r.headers.get('Cross-Origin-Embedder-Policy'), r.headers.get('Cross-Origin-Resource-Policy')].join();
+    await fire('install'); const n = [...stores.keys()]; ok(n.length === 1 && n[0] === 'fem-full3d' && n[0].indexOf('fem-mobile-') !== 0 && stores.get(n[0]).size === 13, 'the folder keeps its files in a store of its own, which the app does not clear', n);
+    let r = await get('./', 'navigate'); ok(await r.text() === 'NEW full3d/' && three(r) === 'same-origin,require-corp,same-origin', 'its page gets the headers for several threads', three(r));
+    r = await get('../photo3d/shape.js?v=9'); ok(three(r) === 'same-origin,require-corp,same-origin' && asked[asked.length - 1][1] === 'no-cache', 'its files too, and always the newest');
+    r = await get('missing.js'); ok(r.status === 404, 'a missing file stays missing'); up = false;
+    r = await get('./', 'navigate'); ok(await r.text() === 'NEW full3d/' && three(r) === 'same-origin,require-corp,same-origin', 'without a connection the page opens from its copy, with the headers');
+    r = await get('../photo3d/shape.js?v=10'); ok(await r.text() === 'NEW photo3d/shape.js?v=9', 'a file with another version number still comes from the copy');
+    up = 'hang'; r = await get('./', 'navigate'); ok(await r.text() === 'NEW full3d/', 'nor does it wait for a connection that stalls'); up = false;
+    let lost = false; await get('missing.js').catch(() => { lost = true; }); ok(lost, 'what was never kept fails'); ok((await fire('fetch', { request: { url: 'https://other.example/x', method: 'GET' } })) === undefined, 'other sites are left alone');
+  }
   let answered = false; w.get('missing.png').then(() => { answered = true; });
   await new Promise((r) => setTimeout(r, 200));
   ok(!answered, 'a stalled connection never answers a picture that is not saved with the page');

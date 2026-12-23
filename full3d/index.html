@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#171b22" media="(prefers-color-scheme:dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Full 3D object</title>
+<link rel="icon" href="../fem-sketch-32.png">
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--text:#111827;--muted:#6b7280;--line:#e3e6eb;--accent:#2563eb;--chip:#f1f3f6;--danger:#dc2626;--on-accent:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--panel:#171b22;--text:#e6e8ec;--muted:#9aa3b2;--line:#2a303b;--accent:#5b8dff;--chip:#222834;--danger:#f87171;--on-accent:#0b1020}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
+header{display:flex;align-items:center;gap:8px;background:var(--panel);border-bottom:1px solid var(--line);padding:6px 10px;padding-top:calc(6px + env(safe-area-inset-top,0px));padding-left:calc(10px + env(safe-area-inset-left,0px));padding-right:calc(14px + env(safe-area-inset-right,0px))}
+header h1{flex:1 1 auto;margin:0;font-size:17px}
+header button{min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);font:inherit;font-weight:600;padding:0 14px;cursor:pointer}
+main{max-width:640px;margin:0 auto;padding:0 16px 24px}
+h2{font-size:17px;margin:0 0 6px}
+p{margin:0 0 10px}
+.dim{color:var(--muted);font-size:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px}
+.btn{display:block;width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--chip);color:var(--text);font:inherit;font-weight:600;text-align:center;padding:12px;margin-top:8px;cursor:pointer;touch-action:manipulation}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+#seen{display:block;width:100%;max-width:240px;aspect-ratio:1;margin:0 auto 10px;border-radius:10px;background:#808080}
+progress{width:100%;height:10px;accent-color:var(--accent)}
+#bad{color:var(--danger);font-weight:600;overflow-wrap:anywhere}
+.two{display:flex;gap:8px}
+a{color:var(--accent)}
+details{margin-top:14px}
+summary{cursor:pointer;min-height:44px;line-height:44px;font-weight:600}
+#log{width:100%;height:160px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px;resize:vertical}
+footer{position:sticky;bottom:0;z-index:3;background:var(--panel);border-top:1px solid var(--line);padding:8px 16px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
+footer .btn{max-width:608px;margin:0 auto}
+</style>
+<link rel="stylesheet" href="../photo3d/shape.css">
+</head>
+<body>
+<header><button type="button" id="back1">Back</button><h1>Full 3D object</h1></header>
+<main>
+<section id="none" hidden><p id="noneText">There is no photo here yet. Go to Photo in the app, add one and choose Full 3D object.</p></section>
+
+<section id="last" hidden><h2>Not finished yet</h2><p id="lastText"></p><button type="button" class="btn main" id="on">Go on from there</button></section>
+
+<section id="two" hidden>
+<h2>The object</h2>
+<canvas id="seen" width="512" height="512" role="img" aria-label="The object cut out of the photo"></canvas>
+<p>This is what the neural network gets to see. If a part is missing or some background is still there, correct the outline first.</p>
+<button type="button" class="btn" id="fix">Correct the outline</button>
+<p class="dim" style="margin-top:12px">One photo does not show how deep a thing is, so it is guessed. A photo from a corner and a little above works better than one straight from the front. Measure the depth, and set it when the shape is there.</p>
+<p class="dim" id="size"></p>
+<p class="dim" id="over" hidden>The full 3D object that is kept now will be replaced.</p>
+<button type="button" class="btn main" id="go"></button>
+<button type="button" class="btn" id="other" hidden></button>
+</section>
+
+<section id="busy" hidden><h2 id="doing">Building the 3D shape</h2><p id="stage" role="status"></p><progress id="bar" max="1" value="0" aria-labelledby="doing"></progress><p class="dim">Keep this page open and the screen on. If the phone closes it, it goes on from the last finished part when you come back.</p><button type="button" class="btn" id="stop">Stop</button></section>
+
+<section id="fail" hidden><h2>It stopped</h2><p id="bad" role="alert"></p><p class="dim" id="badHelp"></p></section>
+
+<section id="three" hidden></section>
+<section id="gone" hidden></section>
+<p id="unkept" class="dim" style="margin-top:12px" hidden>This browser does not keep the shape, so it is gone when you leave this page. Save it as STL first, or use a normal tab instead of a private one.</p>
+
+<details>
+<summary>About this step</summary>
+<p class="dim">The photo stays on this device. The shape is built by <a href="https://github.com/VAST-AI-Research/TripoSR">TripoSR</a> (MIT licence, by Tripo AI and Stability AI) with the picture reader DINO (Apache 2.0) in a <a href="https://huggingface.co/cgb/triposr-onnx-webgpu">browser version</a>, the object is found by <a href="https://github.com/xuebinqin/U-2-Net">U²-Net</a> (Apache 2.0), and <a href="https://github.com/microsoft/onnxruntime">ONNX Runtime Web</a> (MIT) runs them. They come from Hugging Face and jsDelivr, which see this device's address as any website does, and never the photo.</p>
+<button type="button" class="btn" id="drop" hidden></button>
+<p class="dim" style="margin-top:12px">What this step did, for a report when something goes wrong:</p>
+<textarea id="log" readonly aria-label="Report"></textarea>
+<button type="button" class="btn" id="copy">Copy the report</button>
+</details>
+</main>
+<footer id="foot" hidden><button type="button" class="btn main" id="done">Done</button></footer>
+<script src="../photo3d/light/net.js"></script>
+<script src="../photo3d/light/store.js"></script>
+<script src="../photo3d/size.js"></script>
+<script src="../photo3d/edit.js"></script>
+<script src="../photo3d/round.js"></script>
+<script src="../photo3d/shape.js"></script>
+<script src="keep.js"></script>
+<script src="page.js"></script>
+</body>
+</html>

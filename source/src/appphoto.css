@@ -12,6 +12,15 @@
 #phKept[hidden]{display:none}
 #phHome #phKept h3{margin-top:0}
 #phKept .btn{flex:0 1 auto;min-width:96px}
+#phKept>div+div:not([hidden]){margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+#phFlatRow[hidden]+#phFullRow,#phFlatRow[hidden]+#phFullRow[hidden]+#phHalfRow{margin-top:0!important;padding-top:0!important;border-top:0!important}
+#phHome #phFirst{margin:8px auto 0;color:var(--muted)}
+#phKind{display:flex;flex-direction:column;gap:8px}
+#phKind[hidden]{display:none}
+#phKind .btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:56px;padding:8px 14px;text-align:left;white-space:normal}
+#phKind .btn b{font-size:16px}
+#phKind .btn span{font-size:13.5px;font-weight:400;color:var(--muted)}
+#phFix{align-self:flex-start;min-height:44px}
 #app.mph #phHome{display:block}
 #app.mph #stage,#app.mph #meter,#app.mph #bOpts,#app.mph #opts,#app.mph #tools{visibility:hidden}
 #app.mph #bUndo,#app.mph #bRedo,#app.mph #bFit{display:none!important}
