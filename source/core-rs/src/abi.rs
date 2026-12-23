@@ -105,11 +105,15 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
 }
 /// Say which materials are those of thin walls: `count` numbers, one a material from the first on, not zero for a wall (see wall3s.rs).
 #[no_mangle] pub unsafe extern "C" fn m3s_wall(h: usize, count: usize, v: *const u8) { let v = sl(v, count); with_m(h, |m| for i in 0..count { m.mats[i].wall = v[i] != 0; }) }
+/// Say which nodes of a mixed model go with others, where its cells change size: `count` of them, for each from start[i] to start[i + 1] the nodes it is tied to and how much of each. 0, or 1 when they cannot be tied so.
+#[no_mangle] pub unsafe extern "C" fn m3s_tie(h: usize, count: usize, nodes: *const u32, start: *const u32, to: *const u32, w: *const f64) -> i32 {
+    let s = sl(start, count + 1); let n = s[count] as usize; with_m(h, |m| { m.ties = crate::model3s::Ties::new(m.nn(), &m.conn, sl(nodes, count), s, sl(to, n), sl(w, n)); m.ties.is_none() as i32 })
+}
 #[no_mangle] pub extern "C" fn m3s_free(h: usize) { M3S.with(|s| { let mut s = s.borrow_mut(); if h < s.len() { s[h] = None; } while let Some(None) = s.last() { s.pop(); } }); }
 
 /// Element values of one element: slot 0 K, slot 1 mass table, slot 2 [mt, mr, nz0, nz1, nz2, size, warp, ok].
 #[no_mangle] pub extern "C" fn m3s_elem(h: usize, e: usize) {
-    clear_out(); if with_m(h, |m| m.kind) == 3 { with_m(h, |m| { let mut r = [0u32; 20]; let n = 3 * crate::cells::nodes(&m.conn[20 * e..20 * e + 20], &mut r).0; let mut k = vec![0.0; 3600]; m.cell_k(e, &mut k); k.truncate(n * n); put(0, k); put(1, r[..n / 3].iter().map(|&v| v as f64).collect()); }); return; }   // a cell of a mixed model: its table, and the nodes in the order of its rows
+    clear_out(); if with_m(h, |m| m.kind) == 3 { with_m(h, |m| { let mut r = [0u32; 20]; let n = 3 * m.elem_blocks(e, &mut r); let mut k = vec![0.0; 3600]; m.cell_k(e, &mut k); k.truncate(n * n); put(0, k); put(1, r[..n / 3].iter().map(|&v| v as f64).collect()); }); return; }   // a cell of a mixed model: its table, and the nodes in the order of its rows
     clear_out(); with_m(h, |m| { let el = m.elem_k(e); put(0, el.k); put(1, el.mm); put(2, vec![el.mt, el.mr, el.nz[0], el.nz[1], el.nz[2], el.size, el.warp, if el.ok { 1.0 } else { 0.0 }]); });
 }
 /// Equation numbers and profile: slot 0 eq, slot 1 first, slot 2 ptr, slot 3 [n, size, work]. order: null for the best of natural and RCM, else a node order.
@@ -179,6 +183,7 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
         let ModesState { fac, mass, z, y, row, q, want, nt, mu, it, conv, n, work, sig, total, .. } = m.modes.take().unwrap(); drop((fac, mass, z));
         let mut sh = vec![0.0; want * nt];
         for i in 0..nt { let r = row[i]; if r >= 0 { for j in 0..want { sh[j * nt + i] = y[r as usize * q + j]; } } }
+        if let Some(t) = &m.ties { for v in sh.chunks_mut(nt) { t.up(v); } }
         put(0, mu); put(1, sh); put(2, vec![it as f64, if conv { 1.0 } else { 0.0 }, n as f64, work, sig, total, want as f64]);
     });
 }

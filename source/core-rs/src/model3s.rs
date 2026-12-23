@@ -37,8 +37,45 @@ pub struct Model3s {
     /// Parts that are not elements of the mesh: beams, rods, springs and stiff links between two nodes,
     /// and springs from one node to the ground.
     pub ext: Vec<Ext>,
+    /// Nodes of a mixed model that go with others, where its cells change size.
+    pub ties: Option<Ties>,
     /// The distinct tables of those parts.
     tables: Tables,
+}
+
+/// Nodes on the sides and faces of larger cells that only the smaller ones beside them have: each moves as `w` of the nodes `to`, from start[i] to start[i + 1], says, none of them tied itself.
+/// The tables of the cells that have such nodes are turned into tables over the nodes these go with, so a tied node has no unknowns of its own. `rows`: the nodes a cell joins then, twenty a cell, the
+/// first repeated behind the last, and `n` how many.
+pub struct Ties { at: Vec<u32>, start: Vec<u32>, to: Vec<u32>, w: Vec<f64>, rows: Vec<u32>, n: Vec<u8> }
+impl Ties {
+    /// nodes: the tied ones; None when a cell would join more than twenty nodes or a tied node goes with a tied one.
+    pub fn new(nn: usize, conn: &[u32], nodes: &[u32], start: &[u32], to: &[u32], w: &[f64]) -> Option<Ties> {
+        let mut at = vec![u32::MAX; nn]; for (i, &n) in nodes.iter().enumerate() { at[n as usize] = i as u32; } if to.iter().any(|&n| at[n as usize] != u32::MAX) { return None; }
+        let mut t = Ties { at, start: start.to_vec(), to: to.to_vec(), w: w.to_vec(), rows: Vec::with_capacity(conn.len()), n: Vec::with_capacity(conn.len() / 20) }; let mut r = [0u32; 20];
+        for c in conn.chunks(20) {
+            let n = crate::cells::nodes(c, &mut r).0; let mut l: Vec<u32> = Vec::with_capacity(20); for &q in &r[..n] { t.of(q, &mut |m, _| if !l.contains(&m) { l.push(m); }); } if l.len() > 20 { return None; }
+            t.n.push(l.len() as u8); let first = l[0]; l.resize(20, first); t.rows.extend(l);
+        }
+        Some(t)
+    }
+    /// What a node moves with: itself, or the nodes it is tied to.
+    fn of(&self, n: u32, f: &mut dyn FnMut(u32, f64)) { let i = self.at[n as usize]; if i == u32::MAX { f(n, 1.0); } else { for k in self.start[i as usize] as usize..self.start[i as usize + 1] as usize { f(self.to[k], self.w[k]); } } }
+    /// How much of the nodes a cell joins goes into each of its own: own x joined, or None where the two are the same.
+    fn turn(&self, e: usize, own: &[u32]) -> Option<Vec<f64>> {
+        if own.iter().all(|&q| self.at[q as usize] == u32::MAX) { return None; } let n = self.n[e] as usize; let r = &self.rows[20 * e..20 * e + n]; let mut t = vec![0.0; own.len() * n];
+        for (i, &q) in own.iter().enumerate() { self.of(q, &mut |m, w| t[i * n + r.iter().position(|&v| v == m).unwrap()] += w); } Some(t)
+    }
+    /// T' K T of a table over a cell's own nodes with b unknowns each, in place.
+    fn into(&self, t: &[f64], m: usize, b: usize, k: &mut [f64]) {
+        let n = t.len() / m; let (mb, nb) = (m * b, n * b); let mut h = vec![0.0; mb * nb]; for i in 0..mb { for j in 0..m { for q in 0..n { let w = t[j * n + q]; if w != 0.0 { for d in 0..b { h[i * nb + q * b + d] += k[i * mb + j * b + d] * w; } } } } }
+        k[..nb * nb].fill(0.0); for j in 0..m { for q in 0..n { let w = t[j * n + q]; if w != 0.0 { for d in 0..b { for c in 0..nb { k[(q * b + d) * nb + c] += w * h[(j * b + d) * nb + c]; } } } } }
+    }
+    /// The holds and loads without the tied nodes: these are held, their loads go to the nodes they are tied to.
+    fn down(&self, fix: &[u8], f: &[f64]) -> (Vec<u8>, Vec<f64>) {
+        let (mut fx, mut g) = (fix.to_vec(), f.to_vec()); for (n, &i) in self.at.iter().enumerate() { if i == u32::MAX { continue; } for d in 0..3 { let v = std::mem::take(&mut g[3 * n + d]); fx[3 * n + d] = 1; if v != 0.0 { self.of(n as u32, &mut |m, w| g[3 * m as usize + d] += w * v); } } } (fx, g)
+    }
+    /// The movements of the tied nodes from those of the others.
+    pub fn up(&self, u: &mut [f64]) { for n in 0..self.at.len() { if self.at[n] == u32::MAX { continue; } let mut v = [0.0; 3]; self.of(n as u32, &mut |m, w| for d in 0..3 { v[d] += w * u[3 * m as usize + d]; }); u[3 * n..3 * n + 3].copy_from_slice(&v); } }
 }
 
 /// A part joined to one or two nodes of the mesh, or to up to eight that only move (a beam on walls of bricks, each end on two or four nodes), given by its stiffness in the model's own axes:
@@ -129,7 +166,7 @@ pub struct ModesState {
 
 impl Model3s {
     pub fn new(kind: i32, x: Vec<f64>, conn: Vec<u32>, emat: Vec<u32>, mats: Vec<Mat>, kd: f64) -> Model3s {
-        Model3s { kind, elem: by_kind(kind), x, conn, emat, mats, kd, modes: None, bad: std::cell::Cell::new(false), ext: Vec::new(), tables: Tables::default() }
+        Model3s { kind, elem: by_kind(kind), x, conn, emat, mats, kd, modes: None, bad: std::cell::Cell::new(false), ext: Vec::new(), ties: None, tables: Tables::default() }
     }
     /// Add a part from its whole tables; `m` empty when it has no mass.
     pub fn part(&mut self, nodes: Vec<u32>, k: &[f64], m: &[f64]) { let n = nodes.len() * self.nd(); let (k, m) = (self.tables.get(n, k), self.tables.get(n, m)); self.ext.push(Ext { nodes, k, m }); }
@@ -148,8 +185,8 @@ impl Model3s {
     /// The elements' nodes, followed by the nodes of the other parts written as if each were an element (its nodes repeated
     /// to fill the row), so that the node graph and the equation numbering see which nodes they join.
     pub fn conn_all(&self) -> std::borrow::Cow<'_, [u32]> {
-        if self.ext.is_empty() { return std::borrow::Cow::Borrowed(&self.conn[..]); }
-        let nen = self.nen(); let mut c = self.conn.clone();
+        let own = self.ties.as_ref().map_or(&self.conn[..], |t| &t.rows[..]); if self.ext.is_empty() { return std::borrow::Cow::Borrowed(own); }
+        let nen = self.nen(); let mut c = own.to_vec();
         for x in &self.ext { for i in 0..nen { c.push(x.nodes[i.min(x.nodes.len() - 1)]); } }
         std::borrow::Cow::Owned(c)
     }
@@ -161,9 +198,9 @@ impl Model3s {
     pub fn bd(&self) -> usize { if self.kind == 2 { 3 } else { self.nd() } }
     pub fn bn(&self) -> usize { if self.kind == 2 { 2 * self.nn() } else { self.nn() } }
     /// The blocks an element joins, in the order of the rows of its `compact` matrix. Returns how many (4 or 8, 24 unknowns in all; a cell of a mixed model 4 to 20 of three).
-    fn elem_blocks(&self, e: usize, out: &mut [u32; 20]) -> usize {
+    pub fn elem_blocks(&self, e: usize, out: &mut [u32; 20]) -> usize {
         let nen = self.nen(); let r = &self.conn[e * nen..e * nen + nen];
-        if self.kind == 3 { return crate::cells::nodes(r, out).0; }
+        if self.kind == 3 { if let Some(t) = &self.ties { out.copy_from_slice(&t.rows[20 * e..20 * e + 20]); return t.n[e] as usize; } return crate::cells::nodes(r, out).0; }
         if self.kind != 2 { out[..nen].copy_from_slice(r); return nen; }
         if self.mat(e).t > 0.0 { for i in 0..4 { out[2 * i] = 2 * r[i]; out[2 * i + 1] = 2 * r[i] + 1; } } else { for i in 0..8 { out[i] = 2 * r[i]; } }
         8
@@ -182,7 +219,9 @@ impl Model3s {
     fn elem_compact(&self, e: usize, k: &mut [f64]) -> f64 { if self.kind == 3 { self.cell_k(e, k); return 0.0; } let mut xe = [0.0; 24]; self.elem_x(e, &mut xe); let (ok, warp) = self.elem.compact(&xe[..3 * self.nen()], self.mat(e), self.kd, k); if !ok { self.bad.set(true); } warp }
     /// The corners of a cell of a mixed model, row of eight, with the kind of the cell and which of its sides have a node in the middle.
     pub fn cell(&self, e: usize) -> ([crate::geom::V3; 8], usize, u16) { let r = &self.conn[e * 20..e * 20 + 20]; let mut p = [[0.0; 3]; 8]; for i in 0..8 { let n = r[i] as usize; p[i] = [self.x[3 * n], self.x[3 * n + 1], self.x[3 * n + 2]]; } let k = crate::cells::kind(r); (p, k, crate::cells::curved(r)) }
-    pub fn cell_k(&self, e: usize, k: &mut [f64]) {
+    /// The table of a cell over the nodes it joins.
+    pub fn cell_k(&self, e: usize, k: &mut [f64]) { self.cell_own(e, k); if let Some(t) = &self.ties { let mut r = [0u32; 20]; let n = crate::cells::nodes(&self.conn[20 * e..20 * e + 20], &mut r).0; if let Some(q) = t.turn(e, &r[..n]) { t.into(&q, n, 3, k); } } }
+    fn cell_own(&self, e: usize, k: &mut [f64]) {
         let (p, kd, c) = self.cell(e); let m = self.mat(e);
         if m.wall && c == 0 && kd >= crate::cells::WEDGE {   // a cell of a thin wall: a wedge names its third corner twice, and what the two get goes to the one
             let mut xe = [0.0; 24]; for i in 0..8 { xe[3 * i..3 * i + 3].copy_from_slice(&p[i]); } if !(crate::element::wall_into(&xe, m, k)) { self.bad.set(true); } if kd == crate::cells::WEDGE { crate::cells::fold(k); } return;
@@ -193,7 +232,7 @@ impl Model3s {
     pub fn mass_sym(&self, g: &Graph, order: Vec<u32>) -> MassSym {
         let turns: Option<Vec<u8>> = if self.kind == 2 { let mut t = vec![0u8; self.nn()]; for e in 0..self.ne() { if self.mat(e).t > 0.0 { for i in 0..4 { t[self.conn[e * 8 + i] as usize] = 1; } } } Some(t) } else { None };
         let mut m = MassSym::new(g, self.nd(), order, turns.as_deref()); let place = m.places(); let nen = self.nen(); let mut xe = [0.0; 24]; let mut mm = [0.0; 64];
-        if self.kind == 3 { let mut r = [0u32; 20]; let mut t = Vec::new(); for e in 0..self.ne() { let n = self.elem_blocks(e, &mut r); let (p, k, c) = self.cell(e); crate::cells::masses(&p, k, c, &mut t); m.add(&r[..n], &t, self.mat(e).rho, 0.0, &[0.0; 3], &place); } return m; }
+        if self.kind == 3 { let mut r = [0u32; 20]; let mut t = Vec::new(); for e in 0..self.ne() { let n = self.elem_blocks(e, &mut r); let (p, k, c) = self.cell(e); crate::cells::masses(&p, k, c, &mut t); if let Some(ti) = &self.ties { let mut own = [0u32; 20]; let no = crate::cells::nodes(&self.conn[20 * e..20 * e + 20], &mut own).0; if let Some(q) = ti.turn(e, &own[..no]) { t.resize((n * n).max(no * no), 0.0); ti.into(&q, no, 1, &mut t); t.truncate(n * n); } } m.add(&r[..n], &t, self.mat(e).rho, 0.0, &[0.0; 3], &place); } return m; }
         for e in 0..self.ne() { self.elem_x(e, &mut xe); let (n, mt, mr, nz) = self.elem.mass(&xe[..3 * nen], self.mat(e), &mut mm); m.add(&self.conn[e * nen..e * nen + n], &mm[..n * n], mt, mr, &nz, &place); }
         m
     }
@@ -435,7 +474,7 @@ impl Model3s {
     pub fn corner_stress(&self, u: &[f64]) -> (Vec<f64>, Vec<f64>) {
         let mut out = vec![0.0; 48 * self.ne()]; let mut vol = vec![0.0; self.ne()]; let mut r = [0u32; 20]; let mut ue = [[0.0; 3]; 20];
         for e in 0..self.ne() {
-            let n = self.elem_blocks(e, &mut r); for i in 0..n { let q = r[i] as usize; ue[i] = [u[3 * q], u[3 * q + 1], u[3 * q + 2]]; } let (p, k, c) = self.cell(e); let m = self.mat(e); vol[e] = crate::cells::volume(&p, k); let o = &mut out[48 * e..48 * e + 48];
+            let n = crate::cells::nodes(&self.conn[20 * e..20 * e + 20], &mut r).0; for i in 0..n { let q = r[i] as usize; ue[i] = [u[3 * q], u[3 * q + 1], u[3 * q + 2]]; } let (p, k, c) = self.cell(e); let m = self.mat(e); vol[e] = crate::cells::volume(&p, k); let o = &mut out[48 * e..48 * e + 48];
             if m.wall && c == 0 && k >= crate::cells::WEDGE {
                 let (mut xe, mut w) = ([0.0; 24], [0.0; 24]); let row = &self.conn[e * 20..e * 20 + 8]; for i in 0..8 { xe[3 * i..3 * i + 3].copy_from_slice(&p[i]); let q = row[i] as usize; w[3 * i..3 * i + 3].copy_from_slice(&u[3 * q..3 * q + 3]); }
                 if let Some(l) = &m.lam { let f = crate::wall3s::lam_forces(&xe, &w, l); for i in 0..8 { o[6 * i..6 * i + 6].copy_from_slice(&f); } continue; }   // a layered wall gives its forces and moments, see lam_forces
@@ -493,6 +532,9 @@ impl Model3s {
     /// precision under conjugate gradients for larger shells and solids of thin walls, multigrid under conjugate gradients for other larger solids.
     /// `method` forces one: 1 profile, 2 sparse, 3 conjugate gradients with block Jacobi, 4 mixed, 5 multigrid (solids).
     pub fn solve(&self, fix: &[u8], f: &[f64], o: &Opts, progress: &mut dyn FnMut(i32, f64) -> bool) -> Result<SolveOut, (Fail, i64, f64)> {
+        match &self.ties { None => self.solve_free(fix, f, o, progress), Some(t) => { let (fx, g) = t.down(fix, f); let mut r = self.solve_free(&fx, &g, o, progress)?; t.up(&mut r.u); Ok(r) } }
+    }
+    fn solve_free(&self, fix: &[u8], f: &[f64], o: &Opts, progress: &mut dyn FnMut(i32, f64) -> bool) -> Result<SolveOut, (Fail, i64, f64)> {
         let (nn, nd) = (self.nn(), self.nd()); let nt = nn * nd;
         if nn == 0 || (self.ne() == 0 && self.ext.is_empty()) { return Err((Fail::Empty, -1, 0.0)); }
         let (mut held, mut loaded, mut any) = (0, false, false);
@@ -644,6 +686,7 @@ impl Model3s {
 
     /* ---------- vibration modes: subspace iteration on K + shift M ---------- */
     pub fn modes_begin(&mut self, fix: &[u8], want: usize, o: &Opts, tol: f64, max_it: usize) -> Result<(), (Fail, i64, f64)> {
+        let tied = self.ties.as_ref().map(|t| t.down(fix, &vec![0.0; fix.len()]).0); let fix = tied.as_deref().unwrap_or(fix);
         let (nn, nd, nen) = (self.nn(), self.nd(), self.nen()); let ned = nd * nen; let nt = nn * nd;
         if nn == 0 || (self.ne() == 0 && self.ext.is_empty()) { return Err((Fail::Empty, -1, 0.0)); }
         let g = self.graph();
@@ -671,7 +714,7 @@ impl Model3s {
         // the place they would move to anyway (see `modes_round`), and the costly factors on the way there are saved.
         // A held node that nothing is joined to, such as the anchor a mooring is drawn to, holds nothing.
         let mut sway = 0.0;
-        let mut on = vec![false; nn]; for &n in &self.conn { on[n as usize] = true; } for x in &self.ext { if x.nodes.len() >= 2 { for &n in &x.nodes { on[n as usize] = true; } } }
+        let mut on = vec![false; nn]; for &n in self.conn_all().iter().take(self.conn.len()) { on[n as usize] = true; } for x in &self.ext { if x.nodes.len() >= 2 { for &n in &x.nodes { on[n as usize] = true; } } }
         if (0..nt).all(|i| i % nd > 2 || fix[i] == 0 || !on[i / nd]) {
             let mut g = [0.0f64; 3];
             for x in &self.ext { if x.nodes.len() == 1 && !x.k.is_empty() { for d in 0..3 { if fix[x.nodes[0] as usize * nd + d] == 0 { g[d] += x.k.at(d, d); } } } }

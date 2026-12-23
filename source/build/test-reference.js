@@ -158,6 +158,11 @@ function stackOf(list, z0) {   // list: [{ E1, E2, nu, G12, G13, G23, t }, ...] 
   const small = { kind: 'shell', X: Float64Array.from(pts), conn: Int32Array.from([0, 1, 2, 3]), mat: m.mat, emat: Uint8Array.from([0]), lam: { of: Uint16Array.from([1]), n: 1, sets: S, rec: lam.rec.slice(54 * i, 54 * i + 54), t: lam.t.slice(i, i + 1), serial: 1 } }, fix = new Uint8Array(24), F = new Float64Array(24), free = []; for (let k = 0; k < 24; k++) if (k < 12) fix[k] = 1; else { free.push(k); F[k] = 1e3 * (k % 5 - 2); }
   const rs = FS.solve(small, fix, F), u = solve(free.map((a) => free.map((b) => mine[a][b])), free.map((a) => [F[a]])); ok(rs.ok, 'lam: one layered element solves', rs.msg); if (rs.ok) same(free.map((k) => rs.U[k]), u.map((v) => v[0]), 'lam: and moves as the formulas say', 1e-7); }
 
+/* sizes: what a tied node takes from the side of the larger cell it lies on */
+{ const ex = X.build('car', 0, { finer: { near: 'l', by: 2, loads: ['Top'] } }), t = ex.model.ties, side = [[0.5, 0.5], [0.75, 0.25], [0.75, 0.375, -0.125]], hits = [0, 0, 0]; let odd = 0;
+  t.n.forEach((n, i) => { const w = Array.from(t.w.slice(t.start[i], t.start[i + 1])).sort((a, b) => b - a); if (w.length > 3 || (w.length === 3 && w[2] > 0)) return; const k = side.findIndex((q) => q.length === w.length && q.every((v, j) => abs(v - w[j]) < 1e-12)); if (k >= 0) hits[k]++; else odd++; });   // the others lie within a face
+  ok(odd === 0 && hits[0] > 0 && hits[2] > 0, 'sizes: a node on a side goes with it by 1/2 and 1/2, or by 3/8, 3/4 and -1/8 a quarter along', [odd, hits]); }
+
 /* mass of plates and bricks: ρt and ρt³/12 with ∫ Ni Nj dA, ρ ∫ Ni Nj dV */
 { const a = 2, b = 1.5, k = FS.shellK(Float64Array.from([0, 0, 0, a, 0, 0, a, b, 0, 0, b, 0]), E, 0.3, 0.05), tab = [[4, 2, 1, 2], [2, 4, 2, 1], [1, 2, 4, 2], [2, 1, 2, 4]].map((r) => r.map((v) => v * a * b / 36)); same(Array.from(k.mm), flat(tab), 'mass: the table of a plate'); }
 
@@ -225,14 +230,14 @@ ok(FS.LINK === 1000, 'link: a thousand times the stiffest neighbour');
 { const says = (l, id) => l.some((q) => q.refs[0] === id); let models = 0;
   X.LIST.forEach((it) => {
     ok(byId[X.AGAINST[it.id]] || it.mesher, it.id + ': the theory beside it in Details has an entry', X.AGAINST[it.id]);
-    let combos = [{}]; (it.opts || []).forEach((o) => { combos = [].concat(...combos.map((c) => o.choices.map((v) => Object.assign({}, c, { [o.key]: v[0] })))); });
+    let combos = [{}]; if (it.id === 'car') combos.push({ finer: { near: 'l', by: 2, loads: ['Top'] } }); (it.opts || []).forEach((o) => { combos = [].concat(...combos.map((c) => o.choices.map((v) => Object.assign({}, c, { [o.key]: v[0] })))); });
     combos.forEach((c) => {
       const ex = X.build(it.id, 0, c), l = X.elements(ex), m = ex.model, name = it.id + ' ' + JSON.stringify(c); models++;
       ok(l.length > 0 && l.every((q) => q.part && q.kind && q.refs.length && q.refs.every((r) => byId[r])), name + ': every line has a part, a kind of element and a theory that is in the Reference');
       ok(new Set(l.map((q) => q.part)).size === l.length, name + ': no part comes twice', l.map((q) => q.part).join('|'));
       const nl = m.lam ? Array.from(m.lam.of).filter((v) => v).length : 0, ns = m.kind === 'shell' ? m.conn.length / 4 : 0, cells = m.kind === 'solid' ? m.conn.length / 8 : m.solids ? m.solids.conn.length / 8 : 0, li = m.lines || [], has = (k) => li.some((q) => q.kind === k);
       const cfg = X.defaults(ex), masses = (m.points || []).filter((p) => p.m > 0).length, ground = !!ex.water;
-      const want = { shell: ns > nl, lam: nl > 0 && !ex.plates, hex8: cells > 0 && !m.mid, mixed: !!m.mid && !ex.plates, wall: !!ex.plates, tim: has('beam'), link: has('link') || (!!ex.plates && has('beam')), bar: masses > 0, float: ground };
+      const want = { shell: ns > nl, lam: nl > 0 && !ex.plates, hex8: cells > 0 && !m.mid, mixed: !!m.mid && !ex.plates, sizes: !!m.ties, wall: !!ex.plates, tim: has('beam'), link: has('link') || (!!ex.plates && has('beam')), bar: masses > 0, float: ground };
       Object.keys(want).forEach((k) => ok(says(l, k) === want[k], name + ': ' + (want[k] ? 'says' : 'does not say') + ' ' + k, l.map((q) => q.refs[0]).join()));
       ok(li.every((q) => ['beam', 'link'].indexOf(q.kind) >= 0 || (q.kind === 'rod' && q.inside)), name + ': no other kind of line element is in it', Array.from(new Set(li.map((q) => q.kind))).join());
       const off = li.some((q) => q.kind === 'beam' && q.off); ok(l.some((q) => /set off/.test(q.kind)) === off, name + ': beams that stand off their plate are said to');

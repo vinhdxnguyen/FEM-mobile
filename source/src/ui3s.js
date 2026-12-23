@@ -190,7 +190,7 @@
   function sameAsStart() {
     var d = FEMSX.defaults(EX);
     function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho0 !== undefined ? m.rho0 : m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0, c.draft]); }
-    return key(d) === key(CFG) && (!EX.patch || JSON.stringify(EX.opt) === JSON.stringify(FEMSX.build(S.id, 0).opt)) && !(itemNow().mesh || []).some(function (q) { return EX.opt[q.key] !== q.v; });
+    return key(d) === key(CFG) && (!EX.patch || JSON.stringify(EX.opt) === JSON.stringify(FEMSX.build(S.id, 0).opt)) && !(itemNow().mesh || []).some(function (q) { return EX.opt[q.key] !== q.v; }) && !(EX.opt.finer && EX.opt.finer.near);
   }
 
   /* ---------- the example and what is drawn of it ---------- */
@@ -1021,6 +1021,7 @@
   }
   function resizeSoon() { if (window.requestAnimationFrame) window.requestAnimationFrame(resize); else resize(); }
   function setMode(m) {
+    if (SPOT) { SPOT = null; hideToast(); }
     if (m !== 'result') timeOff();
     if ((m === 'result' && !ui.result) || (m === 'modes' && !ui.modes)) m = 'view';
     if (m === 'modes') { ui.result = null; setModeShape(); } else if (m === 'result') setField(false);
@@ -1257,6 +1258,7 @@
   }
   function tap(x, y) {
     if (raf) drawNow();
+    if (SPOT) { takeSpot(x, y); return; }
     if (ui.mode === 'select' || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'sel')) {
       var h = pickHit(x, y);
       if (!h) { toast('Tap on ' + (ui.sf === 'n' ? 'a node' : ui.sf === 'e' ? 'an element edge' : 'an element face') + ' to select it.'); return; }
@@ -1578,7 +1580,7 @@
     return hit === all ? 'The wind reaches all ' + selName('f', all) + '.' : 'The wind reaches ' + hit + ' of the ' + selName('f', all) + '. The rest look away from it.';
   }
   function showVal(l) { var v = shown(l); $('loadSVal').value = l.k !== 'h' && !l.v ? '' : String(+(+v).toPrecision(6)); }
-  function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
+  function openSheet(id) { SPOT = null; $('backdrop').hidden = false; $(id).hidden = false; $(id).scrollTop = 0; paused = true; }
   function closeSheets() { $('backdrop').hidden = true; $('modelS').hidden = true; $('detailsS').hidden = true; if (paused) { paused = false; draw(); } }
   /* the cells of a solid model by kind, where there are other kinds than bricks */
   function kinds() {
@@ -1648,39 +1650,68 @@
   }
   /* How a shape is meshed: the size of its cells, and, folded away, the turn that makes an edge and the limit for a badly shaped cell. What is typed waits for the button, with the size of
      the mesh it would give; the limit only marks, so it works at once. */
-  function byKey(key) { return itemNow().mesh.filter(function (o) { return o.key === key; })[0]; }
+  function byKey(key) { return key === 'reach' ? { label: 'Reach of finer cells', unit: 'mm' } : itemNow().mesh.filter(function (o) { return o.key === key; })[0]; }
   function sizeNow() { return +(EX.shape.size * 1e3).toPrecision(3); }
   function syncMesh() {
     var it = itemNow(), box = $('meshS'); box.hidden = !(it && it.mesh && EX.shape); if (box.hidden) { box.innerHTML = ''; return; }
     function field(key, v) { var o = byKey(key); return '<label class="field"><span>' + o.label + '</span><input data-mq="' + key + '" type="number" inputmode="decimal" step="any" min="0" value="' + v + '"><span class="u">' + o.unit + '</span></label>'; }
-    var open = $('meshSMore') && $('meshSMore').open;
-    box.innerHTML = field('h', sizeNow()) + '<p class="note" id="meshSWant" hidden></p><button class="btn wide" id="bSMesh" hidden>Mesh again</button>' +
+    var open = $('meshSMore') && $('meshSMore').open, wall = !EX.shape.info; FIN = null;
+    box.innerHTML = field('h', sizeNow()) + (wall ? '' : '<div class="field part"><span>Finer cells near</span><div class="seg" id="meshSNear">' + FEMSX.NEAR.map(function (q) { return '<button data-mn="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div></div>' +
+      '<div class="field part" id="meshSBy"><span>Their size</span><div class="seg"><button data-mb="2">Half</button><button data-mb="4">A quarter</button></div></div>' +
+      '<div class="field part" id="meshSSpots"><span id="meshSSpotN"></span><div class="seg"><button id="bSSpot">Tap a spot</button><button id="bSSpotNo">Clear</button></div></div>') + '<p class="note" id="meshSWant" hidden></p><button class="btn wide" id="bSMesh" hidden>Mesh again</button>' +
       '<details class="mpart" id="meshSMore"' + (open ? ' open' : '') + '><summary>More mesh settings</summary>' +
       field('ang', EX.opt.ang) + '<p class="note">An edge is kept as a line of nodes where the surface turns by this much or more. Lower it to keep flat edges, raise it for a rough file.</p>' +
-      field('low', EX.opt.low) + '<p class="note">1 is a cell with square corners, 0 a folded one. Worse cells are purple before you solve, with a ring where they are hidden inside.</p></details><p id="meshSLow">' + lowText() + '</p>';
+      (wall ? '<p class="note">Finer cells in some places are for a solid. A thin wall has cells of one size.</p>' : field('reach', reachNow()) + '<p class="note">How far the finer cells reach round the edges, holds, loads or spots. It starts at two cells, three round a spot. Cells of a quarter size fill the inner half of it.</p>') +
+      field('low', EX.opt.low) + '<p class="note">1 is a cell with square corners, 0 a folded one. Worse cells are purple before you solve, with a ring where they are hidden inside.</p></details><p id="meshSLow">' + lowText() + '</p>'; if (!wall) syncFiner(); wantMesh();
   }
   function lowText() { return !MARK ? '' : (MARK.n ? grp(MARK.n) + (MARK.n === 1 ? ' cell is' : ' cells are') + ' shaped worse than ' + trim(EX.opt.low, 2) + '. The worst is ' : 'No cell is shaped worse than ' + trim(EX.opt.low, 2) + '. The worst is ') + trim(MARK.worst, 2) + '.'; }
+  /* Finer cells in some places. FIN: what is picked and not meshed yet, null while it is as the mesh has it. */
+  var FIN = null, SPOT = null;
+  function finNow() { return FIN || EX.opt.finer; }
+  function finSet(o) { FIN = Object.assign({}, finNow(), o); syncFiner(); wantMesh(); }
+  function reachNow() { return +(EX.opt.finer.reach || 2 * sizeNow()).toPrecision(3); }
+  /* as it would be meshed now, with what is held and loaded at this moment */
+  function finWant() { var r = typed('reach'); return FEMSX.finerOf(Object.assign({}, finNow(), { reach: r === reachNow() ? EX.opt.finer.reach : r, holds: FEMSX.heldAt(CFG), loads: FEMSX.loadedAt(CFG) })); }
+  function finNew(q) {   // is that another mesh than the one on show? '' no, 'moved' only what is held or loaded has changed
+    var w = EX.opt.finer, same = function (k) { return JSON.stringify(q[k]) === JSON.stringify(w[k]); }; if (!q.near && !w.near) return ''; if (!same('near') || !same('by') || !same('reach') || (q.near.indexOf('s') >= 0 && !same('spot'))) return 'new';
+    return (q.near.indexOf('h') >= 0 && !same('holds')) || (q.near.indexOf('l') >= 0 && !same('loads')) ? 'moved' : '';
+  }
+  function syncFiner() {
+    var q = finNow(), n = q.spot.length; if (!$('meshSNear')) return; each('[data-mn]', function (b) { var on = q.near.indexOf(b.getAttribute('data-mn')) >= 0; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    $('meshSBy').hidden = !q.near; each('[data-mb]', function (b) { b.classList.toggle('on', +b.getAttribute('data-mb') === q.by); });
+    $('meshSSpots').hidden = q.near.indexOf('s') < 0; $('meshSSpotN').textContent = n ? n + (n === 1 ? ' spot tapped' : ' spots tapped') : 'No spot tapped yet'; $('bSSpotNo').hidden = !n;
+  }
+  /* The next tap on the model marks a spot; the sheet comes back with it. */
+  function askSpot() { closeSheets(); SPOT = {}; ['h', 'ang', 'reach'].forEach(function (k) { SPOT[k] = document.querySelector('#meshS [data-mq="' + k + '"]').value; }); toast('Tap the place on the model where the cells should be finer.', '', 8000); }
+  function takeSpot(x, y) {
+    var h = faceHit(x, y); if (!h) { toast('That is beside the model. Tap a place on it.', 'warn', 5000); return; }
+    var q = finNow(), was = SPOT; hideToast(); syncSheet(); FIN = q; openSheet('modelS'); ['h', 'ang', 'reach'].forEach(function (k) { document.querySelector('#meshS [data-mq="' + k + '"]').value = was[k]; }); finSet({ spot: q.spot.concat([h.at.map(function (v) { return +v.toPrecision(6); })]), near: q.near.indexOf('s') < 0 ? q.near + 's' : q.near }); if ($('meshS').scrollIntoView) $('meshS').scrollIntoView({ block: 'center' });
+  }
   function typed(key) { var e = document.querySelector('#meshS [data-mq="' + key + '"]'); return e ? parseFloat(e.value) : NaN; }
   function upTo(v) { var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10) - 1); return +(Math.ceil(v / p) * p).toPrecision(2); }   // two figures, never below
   function mb(v) { return v >= 1e9 ? trim(v / 1e9, 1) + ' GB' : grp(Math.max(1, +(v / 1e6).toPrecision(v < 1e7 ? 1 : 2))) + ' MB'; }
   /* what is typed and not meshed yet, or null */
   function wanted() {
-    var h = typed('h'), a = typed('ang'), o = {}; if (h !== sizeNow()) o.h = h; if (a !== EX.opt.ang) o.ang = a; return 'h' in o || 'ang' in o ? o : null;
+    var h = typed('h'), a = typed('ang'), o = {}; if (h !== sizeNow()) o.h = h; if (a !== EX.opt.ang) o.ang = a; if (EX.shape.info) { var q = finWant(); if (finNew(q) || (q.near && typed('reach') !== reachNow())) o.finer = q; } return 'h' in o || 'ang' in o || 'finer' in o ? o : null;
   }
   function wantMesh() {
     var o = wanted(), p = $('meshSWant'), b = $('bSMesh'), q = byKey('ang'), why = '', t = ''; p.hidden = b.hidden = !o; if (!o) return;
     if ('ang' in o && !(o.ang >= q.lo && o.ang <= q.hi)) why = 'The edge angle goes from ' + q.lo + ' to ' + q.hi + ' degrees.';
+    var f = o.finer || EX.opt.finer, none = !EX.shape.info ? [] : FEMSX.NEAR.filter(function (q) { return f.near.indexOf(q[0]) >= 0 && ((q[0] === 'h' && !f.holds.length) || (q[0] === 'l' && !f.loads.length) || (q[0] === 's' && !f.spot.length)); }).map(function (q) { return { h: 'No support is set yet.', l: 'No load is set in one place yet.', s: 'Tap a spot on the model first.' }[q[0]]; });
     if ('h' in o && !(o.h > 0)) why = 'Type a cell size in mm.';
-    else if ('h' in o) {
-      var e = FEMSX.expect(EX, o.h / 1e3, unknowns()), n = function (v) { return grp(+v.toPrecision(2)); };
-      if (e.cells > FEMSX.MOST) why = 'About ' + n(e.cells) + ' cells, more than a phone can take. The least here is about ' + upTo(e.least * 1e3) + ' mm.';
-      else t = 'About ' + n(e.cells) + ' cells and ' + n(e.unknowns) + ' unknowns. Solve takes about ' + mb(e.solve) + ' and Modes ' + mb(e.modes) + (e.modes > 1.2e9 ? ', which is more than the app allows.' : e.modes > 6e8 ? ', which a phone may refuse.' : '.');
+    else if (o.finer && typed('reach') !== reachNow() && !(typed('reach') > 0)) why = 'Type how far the finer cells reach, in mm.';
+    else if (o.finer && none.length && none.length === f.near.length) why = none.join(' ');
+    else if ('h' in o || o.finer) {
+      var e = FEMSX.expect(EX, ('h' in o ? o.h : sizeNow()) / 1e3, unknowns(), f), n = function (v) { return grp(+v.toPrecision(2)); };
+      if (e.cells > FEMSX.MOST) why = 'About ' + n(e.cells) + ' cells, more than a phone can take. ' + (e.more && e.cells - e.more < FEMSX.MOST ? 'Take fewer finer cells, a shorter reach or a larger cell size.' : 'The least here is about ' + upTo(e.least * 1e3) + ' mm.');
+      else if (o.finer && f.near && e.more === 0 && !('h' in o)) why = f.near === 'e' ? 'This shape has no edges to make finer.' : 'No cell lies there. Take a longer reach.';
+      else t = (none.length ? none.join(' ') + ' ' : o.finer && finNew(o.finer) === 'moved' ? 'What is held or loaded has changed since this mesh was made. ' : '') + 'About ' + n(e.cells) + ' cells and ' + n(e.unknowns) + ' unknowns. Solve takes about ' + mb(e.solve) + ' and Modes ' + mb(e.modes) + (e.modes > 1.2e9 ? ', which is more than the app allows.' : e.modes > 6e8 ? ', which a phone may refuse.' : '.');
     }
     p.textContent = why || t; p.hidden = !(why || t); p.className = why ? 'note warn' : 'note'; b.disabled = !!why;
   }
   function meshAgain() {
     var o = wanted(), way = resultKind(); if (!o || $('bSMesh').disabled) return;
-    meshing(S.id, function () { setNums(o); save(); sync(); syncSheet(); draw(); if (o.h && !EX.opt.h) return; again(way); });
+    FIN = null; meshing(S.id, function () { setNums(o); save(); sync(); syncSheet(); draw(); if (o.h && !EX.opt.h) return; again(way); });
   }
   function setLow(v, box) {
     var q = byKey('low'); if (!(v >= q.lo && v <= q.hi)) { toast(q.label + ': between ' + q.lo + ' and ' + q.hi + '.', 'warn', 5000); box.value = EX.opt.low; return; }
@@ -1943,7 +1974,7 @@
   function openShape(name, bytes) {
     var why = ''; try { why = FEMSX.shapeFile(name, bytes); } catch (e) { why = 'It could not be read as an STL file.'; }
     if (why) { toast(name + ': ' + why, 'warn', 9000); return false; }
-    var o = Object.assign({}, S.opt.shape), big = FEMSX.shapeSpan(); o.unit = big < 0.002 ? 'm' : 'mm'; o.h = 0; S.opt.shape = o; delete S.cfg['shape file']; delete S.cfg['shape file cells'];   // a drawing no larger than two of its units is most likely in metres
+    var o = Object.assign({}, S.opt.shape), big = FEMSX.shapeSpan(); o.unit = big < 0.002 ? 'm' : 'mm'; o.h = 0; o.finer = null; S.opt.shape = o; delete S.cfg['shape file']; delete S.cfg['shape file cells'];   // a drawing no larger than two of its units is most likely in metres
     pickExample('shape'); if (EX.note) said(); else toast('Read in ' + (o.unit === 'm' ? 'metres' : 'millimetres') + ': ' + [0, 1, 2].map(function (k) { var v = EX.shape.surface.hi[k] - EX.shape.surface.lo[k]; return +(o.unit === 'm' ? v : v * 1e3).toPrecision(4); }).join(' x ') + ' ' + o.unit + '. Parameters has other units.', '', 8000);
     return true;
   }
@@ -2162,7 +2193,11 @@
     on('meshS', 'input', function (e) { var k = e.target.getAttribute('data-mq'); if (k && k !== 'low') wantMesh(); });
     on('meshS', 'change', function (e) { if (e.target.getAttribute('data-mq') === 'low') setLow(parseFloat(e.target.value), e.target); });
     on('meshS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur && e.target.getAttribute('data-mq')) e.target.blur(); });
-    on('meshS', 'click', function (e) { if (e.target.id === 'bSMesh') meshAgain(); });
+    on('meshS', 'click', function (e) {
+      var b = e.target, k = b.getAttribute && b.getAttribute('data-mn'), q = EX.opt.finer && finNow(); if (b.id === 'bSMesh') meshAgain();
+      else if (k === 's' && q.near.indexOf('s') < 0 && !q.spot.length) askSpot(); else if (k) finSet({ near: FEMSX.finerOf({ near: q.near.indexOf(k) >= 0 ? q.near.replace(k, '') : q.near + k }).near });
+      else if (b.getAttribute && b.getAttribute('data-mb')) finSet({ by: +b.getAttribute('data-mb') }); else if (b.id === 'bSSpot') askSpot(); else if (b.id === 'bSSpotNo') finSet({ spot: [], near: q.near.replace('s', '') });
+    });
     on('partsS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur && e.target.getAttribute('data-num')) e.target.blur(); });
     on('inSDraft', 'change', function (e) { setDraft(e.target.value, e.target); });
     on('inSDraft', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
@@ -2170,7 +2205,7 @@
     on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('bSReset', 'click', function () {
       var way = resultKind(), it = FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0];
-      if (it.nums) { delete S.opt[S.id]; EX.opt = {}; setNums({}); } else if (it.mesh) setNums(it.mesh.reduce(function (o, q) { o[q.key] = q.v; return o; }, {}));
+      if (it.nums) { delete S.opt[S.id]; EX.opt = {}; setNums({}); } else if (it.mesh) setNums(it.mesh.reduce(function (o, q) { o[q.key] = q.v; return o; }, { finer: null }));
       CFG = S.cfg[store()] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (way) again(way === 'ml' ? way : 'fe'); else toast('The starting set-up is back.');
     });
     window.addEventListener('resize', resize);

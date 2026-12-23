@@ -47,6 +47,10 @@
 #meshS .note:not(.warn),#matS .mpart .note{font-size:13px;color:var(--muted);margin:0 0 8px}
 
 #meshS .btn.wide{margin:2px 0 8px}
+#meshS .part{margin:6px 0;flex-wrap:wrap}
+#meshS .part[hidden]{display:none}
+#meshS .seg button{padding:0 10px;font-size:14px}
+#meshS .seg button[hidden]{display:none}
 #matS .mat{margin:0 0 14px}
 #matS .mat b{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
 #matS .boxes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}

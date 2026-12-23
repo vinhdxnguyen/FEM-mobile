@@ -98,7 +98,8 @@ var FEMS = (function () {
   /* Solids of cells of all kinds: a model of kind 'solid' with `mid`, twelve numbers a cell behind its eight of conn. A wedge, a pyramid or a tetrahedron is a brick
      some of whose corners have come together: a b c c d e f f, a b c d p p p p, a b c c p p p p. mid names the nodes in the middle of the cell's sides, in the order of
      SIDES, and its first corner where a side has none. All sides of the cells that are no bricks have one, and so has a brick on the sides it shares with
-     them. These nodes stand behind those of the corners in X; the pictures leave them out. */
+     them. These nodes stand behind those of the corners in X; the pictures leave them out.
+     Where cells of two sizes meet, `ties` says which nodes go with others, and `inner` which faces along these seams are no skin (see `finer` in shape3s.js). */
   var SIDES = { 8: [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]], 6: [[0, 1], [1, 2], [2, 0], [4, 5], [5, 6], [6, 4], [0, 4], [1, 5], [2, 6]], 5: [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 4], [2, 4], [3, 4]], 4: [[0, 1], [1, 2], [2, 0], [0, 4], [1, 4], [2, 4]] };
   function cellKind(c, e) { var a = 8 * e; return c[a + 4] === c[a + 7] ? (c[a + 2] === c[a + 3] ? 4 : 5) : c[a + 2] === c[a + 3] ? 6 : 8; }
   /* The nodes of one of the six faces (FACE) of a solid cell: its corners, each once, and the middles of its sides. */
@@ -131,6 +132,7 @@ var FEMS = (function () {
   }
   /* The supports of a joined model with the turns that nothing stiffens held as well; any other model: fix as it is. */
   function turnsHeld(model, fix) {
+    if (model.ties) { var held = Uint8Array.from(fix), t = model.ties.n, j; for (j = 0; j < t.length; j++) held[3 * t[j]] = held[3 * t[j] + 1] = held[3 * t[j] + 2] = 1; return held; }   // a tied node has no unknowns of its own
     if (model.kind !== 'joined' && !nSolids(model)) return fix;
     var on = turning(model), out = Uint8Array.from(fix), free = {}, n, k, i;
     // a spring to the ground that resists a turn frees that one turn of its node
@@ -207,6 +209,7 @@ var FEMS = (function () {
     for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
     if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
     if (model.mid) for (i = 0; i < model.mid.length; i++) h = (h * 19 + model.mid[i] + 1) % 1e15;
+    if (model.ties) for (i = 0; i < model.ties.to.length; i++) h = (h * 23 + model.ties.to[i] + 1) % 1e15;
     return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(',') + (m.wall ? ',w' : ''); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashText(model.lines) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashText(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '') + (model.lam ? '|y' + model.lam.n + ',' + hashText([{ of: model.lam.of, sets: model.lam.sets }]) : '');
   }
   /* Bricks of a thin wall, one through its thickness: a material marked `wall` gives its bricks the way of core-rs/src/wall3s.rs, which bends
@@ -231,6 +234,7 @@ var FEMS = (function () {
       h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : model.mid ? 3 : 1, D.nn, D.ne, px, pc, pe, mats.length / 4, pm, model.kd === undefined ? KD : Number(model.kd));
     }
     if (lam) W.x.m3s_lam(h, first, lam.n, W.put(lam.sets, 'f64'));
+    var tie = model.ties; if (tie && tie.n.length && W.x.m3s_tie(h, tie.n.length, W.put(tie.n, 'u32'), W.put(tie.start, 'u32'), W.put(tie.to, 'u32'), W.put(tie.w, 'f64'))) throw new Error('the seams between cells of two sizes cannot be tied');
     var wm = wallMats(model); if (lam && model.mid) for (var wl = 0; wl < lam.n; wl++) wm.push(1);
     if (wm.some(Number)) W.x.m3s_wall(h, wm.length, W.put(wm, 'u8'));
     W.done();

@@ -7,7 +7,7 @@ var FEMRef = (function () {
   if (typeof document === 'undefined') return null;
   var FILE = 'reference.html', state = '', want = '', from = null;   // state: '' not read yet, 'wait', 'here', 'none'; want: the entry to open once it is there; from: the sheet a tap came from, { id, top }
   /* what the lines call an entry */
-  var NAME = { eb: 'Euler-Bernoulli beam', tim: 'Timoshenko beam', shell: 'Reissner-Mindlin shell (MITC4)', lam: 'Classical lamination theory', hex8: 'Eight-node brick', link: 'Stiff links and joints', bar: 'Bars, springs and point masses',
+  var NAME = { eb: 'Euler-Bernoulli beam', tim: 'Timoshenko beam', shell: 'Reissner-Mindlin shell (MITC4)', lam: 'Classical lamination theory', hex8: 'Eight-node brick', mixed: 'Wedges, pyramids, tetrahedra', wall: 'Solid-shell brick', fill: 'Filling a shape', sizes: 'Two sizes of cell', link: 'Stiff links and joints', bar: 'Bars, springs and point masses',
     float: 'Water and mooring springs', airy: 'Airy wave', morison: 'Morison\u2019s equation', fk: 'Water pressure and Froude-Krylov force', ml: 'ML Plate, the trained model', heat: 'Heat conduction', heatt: 'Heat in time', thermal: 'Stresses from temperature', newmark: 'Response in time', modes: 'Vibration modes', mass: 'Mass of the elements', kplate: 'Thin plates (Kirchhoff)', kshell: 'Thin shells', kbeam: 'Beam theory for whole parts', ksolid: 'Hole in a strip and thick pipe' };
   /* the screens: the button that opens the menu there, and what their two sheets are called */
   var HOME = { params2: ['bMenu', 'Parameters'], details: ['bMenu', 'Details'], modelS: ['bSMenu', 'Parameters'], detailsS: ['bSMenu', 'Details'], model3: ['b3Menu', 'Parameters'], details3: ['b3Menu', 'Details'] };

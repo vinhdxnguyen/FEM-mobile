@@ -92,6 +92,7 @@ var FEMSX = (function (F, H) {
       var n = []; for (k = 0; k < 4; k++) n.push(c[8 * e + F.FACE[f][k]]);
       if (model.mid) { n = n.filter(function (v, i) { return n.indexOf(v) === i; }); if (n.length < 3) continue; }   // a face of a brick whose corners came together may be a triangle, or gone
       var key = n.slice().sort(function (a, b) { return a - b; }).join('_');
+      if (model.inner && model.inner.has(key)) continue;
       if (map.has(key)) map.set(key, null); else map.set(key, [e, f]);
     }
     var out = []; map.forEach(function (v) { if (v) out.push(v); });
@@ -132,7 +133,7 @@ var FEMSX = (function (F, H) {
     if (it && it.opts) it.opts.forEach(function (o) { var v = want && want[o.key]; out[o.key] = o.choices.some(function (c) { return c[0] === v; }) ? v : o.choices[0][0]; });
     if (it && it.mesh) {   // how it is meshed; a size typed for one shape says nothing for another
       it.mesh.forEach(function (o) { var v = want ? parseFloat(want[o.key]) : NaN; out[o.key] = v >= o.lo && v <= o.hi ? v : o.v; });
-      out.of = it.file ? (OPENED ? 'file' : out.sample) : id; if (want && want.of && want.of !== out.of) out.h = 0;
+      out.of = it.file ? (OPENED ? 'file' : out.sample) : id; var same = !want || !want.of || want.of === out.of; if (!same) out.h = 0; out.finer = finerOf(same && want ? want.finer : null);
     }
     if (it && it.nums) { it.nums.forEach(function (o) { var v = want ? parseFloat(want[o.key]) : NaN; out[o.key] = v >= o.lo && v <= o.hi ? v : o.v; }); it.fit(out); }   // the numbers an example is made from, kept to what goes together
     return out;
@@ -1436,14 +1437,35 @@ var FEMSX = (function (F, H) {
   var MESHING = [{ key: 'h', label: 'Cell size', unit: 'mm', v: 0, lo: 1e-3, hi: 1e6 }, { key: 'ang', label: 'Edge angle', unit: '\u00b0', v: 34, lo: 5, hi: 180 }, { key: 'low', label: 'Quality limit', unit: '', v: 0.3, lo: 0.01, hi: 1 }], MOST = 60000;   // cells
   /* One with the size that was typed, or with its own where that cannot be meshed: `make` takes a size in metres. */
   function sized(opt, own, make) { var x, why = ''; if (opt.h) { x = make(opt.h / 1000); if (!x.fault) return x; why = x.fault; opt.h = 0; } x = make(own); if (why && !x.fault) x.note = why + ' The mesh is back at a size of its own.'; return x; }
+  /* Smaller cells in some places. near: where, letters of these; by: 2 for half the size, 4 for a quarter in the inner half of the zone; reach: how far the zone goes, in mm, 0 for two cells and three round a spot;
+     holds and loads: the names of the places that are held and loaded, or [x, y, z] of a hold or load set on the mesh; spot: [x, y, z] of the places tapped. */
+  var NEAR = [['e', 'Edges', 'no edges'], ['h', 'Holds', 'no holds'], ['l', 'Loads', 'no loads'], ['s', 'Spot', 'no spot']];
+  function finerOf(want) {
+    var o = want || {}, at = function (v, names) { return (Array.isArray(v) ? v : []).filter(function (p) { return names && typeof p === 'string' ? p.length < 80 : Array.isArray(p) && p.length === 3 && p.every(isFinite); }).slice(0, 40); };
+    return { near: NEAR.map(function (q) { return q[0]; }).filter(function (k) { return String(o.near || '').indexOf(k) >= 0; }).join(''), by: +o.by === 4 ? 4 : 2, reach: +o.reach > 0 && +o.reach < 1e6 ? +o.reach : 0, holds: at(o.holds, true), loads: at(o.loads, true), spot: at(o.spot) };
+  }
+  function fineText(q) { return 'Near the ' + NEAR.filter(function (k) { return q.near.indexOf(k[0]) >= 0; }).map(function (k) { return { e: 'edges', h: 'holds', l: 'loads', s: 'spots tapped' }[k[0]]; }).join(', ').replace(/, ([^,]*)$/, ' and $1') + ' the cells are ' + (q.by === 4 ? 'a half and a quarter' : 'half') + ' as wide. Where two sizes meet, a node on the side of a larger cell moves with that side, so nothing opens.'; }
+  /* the nodes of every place of the mesh, x y z one after the other */
+  function placeNodes(X, regions) { var out = {}; regions.forEach(function (r) { var p = new Float64Array(3 * r.nodes.length); r.nodes.forEach(function (n, i) { p[3 * i] = X[3 * n]; p[3 * i + 1] = X[3 * n + 1]; p[3 * i + 2] = X[3 * n + 2]; }); out[r.name] = p; }); return out; }
+  /* The zone these make for the mesher, or null for none. size: of the cells outside it, in metres. */
+  function zoneOf(q, size, spots) {
+    var r = q.reach ? q.reach / 1000 : 2 * size, at = [];
+    function add(list, r) { list.forEach(function (p) { if (Array.isArray(p)) at.push(p[0], p[1], p[2], r); else if (spots[p]) for (var i = 0; i < spots[p].length; i += 3) at.push(spots[p][i], spots[p][i + 1], spots[p][i + 2], r); }); }
+    if (q.near.indexOf('h') >= 0) add(q.holds, r); if (q.near.indexOf('l') >= 0) add(q.loads, r); if (q.near.indexOf('s') >= 0) add(q.spot, q.reach ? r : 1.5 * r); var e = q.near.indexOf('e') >= 0 ? r : 0; return at.length || e ? { at: at, edge: e, times: q.by } : null;
+  }
+  /* what a setting holds and loads, as `finerOf` takes them; the weight and a pressure on the whole skin are not in one place */
+  function heldAt(cfg) { return Object.keys(cfg.sup).filter(function (k) { return cfg.sup[k] && cfg.sup[k] !== 'free'; }).sort().concat((cfg.psup || []).map(function (p) { return p.at.slice(0, 3); })); }
+  function loadedAt(cfg) { var o = {}; cfg.loads.forEach(function (l) { if (l.v && l.r !== 'Whole skin') o[l.r] = 1; }); return Object.keys(o).sort().concat((cfg.pts || []).filter(function (p) { return p.v; }).map(function (p) { return p.at.slice(0, 3); })); }
   /* How many cells, unknowns and bytes a shape meshed as `ex` is would take with cells of h metres. The cells well inside go with 1 / h^3 and those at the surface with 1 / h^2, and the mesh
      on show says how many of these there are for each h x h of it. free: the unknowns of the mesh on show. The factor of the matrix takes about 1.2 MB x (unknowns / 1000)^(4/3): Modes needs
      it, and so does Solve while it is small; beyond that Solve takes multigrid, 0.7 KB an unknown. A thin wall takes 1.6 KB an unknown for Solve and 2.6 for Modes. least: the smallest size there may be. */
-  function expect(ex, h, free) {
-    var g = ex.shape, s = g.surface, wall = !g.info, h0 = g.size, c0 = ex.model.conn.length / 8, n0 = ex.model.X.length / 3;
+  function expect(ex, h, free, q) {
+    var g = ex.shape, s = g.surface, wall = !g.info, h0 = g.size, c0 = g.base ? g.base.cells : ex.model.conn.length / 8, n0 = g.base ? g.base.nodes : ex.model.X.length / 3, own = ex.model.X.length / 3 - (ex.model.ties ? ex.model.ties.n.length : 0);
     function count(now, h) { var v = wall ? 0 : s.volume, r = (h0 / h) * (h0 / h), at = Math.max(now - v / (h0 * h0 * h0), 0.1 * now); return v / (h * h * h) + at * r; }
     var a = 1e-3 * h0, b = 1e3 * h0, i; for (i = 0; i < 60; i++) { var m = sqrt(a * b); if (count(c0, m) > MOST) a = m; else b = m; }
-    var n = count(n0, h) * free / n0, f = wall ? 2600 * n : 1.2e6 * Math.pow(n / 1000, 4 / 3); return { cells: count(c0, h), unknowns: n, solve: wall ? 1600 * n : f < 8e7 ? f : 700 * n, modes: f, least: b };
+    var c = count(c0, h), k = count(n0, h), z = q && q.near && !wall ? zoneOf(q, h0, g.spots) : null; if (z && !SH.kept(g.base.id)) g.base.again();   // another was meshed since
+    var a1 = z && SH.ask(z), by = Math.pow(h0 / h, q && q.reach ? 2.5 : 1.5); if (a1) { c += (a1.cells - c0) * by; k += (a1.nodes - n0) * by; }
+    var n = k * free / own, f = wall ? 2600 * n : 1.2e6 * Math.pow(n / 1000, 4 / 3); return { cells: c, more: a1 ? a1.cells - c0 : 0, unknowns: n, solve: wall ? 1600 * n : f < 8e7 ? f : 700 * n, modes: f, least: b };
   }
   /* How well the cells of a model are shaped, as the mesher measures it: at the worst corner of each, 1 for square ones, 0 for a folded cell. */
   var CORNERS = { 8: [[0, 1, 3, 4], [1, 2, 0, 5], [2, 3, 1, 6], [3, 0, 2, 7], [4, 7, 5, 0], [5, 4, 6, 1], [6, 5, 7, 2], [7, 6, 4, 3]], 6: [[0, 1, 2, 4], [1, 2, 0, 5], [2, 0, 1, 6], [4, 6, 5, 0], [5, 4, 6, 1], [6, 5, 4, 2]], 5: [[0, 1, 3, 4], [1, 2, 0, 4], [2, 3, 1, 4], [3, 0, 2, 4]], 4: [[0, 1, 2, 4], [1, 2, 0, 4], [2, 0, 1, 4], [4, 2, 1, 0]] }, REGULAR = { 8: 1, 6: sqrt(0.75), 5: sqrt(0.5), 4: sqrt(0.5) };
@@ -1464,9 +1486,18 @@ var FEMSX = (function (F, H) {
   function shapeSolid(o) {
     var s = o.surface || SH.surface(o.src, o.scale), why = shapeFault(s); if (why) return { fault: why };
     var th = SH.thin(o.size), m = SH.fill(o.size, o.most, o.turn); if (m.why || m.info.cells > MOST) return { fault: !m.why || m.why === 'many' ? 'This gives more cells than a phone can take. Pick a coarser mesh.' : 'No cell of this size fits inside. Pick a finer mesh, or Thin wall.' };
-    var mats = [Object.assign({}, o.mat)], model = { kind: 'solid', X: m.X, conn: m.conn, mid: m.mid, nc: m.nc, emat: new Uint8Array(m.conn.length / 8), mat: mats }, skin = outside(model);
-    var regions = shapePlaces(m.X, skin.map(function (q) { return F.FACE[q[1]].map(function (k) { return m.conn[8 * q[0] + k]; }); }), o.size, function (f, name, extra) { return facesRegion(model, f.map(function (i) { return skin[i]; }), name, extra); });
-    return { kind: 'solid', model: model, blocks: [], regions: regions, hold: [], mats: mats, skin: skin, noHeat: true, good: m.good, shape: { surface: s, thin: th, info: m.info, good: m.good, size: o.size }, def: shapeDef(regions, o), checks: function () { return []; }, text: o.text || '' };
+    var base = { cells: m.info.cells, nodes: m.X.length / 3, id: m.id, again: function () { SH.surface(s.src, s.scale); this.id = SH.fill(o.size, o.most, o.turn).id; } }, mats = [Object.assign({}, o.mat)], model, skin, regions, note = '', fine = null;
+    function places() {
+      model = { kind: 'solid', X: m.X, conn: m.conn, mid: m.mid, nc: m.nc, emat: new Uint8Array(m.conn.length / 8), mat: mats }; if (m.ties) { model.ties = m.ties; model.inner = m.inner; } skin = outside(model);
+      regions = shapePlaces(m.X, skin.map(function (q) { return F.FACE[q[1]].map(function (k) { return m.conn[8 * q[0] + k]; }); }), o.size, function (f, name, extra) { return facesRegion(model, f.map(function (i) { return skin[i]; }), name, extra); });
+    }
+    places(); var spots = placeNodes(m.X, regions);
+    if (o.finer && o.finer.near) {
+      var z = zoneOf(o.finer, o.size, spots), f = z && SH.finer(z, MOST);
+      if (!f) note = 'Nothing here to make finer: ' + NEAR.filter(function (q) { return o.finer.near.indexOf(q[0]) >= 0; }).map(function (q) { return q[2]; }).join(', ') + '.';
+      else if (f.why) note = 'With the finer cells this is more than ' + MOST.toLocaleString('en-US') + ' cells, more than a phone can take, so the mesh stays as it was.'; else if (f.info.cells === m.info.cells) note = 'No cell lies where finer ones were asked for.'; else { m = f; fine = { cells: f.info.cells, ties: f.ties.n.length }; places(); }
+    }
+    return { kind: 'solid', model: model, blocks: [], regions: regions, hold: [], mats: mats, skin: skin, noHeat: true, good: m.good, note: note, shape: { surface: s, thin: th, info: m.info, good: m.good, size: o.size, base: base, spots: spots, fine: fine }, def: shapeDef(regions, o), checks: function () { return []; }, text: o.text || '' };
   }
   /* a shape as a hollow body with walls of one thickness, o.t, their middle on the surface */
   function shapeWall(o) {
@@ -1486,7 +1517,7 @@ var FEMSX = (function (F, H) {
   add('car', 'Car', 'solid', 'A car drawn for this app, filled with cells whatever its form', function (level, opt) {
     var turn = opt.ang * PI / 180;
     if (opt.body === 'wall') return sized(opt, [0.07, 0.06, 0.045][level], function (h) { return shapeWall({ src: { soup: SH.car() }, size: h, turn: turn, most: 2000000, t: 0.002, mat: Object.assign({ name: 'Steel' }, STEEL), loads: [{ r: 'Top', k: 'f', v: 5e3, d: [0, 0, -1] }], text: 'The skin of the car as a hollow steel body, 2 mm thick all over, wheels included, in one layer of cells with eight nodes and wedges between them. It carries its own weight and 5 kN on the roof. A real car has beams, joints and glass that are not here, so this shows how a thin skin bends and not how a car does.' }); });
-    return sized(opt, [0.09, 0.075, 0.06][level], function (h) { return shapeSolid({ src: { soup: SH.car() }, size: h, turn: turn, most: 2000000, mat: Object.assign({ name: 'Aluminium' }, ALUMINIUM), loads: [{ r: 'Top', k: 'f', v: 100e3, d: [0, 0, -1] }], text: 'A solid block of aluminium in the shape of a car, with its own weight and 100 kN on the roof. It shows the mesh on a rounded shape; a real car is a thin shell and bends far more. Section shows the cells inside.' }); });
+    return sized(opt, [0.09, 0.075, 0.06][level], function (h) { return shapeSolid({ src: { soup: SH.car() }, size: h, turn: turn, finer: opt.finer, most: 2000000, mat: Object.assign({ name: 'Aluminium' }, ALUMINIUM), loads: [{ r: 'Top', k: 'f', v: 100e3, d: [0, 0, -1] }], text: 'A solid block of aluminium in the shape of a car, with its own weight and 100 kN on the roof. It shows the mesh on a rounded shape; a real car is a thin shell and bends far more. Section shows the cells inside.' }); });
   }, { mesher: true, mesh: MESHING, opts: [{ key: 'body', label: 'Body', choices: [['solid', 'Solid block'], ['wall', 'Thin wall']] }] });
 
   /* 10. A shape of your own: the triangles of an STL file. Until one is opened, a pipe with a branch that is drawn here. */
@@ -1516,7 +1547,7 @@ var FEMSX = (function (F, H) {
   function plain(v) { return +v.toPrecision(3); }
   add('shape', 'Your own shape', 'solid', 'Any closed surface from an STL file, filled with cells or made into a thin wall', function (level, opt) {
     var UNIT = { mm: 0.001, cm: 0.01, m: 1, inch: 0.0254 }, scale = OPENED ? UNIT[opt.unit] : 1, s, x, h, i, note = '', wall = opt.as === 'wall', pipe = !OPENED && opt.sample === 'pipe';
-    function make(size) { var o = { src: null, surface: s, size: size, turn: opt.ang * PI / 180, t: opt.t / 1000, most: 2000000, loads: OPENED ? [] : pipe ? [{ r: 'Right end (high x)', k: 'f', v: 20e3, d: [0, 0, -1] }] : [{ r: 'Top', k: 'f', v: opt.sample === 'bridge' ? 200e3 : 5e3, d: [0, 0, -1] }], held: OPENED || !pipe ? '' : 'Left end (low x)', mat: Object.assign({ name: 'Steel' }, STEEL) }; return wall ? shapeWall(o) : shapeSolid(o); }
+    function make(size) { var o = { src: null, surface: s, size: size, turn: opt.ang * PI / 180, finer: opt.finer, t: opt.t / 1000, most: 2000000, loads: OPENED ? [] : pipe ? [{ r: 'Right end (high x)', k: 'f', v: 20e3, d: [0, 0, -1] }] : [{ r: 'Top', k: 'f', v: opt.sample === 'bridge' ? 200e3 : 5e3, d: [0, 0, -1] }], held: OPENED || !pipe ? '' : 'Left end (low x)', mat: Object.assign({ name: 'Steel' }, STEEL) }; return wall ? shapeWall(o) : shapeSolid(o); }
     s = OPENED ? openedAt(scale) : SH.surface({ soup: DRAWN[opt.sample]() }, 1);
     h = shapeSize(s, level, wall); x = sized(opt, h, make); note = x.note || ''; for (i = 0; x.fault && i < 2; i++) { h *= 0.8; x = make(h); }
     if (x.fault && wall) { note = x.fault + ' It is shown as a solid.'; wall = false; opt.as = 'solid'; x = make(shapeSize(s, level, false)); }
@@ -1560,6 +1591,7 @@ var FEMSX = (function (F, H) {
   var AS = {
     shell: ['flat shell elements with four nodes, that stretch, bend and shear', 'shell'], lam: ['flat shell elements with four nodes, with the stiffness of every layer', 'lam', 'shell'],
     cell: ['solid cells with eight nodes', 'hex8'], mixed: ['solid cells with eight nodes inside, and wedges, pyramids and tetrahedra with a node in the middle of every side at the surface', 'mixed', 'fill'],
+    sizes: ['nodes of the smaller cells that move with the side or face of the larger cell they lie on', 'sizes'],
     wall: ['solid cells with eight nodes, one through the wall, that bend as a plate does, and wedges between them', 'wall'], layers: ['solid cells with eight nodes, one through the wall, with the stiffness of every layer', 'wall', 'lam'], beam: ['beam elements with two nodes, that stretch, bend, shear and twist', 'tim'], off: ['beam elements with two nodes, set off from the plate they stand on', 'tim'],
     seat: ['the end of the beam sits on the cells round it and moves and turns with them', 'link'],
     link: ['stiff links, that hold their two ends as one rigid piece', 'link'], mass: ['a mass on one node', 'bar'], masses: ['masses on single nodes', 'bar'], spring: ['springs to the ground', 'float']
@@ -1603,7 +1635,7 @@ var FEMSX = (function (F, H) {
     if (id === 'beam') add('The bar', 'cell');
     if (id === 'hole') add('The strip', 'cell');
     if (id === 'pipe') add('The wall of the pipe', 'cell');
-    if (id === 'car' || id === 'shape') add('The body', ex.plates ? 'wall' : 'mixed');
+    if (id === 'car' || id === 'shape') { add('The body', ex.plates ? 'wall' : 'mixed'); if (ex.model.ties) add('Where two sizes of cell meet', 'sizes'); }
     return out;
   }
   /* the entry with the textbook theory that Details compares an example with */
@@ -1612,7 +1644,7 @@ var FEMSX = (function (F, H) {
   /* ---------- running an example ---------- */
   function build(id, level, want) {
     var it = LIST.filter(function (x) { return x.id === id; })[0]; if (!it || (it.mesher && !SH.ready())) return null;
-    var opt = optionsOf(id, want), ex = it.build(level === undefined ? 1 : level, opt); ex.id = id; ex.opt = opt; ex.title = it.title; ex.kind = ex.kind || it.kind; if (ex.plates) ex.store = (ex.plates.store || id) + ' cells'; ex.sub = ex.sub || it.sub; ex.level = level === undefined ? 1 : level;
+    var opt = optionsOf(id, want), ex = it.build(level === undefined ? 1 : level, opt); ex.id = id; ex.opt = opt; ex.title = it.title; if (ex.shape && ex.shape.fine) ex.text += ' ' + fineText(opt.finer); ex.kind = ex.kind || it.kind; if (ex.plates) ex.store = (ex.plates.store || id) + ' cells'; ex.sub = ex.sub || it.sub; ex.level = level === undefined ? 1 : level;
     ex.byName = {}; ex.regions.forEach(function (r, i) { r.index = i; ex.byName[r.name] = r; });
     return ex;
   }
@@ -1715,7 +1747,8 @@ var FEMSX = (function (F, H) {
   function pickNodes(ent) { return !ent ? [] : ent.n !== undefined ? [ent.n] : ent.q ? ent.q.slice() : [ent.a, ent.b]; }
   function pickHold(ex, s, fix, nd) {
     var m = PSUP[s && s.k]; if (!m) return 0;
-    var ns = pickNodes(pickEnt(ex, s));
+    var ns = pickNodes(pickEnt(ex, s)), t = ex.model.ties;
+    if (t) { var own = new Set(ns); t.n.forEach(function (n, i) { if (own.has(n)) for (var k = t.start[i]; k < t.start[i + 1]; k++) ns.push(t.to[k]); }); }   // a node on the side of a larger cell is held by holding that side
     ns.forEach(function (n) { for (var d = 0; d < nd; d++) if (m >> d & 1) fix[n * nd + d] = 1; });
     return ns.length;
   }
@@ -2152,7 +2185,7 @@ var FEMSX = (function (F, H) {
     var sig = F.signature(m);
     if (sent.gen === gen && sent.sig === sig) return null;
     sent = { gen: gen, sig: sig };
-    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat, mid: m.mid, nc: m.nc, lines: m.lines, points: m.points, solids: m.solids, lam: m.lam ? { of: m.lam.of, n: m.lam.n, sets: m.lam.sets, t: m.lam.t } : undefined };
+    return { kind: m.kind, X: m.X, conn: m.conn, emat: m.emat, mid: m.mid, nc: m.nc, ties: m.ties, lines: m.lines, points: m.points, solids: m.solids, lam: m.lam ? { of: m.lam.of, n: m.lam.n, sets: m.lam.sets, t: m.lam.t } : undefined };
   }
   function runBg(ex, cfg, bg, done, prog, o) {
     var bc = null;
@@ -2300,6 +2333,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { NOHEAT: NOHEAT, mesher: function (id, done) { var it = LIST.filter(function (x) { return x.id === id; })[0]; if (it && it.mesher && !SH.ready()) { SH.load(done); return true; } return false; }, shapeFile: shapeFile, shapeSpan: function () { var s = openedAt(0.001); return Math.max(s.hi[0] - s.lo[0], s.hi[1] - s.lo[1], s.hi[2] - s.lo[2]); }, heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, peakPlace: peakPlace, expect: expect, shaped: shaped, MOST: MOST, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, NEAR: NEAR, finerOf: finerOf, heldAt: heldAt, loadedAt: loadedAt, peakPlace: peakPlace, expect: expect, shaped: shaped, MOST: MOST, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

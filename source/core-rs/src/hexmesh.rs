@@ -19,8 +19,10 @@ use std::collections::HashMap;
 
 /// size: the length of a cell's side. most: how many lattice nodes at most. turn: from which turn of the surface, in radians, an edge is kept (stl::TURN unless asked otherwise).
 pub struct Want { pub size: f64, pub most: usize, pub turn: f64 }
-/// x: the nodes; rows: the cells (see cells.rs); on: 0 a node inside, 1 on the surface, 2 on a crease, 3 at a corner of the drawing.
-pub struct Solid { pub x: Vec<V3>, pub rows: Vec<[u32; 8]>, pub on: Vec<u8>, pub left_out: usize, pub pieces: usize, pub peeled: usize, pub mended: usize }
+/// x: the nodes; rows: the cells (see cells.rs); on: 0 a node inside, 1 on the surface, 2 on a crease, 3 at a corner of the drawing;
+/// size: of each cell beside the first ones (see refine.rs); empty while all have one size.
+#[derive(Clone)]
+pub struct Solid { pub x: Vec<V3>, pub rows: Vec<[u32; 8]>, pub on: Vec<u8>, pub size: Vec<f32>, pub left_out: usize, pub pieces: usize, pub peeled: usize, pub mended: usize }
 #[derive(Debug, PartialEq, Clone, Copy)] pub enum Fault { TooMany(usize), Nothing }
 
 const IN: u8 = 1; const ON: u8 = 2; const OUT: u8 = 0;
@@ -325,7 +327,7 @@ pub fn fill(s: &Surface, w: &Want) -> Result<Solid, Fault> {
     let steps: Vec<[u32; 2]> = steps.iter().map(|q| [num[q[0] as usize], num[q[1] as usize]]).filter(|q| q[0] != u32::MAX && q[1] != u32::MAX).collect();
     drop(num); drop(la);
     if rows.is_empty() { return Err(Fault::Nothing); }
-    let mut m = Solid { x: nx, rows, on, left_out: 0, pieces: 1, peeled: 0, mended: 0 };
+    let mut m = Solid { x: nx, rows, on, size: Vec::new(), left_out: 0, pieces: 1, peeled: 0, mended: 0 };
     // a line that goes across a face with body on both sides of it: the face is cut in two along it
     { let mut open: std::collections::HashSet<(u32, u32)> = steps.iter().map(|q| (q[0].min(q[1]), q[0].max(q[1]))).collect(); for r in &m.rows { for q in sides(kind(r)) { let (a, b) = (r[q[0]], r[q[1]]); open.remove(&(a.min(b), a.max(b))); } }
       let mut cut = half; if !open.is_empty() { for r in &m.rows { for f in faces(kind(r)) { if f[2] == f[3] { continue; } let q = [r[f[0]], r[f[1]], r[f[2]], r[f[3]]]; for z in 0..2 { let (a, b) = (q[z], q[z + 2]); if open.contains(&(a.min(b), a.max(b))) { cut.entry(face_key(r, f)).or_insert([a, q[z + 1], b, q[(z + 3) % 4]]); } } } } } part(&mut m, &cut); }
@@ -495,19 +497,21 @@ fn renew(m: &mut Solid, lim: f64) -> usize {
 fn free(m: &mut Solid, s: &Surface, cs: &Creases, h: f64) { for step in [(0.4, 0.03), (0.33, 0.06), (0.3, 0.1), (0.12, 0.1), (0.1, 0.2), (0.06, 0.45)] { better(m, s, cs, h, 8, Some(step)); } }
 /// Moves the nodes near the surface so that the cells there are better shaped; nodes on the surface stay on it, those on a crease on the crease.
 /// `loose`: only the nodes of cells worse than the first number move, and they may leave the surface by the second number of cells.
-fn better(m: &mut Solid, s: &Surface, cs: &Creases, h: f64, rounds: usize, loose: Option<(f64, f64)>) {
+pub fn better(m: &mut Solid, s: &Surface, cs: &Creases, h: f64, rounds: usize, loose: Option<(f64, f64)>) {
     let hard = loose.is_some(); let cost = |q: f64| { let c = cost(q); if hard { c * c } else { c } };   // then the worst cell counts for more than the many round it
     let nn = m.x.len(); let mut p = Vec::new(); for (e, r) in m.rows.iter().enumerate() { for &q in seats(kind(r)) { p.push((r[q], e as u32)); } } let cells = Lists::from_pairs(nn, p);
     let kinds: Vec<u8> = m.rows.iter().map(|r| kind(r) as u8).collect(); let mut x = std::mem::take(&mut m.x); let on = &m.on; let rows = &m.rows;
     let mut q: Vec<f64> = rows.iter().zip(&kinds).map(|(r, &k)| shape(&place(&x, r), k as usize)).collect();
     let sum = |x: &[V3], n: usize| -> f64 { let mut c = 0.0; for &e in cells.of(n) { c += cost(shape(&place(x, &rows[e as usize]), kinds[e as usize] as usize)); } c };
     let lay = |on: u8, p: V3, from: V3| -> V3 { match on { 0 => p, 1 => s.near(p, 4.0 * h).map_or(from, |q| q.0), 2 => cs.near(p, 4.0 * h).map_or(from, |q| q.0), _ => from } };
-    let mut p = Vec::new(); for r in rows { for q in sides(kind(r)) { p.push((r[q[0]], r[q[1]])); p.push((r[q[1]], r[q[0]])); } } let beside = Lists::from_pairs(nn, p); let wide = 4.0 * h * h;   // no side grows beyond two cells
-    let mut step = vec![0.1f32; nn]; let (aim, far) = match loose { Some((aim, far)) => (aim, far * h), None => (0.55, 0.0) }; let loose = loose.is_some();
+    let mut p = Vec::new(); for r in rows { for q in sides(kind(r)) { p.push((r[q[0]], r[q[1]])); p.push((r[q[1]], r[q[0]])); } } let beside = Lists::from_pairs(nn, p);
+    // the size of the cells round each node: the smallest for its steps, the largest for how long a side may grow
+    let mut sc: Vec<[f32; 2]> = Vec::new(); if !m.size.is_empty() { sc = vec![[1.0, 0.0]; nn]; for (r, &z) in rows.iter().zip(&m.size) { for &q in seats(kind(r)) { let c = &mut sc[r[q] as usize]; c[0] = c[0].min(z); c[1] = c[1].max(z); } } } let first = h;
+    let mut step = vec![0.1f32; nn]; let (aim, part) = match loose { Some((aim, far)) => (aim, far), None => (0.55, 0.0) }; let loose = loose.is_some();
     for _ in 0..rounds {
         let mut gain = 0.0; let mut left = 0;
         for n in 0..nn {
-            if on[n] >= 3 && aim > 0.15 { continue; } let w = cells.of(n).iter().fold(1f64, |l, &e| l.min(q[e as usize])); if w > aim { continue; } left += 1;
+            if on[n] >= 3 && aim > 0.15 { continue; } let w = cells.of(n).iter().fold(1f64, |l, &e| l.min(q[e as usize])); if w > aim { continue; } left += 1; let (h, wide) = if sc.is_empty() { (first, 4.0 * first * first) } else { let c = sc[n]; (first * c[0] as f64, 4.0 * (first * c[1] as f64).powi(2)) }; let far = part * h;   // no side grows beyond two cells
             let old = x[n]; let c0 = sum(&x, n); let d = 1e-3 * h; let mut g = [0.0; 3];
             for k in 0..3 { let mut p = old; p[k] += d; x[n] = p; let a = sum(&x, n); p[k] = old[k] - d; x[n] = p; let b = sum(&x, n); g[k] = (b - a) / (2.0 * d); }
             let l = len(g); if !(l > 0.0) { x[n] = old; continue; } let g = mul(g, 1.0 / l); let mut t = step[n] as f64; let mut best = (c0, old);

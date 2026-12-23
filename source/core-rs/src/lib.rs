@@ -6,6 +6,7 @@ pub mod sort;
 #[cfg(not(target_arch = "wasm32"))] pub mod stl;
 pub mod cells;
 #[cfg(not(target_arch = "wasm32"))] pub mod hexmesh;
+#[cfg(not(target_arch = "wasm32"))] pub mod refine;
 #[cfg(not(target_arch = "wasm32"))] pub mod skinmesh;
 pub mod dense;
 pub mod elem3s;

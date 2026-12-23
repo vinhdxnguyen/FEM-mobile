@@ -157,9 +157,23 @@ $$ q = \text{min}_i \frac{\m{a}_i · (\m{b}_i × \m{c}_i)}{|\m{a}_i| |\m{b}_i| |
 where: $\m{a}_i$, $\m{b}_i$, $\m{c}_i$ the three sides that meet in corner $i$; for wedges and tetrahedra measured against their regular form.
 - **Cells that stay folded** are left out, as where a gap is narrower than a cell.
 A thin wall takes the skin of this mesh, faces with four corners for the most part, and gives it the thickness that is asked for, half to each side.
-out: One size of cell all over. Anything smaller than a cell is lost or blurred, and a wall thinner than one cell comes out as one cell, too stiff. An open surface is refused.
+**Finer in places.** Near edges, holds, loads or a tapped spot a cell can be cut in eight, and [two sizes of cell](#sizes) then meet.
+out: One size of cell elsewhere. Anything smaller than a cell is lost or blurred, and a wall thinner than one cell comes out as one cell, too stiff. An open surface is refused.
 src: R. Schneiders, A grid-based algorithm for the generation of hexahedral element meshes, Engineering with Computers 12 (3-4), 168-177, 1996. | 10.1007/BF01198732
 src: P. M. Knupp, Algebraic mesh quality metrics for unstructured initial meshes, Finite Elements in Analysis and Design 39 (3), 217-241, 2003. | 10.1016/S0168-874X(02)00070-7
+
+## sizes | Two sizes of cell side by side | Finer cells near edges, holds, loads or a tapped spot
+use: Car as a solid block and Your own shape as a solid, with Finer cells near picked in Parameters.
+A cell within the reach that is set is cut in eight: a brick gives eight bricks, a [wedge](#mixed) eight wedges, a tetrahedron eight tetrahedra, a pyramid six pyramids and four tetrahedra. A quarter of the size cuts those in the inner half of the reach once more. A larger cell beside them stays whole. On its sides and faces lie nodes that only the smaller cells have, and each of these is tied: it has no unknowns of its own and goes with the nodes of the larger cell, by the shapes $N_i$ that cell has at the place $\m{x}$ of the node:
+$$ \m{u}(\m{x}) = N_1(\m{x}) \m{u}_1 + N_2(\m{x}) \m{u}_2 + N_3(\m{x}) \m{u}_3 + …
+So both sizes move as one all along the side and nothing opens. For a node in the middle of a straight-line side, and for one a quarter along a side with a middle node $m$:
+$$ \m{u} = \frac{1}{2}\m{u}_a + \frac{1}{2}\m{u}_b , \quad \m{u} = \frac{3}{8}\m{u}_a + \frac{3}{4}\m{u}_m − \frac{1}{8}\m{u}_b
+With all these in a table $\m{T}$, from the nodes that move freely to all nodes of a cell, its stiffness, mass and loads go to the free ones:
+$$ \m{K} = \m{T}^T \m{K}_e \m{T} , \quad \m{f} = \m{T}^T \m{f}_e
+New nodes on the skin go onto the drawn surface and those on an edge onto the edge, unless they are tied. A cell with a tied node is not cut again, so neighbours differ by one halving, and a cell whose pieces would be shaped worse than 0.3 stays whole.
+**A known peak.** A plate 200 x 100 x 20 mm with a hole of 20 mm across, pulled at one end: cells of 5 mm with half of that within 15 mm of the middle of the hole give a stress there of 3.16 times the even pull with 14,850 unknowns, cells of 2.5 mm all over 3.11 times with 90,090. A quarter of the size within 30 mm gives 3.34 with 35,286, and cells half as large again no more: there the peak has settled. [Theory](#ksolid) gives 3.15 for a thin strip; in a plate this thick the stress peaks half way through, at 3.34, and is 2.9 at the faces, 3.24 on average.
+out: Solids only: a thin wall has cells of one size. Beside a rigid hold and at a sharp inner corner the stress has no end value, so finer cells there only raise the peak.
+src: L. Demkowicz, J. T. Oden, W. Rachowicz, O. Hardy, Toward a universal h-p adaptive finite element strategy, Part 1. Constrained approximation and data structure, Computer Methods in Applied Mechanics and Engineering 77 (1-2), 79-112, 1989. | 10.1016/0045-7825(89)90129-1
 
 ## link | Stiff links, joints and seams | How different elements are held together
 use: The ends of the struts and stiffeners on walls of cells; the rigid joint between the meshed tube and the beam of the tower; the ends of struts and shafts on walls; the rim of a blade on a hub of cells; the walls of the hull as plates or cells; the tower's masses on their flange.
