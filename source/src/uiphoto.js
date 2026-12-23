@@ -1,5 +1,5 @@
-/* FEM Sketch: start a sketch from a photo. The picture is read on this device and never sent anywhere.
-   Steps: add a photo -> pick the object (only when the photo shows none or more than one) -> check the outline by hand
+/* FEM Sketch: Photo, the place beside the 2D sketch and 3D. The picture is read on this device and never sent anywhere.
+   It opens on Add photo and the model kept last (#phHome). Steps: add a photo -> pick the object (only when the photo shows none or more than one) -> check the outline by hand
    -> give one known length -> choose what to build: a 3D model or a 2D sketch. The search and the fitting are in source/photo/outline.js
    (FEMPhoto); this file is only the screen for it. The finished outline goes to the 2D sketch through FEMSketch.x.addOutline, or with its
    holes into a solid (source/photo/solid.js) that uimodel.js (FEMModelUI) shows on this same screen, where its sizes are typed. */
@@ -69,7 +69,7 @@
   function onFile(e) {
     var f = e.target.files && e.target.files[0]; e.target.value = '';
     if (!f) return;
-    var job = st = { step: 'busy' }; $('photo').hidden = false; fresh();
+    var job = st = { step: 'busy' }; hush(); $('photo').hidden = false; fresh();
     decode(f).then(function (src) {
       if (st !== job) { if (src.close) src.close(); return; }      // cancelled, or another photo was chosen meanwhile
       var W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
@@ -81,9 +81,16 @@
       if (src.blobUrl) URL.revokeObjectURL(src.blobUrl);
       var img = x.getImageData(0, 0, c.width, c.height);
       setTimeout(function () { if (st === job) open(img, c); }, 30);      // the busy line shows before the search starts
-    }).catch(function () { if (st === job) { close(); say('That file could not be read as a picture.'); } });
+    }).catch(function () { if (st === job) { close(); say('That file could not be read as a picture.', 'warn'); } });
   }
-  function say(msg, kind) { var x = window.FEMSketch && window.FEMSketch.x; if (x && x.toast) x.toast(msg, null, null, kind === undefined ? 'warn' : kind, 5000); }
+  /* a short message over Photo, with a button when there is something to take back */
+  var sayT = 0;
+  function say(msg, kind, btn, fn) {
+    var t = $('toastP'), b = t.lastElementChild; clearTimeout(sayT); t.firstElementChild.textContent = msg; t.className = kind || '';
+    b.hidden = !btn; b.textContent = btn || ''; b.onclick = btn ? function () { hush(); fn(); } : null; t.hidden = false; sayT = setTimeout(hush, btn ? 8000 : 5000);
+  }
+  function hush() { clearTimeout(sayT); var t = $('toastP'); t.hidden = true; t.lastElementChild.onclick = null; }
+  function place(to) { var x = window.FEMSketch && window.FEMSketch.x; if (x && x.go) x.go(to); }
   /* img = { data, width, height }; pic = something to draw as the backdrop (a canvas), or nothing */
   function open(img, pic) {
     st = { step: 'pick', W: img.width, H: img.height, pic: pic || null, scan: P.scan(img), obj: null, tap: null, o: null, holes: [], turns: [], hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm' };
@@ -154,6 +161,7 @@
     $('phSize').hidden = s !== 'size';
     $('phBuild').hidden = s !== 'build';
     $('phModel').hidden = s !== 'model'; if (s === 'model') M.sync();
+    $('phRemove').hidden = !(s === 'model' && !st.o);
     $('phBack').hidden = s === 'busy' || s === 'pick' || (s === 'model' && !st.o);
     $('phOther').hidden = !(s === 'pick' || s === 'correct');
     $('phNext').hidden = !(s === 'correct' || s === 'size' || s === 'model'); $('phNext').textContent = s === 'model' ? 'Done' : 'Next';
@@ -369,11 +377,17 @@
   }
   /* the model kept from last time, without a photo */
   function again() {
-    var d = M.saved(); if (!d) { kept(); return; }
+    var d = M.saved(); if (!d) { kept(); return; } hush();
     st = { step: 'model', o: null, hist: [], drag: null, msg: '' }; $('photo').hidden = false; cv = $('phCv'); g = cv.getContext('2d');
     M.start(d.part, { unit: d.unit, fresh: redo }); go('model');
   }
-  function kept() { $('bModel3').hidden = !M.saved(); }
+  function kept() { var d = M.saved(); $('phKept').hidden = !d; $('phKeptTxt').textContent = d ? M.words(d) : ''; }
+  function home() { kept(); $('phHome').scrollTop = 0; }
+  /* The kept model goes from the device at once. Until the message is gone, Undo can write it back. */
+  function remove() {
+    var was = M.drop(); if (st) close(); place('photo'); kept();
+    if (was) say('The 3D model is removed from this device.', '', 'Undo', function () { M.putBack(was); kept(); }); else say('This browser did not let the app remove the model.', 'warn');
+  }
 
   /* ---------- buttons ---------- */
   function refit(f) {
@@ -387,6 +401,7 @@
   }
   var ACT = {
     phCancel: function () { close(); },
+    phRemove: remove,
     phUndo: function () {
       var h = st.hist.pop(); if (!h) return;
       var was = JSON.parse(h.s); st.o = was.o; st.tol = was.tol; st.holes = was.holes; st.turns = was.turns; st.sel = -1;
@@ -421,14 +436,14 @@
       if (st.step === 'model') {
         if (!M.state().p.depth) { M.state().sel = 'all'; st.msg = 'Type the depth first: measure it on the object.'; fresh(); $('pmD').focus(); return; }
         if (!M.save()) { st.msg = 'This browser did not let the app keep the model. It stays open here; Cancel closes it.'; return; }
-        close(); kept(); say('The 3D model is kept on this device. My 3D model opens it again.', ''); return;
+        close(); place('photo'); kept(); say('The 3D model is kept on this device, under My 3D model.', ''); return;
       }
       if (!(scale() > 0)) { st.msg = dist(st.A, st.B) > 2 ? 'Type the length between the two markers first.' : 'Move the two markers apart first.'; return; }
       st.msg = ''; return go('build');
     },
     ph2d: function () {
       var x = window.FEMSketch && window.FEMSketch.x, m = metres();
-      close(); if (x && x.addOutline) x.addOutline(m);
+      close(); place('2d'); if (x && x.addOutline) x.addOutline(m);
     },
     ph3d: toModel
   };
@@ -441,11 +456,13 @@
     cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', function () { if (st) { st.drag = null; if (st.step === 'model') M.cancel(); draw(); } });
     cv.addEventListener('wheel', function (e) { if (!st || st.step !== 'model') return; var p = where(e); e.preventDefault(); M.wheel(p[0], p[1], Math.exp(-e.deltaY * 0.0015)); soon(); }, { passive: false });
-    $('bModel3').addEventListener('click', again); kept();
+    $('bModel3').addEventListener('click', again); $('bModelRm').addEventListener('click', remove); kept();
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new window.ResizeObserver(function () { if (st) resize(); }).observe($('phStage'));
     var x = window.FEMSketch && window.FEMSketch.x;
-    if (x) x.photo = { open: open, close: close, state: function () { return st; }, view: view, resize: resize };
+    if (x) x.photo = { home: home, hush: hush, open: open, close: close, state: function () { return st; }, view: view, resize: resize };
+    /* left from Photo last time, or a phone that dropped the page while its camera was open: back to it, unless a link names something else */
+    try { if (x && !/^#./.test(location.hash) && x.places() === '2d' && localStorage.getItem('femmobile.place') === 'photo') x.go('photo'); } catch (e) { /* the sketch it is */ }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
 })();

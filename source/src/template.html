@@ -19,6 +19,7 @@
 <body>
 <div id="app">
   <header id="top">
+    <div id="places" class="seg" role="group" aria-label="Where to work"><button data-place="2d" id="pl2" class="on" aria-pressed="true" aria-label="2D sketch">2D</button><button data-place="3d" id="pl3" aria-pressed="false" aria-label="3D models">3D</button><button data-place="photo" id="plP" aria-pressed="false" aria-label="Photo: a 3D model from a picture">Photo</button></div>
     <div class="brand">FEM Sketch</div>
     <div class="grow"></div>
     <button id="bUndo" class="ib" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
@@ -41,8 +42,6 @@
       <span class="hint">Draw with one finger. Use two fingers to move and zoom.</span>
       <button id="tSnap" class="chip">Grid snap</button>
       <button id="bParams" class="chip">Parameters</button>
-      <label id="bPhoto" class="chip" for="phFile">Add photo</label><input id="phFile" class="phfile" type="file" accept="image/*">
-      <button id="bModel3" class="chip" hidden>My 3D model</button>
     </div>
     <div id="oSelect" class="orow" hidden>
       <div class="seg" role="group" aria-label="What to select"><button data-sel="point">Point</button><button data-sel="member">Member</button><button data-sel="span">Span</button></div>
@@ -109,6 +108,22 @@
     <button id="bSolve"><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg><span>Solve</span></button>
     <button id="bModes"><svg viewBox="0 0 24 24"><path d="M2 12c2.5-9 5-9 7.5 0s5 9 7.5 0 3.5-6 5-2"/></svg><span>Modes</span></button>
   </nav>
+  <section id="phHome" aria-label="Photo">
+    <h2>A 3D model from a photo</h2>
+    <p>Take or choose a picture of an object. The app finds its outline. You type one length you know and the depth, and it becomes a 3D model whose sizes you can change.</p>
+    <label id="bPhoto" class="btn primary" for="phFile"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Add photo</label><input id="phFile" class="phfile" type="file" accept="image/*">
+    <div id="phKept" hidden>
+      <h3>My 3D model</h3>
+      <p id="phKeptTxt"></p>
+      <div class="orow"><button id="bModel3" class="btn">Open</button><button id="bModelRm" class="btn danger">Remove</button></div>
+    </div>
+    <h3>What works best</h3>
+    <ul class="l3">
+      <li>A flat object, such as a bracket or a plate, on a plain background.</li>
+      <li>The camera held straight on, so that no side looks shorter than it is.</li>
+    </ul>
+    <p>The picture stays on this device. The model is solid all through, so a hollow object comes out as a full block. The app cannot solve the model yet.</p>
+  </section>
 </div>
 <div id="menu" class="sheet" hidden>
   <div class="head"><h2>FEM Sketch</h2><button class="btn" data-close>Done</button></div>
@@ -118,8 +133,7 @@
   <h3>How to use</h3>
   <ol>
     <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
-    <li><b>Add photo</b> (optional): take or choose a picture of an object, taken straight on. Pick the object, check its outline and its holes, and give one length you know. Then choose <b>3D model</b> or <b>2D sketch</b>. On a cluttered background, tap an evenly coloured part of the object and use <b>Add a part</b> for the rest; the parts are joined into one outline. The picture stays on this device.</li>
-    <li><b>3D model</b>: type the depth, which a photo cannot show, then turn the model with a finger. Every size can be changed: type the width, height or depth, or tap a side or a hole for its own sizes. The straight parts take up a change, and round corners and holes keep their size, unless Keep proportions is on. The model is solid all through. Done keeps it on this device, and <b>My 3D model</b> opens it again. The app cannot solve it yet. In the <b>2D sketch</b> the outline joins as members, without its holes.</li>
+    <li><b>Photo</b>, at the top left, can start a sketch too: the outline of an object in a picture joins the sketch as members.</li>
     <li><b>Select</b> (optional): pick Point, Member or Span, then tap them one by one or drag a box round them. A box takes only what lies fully inside it, and a second tap drops one again.</li>
     <li><b>Support</b>: pick a type, then tap a point on the structure, or press Put on to place it on every selected point.</li>
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on. <b>Temperature</b> warms or cools a member by the degrees you type (minus to cool), or all of them with All members.</li>
@@ -128,8 +142,20 @@
     <li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30. It uses the density in Parameters and ignores the loads. It also works with no supports.</li>
   </ol>
   </div>
+  <div data-how="photo" hidden>
+  <h3>How to use</h3>
+  <ol>
+    <li><b>Add photo</b>: take or choose a picture of an object, taken straight on. It stays on this device.</li>
+    <li><b>Pick the object</b> when the picture shows more than one. On a cluttered background, tap an evenly coloured part of it and use <b>Add a part</b> for the rest; the parts are joined into one outline.</li>
+    <li><b>Check the outline</b> and its holes. Drag a corner to move it, or the small dot on a side to bend it. Tap a hole to leave it out, or use <b>Add a hole</b> for one that was missed.</li>
+    <li><b>Give one length</b> you know. It sets the size in both directions.</li>
+    <li><b>3D model</b>: type the depth, which a photo cannot show, then turn the model with a finger. Every size can be changed: type the width, height or depth, or tap a side or a hole for its own sizes. The straight parts take up a change, and round corners and holes keep their size, unless Keep proportions is on. The model is solid all through. The app cannot solve it yet.</li>
+    <li><b>2D sketch</b>, beside 3D model, puts the outline into the sketch as members instead, without its holes.</li>
+    <li><b>Done</b> keeps the last model on this device, where <b>My 3D model</b> opens it again. <b>Remove</b> takes it off the device, and Undo brings it back for a few seconds.</li>
+  </ol>
+  </div>
   <h3>Status box: time, memory, speed and mesh</h3>
-  <label class="switch"><span>Show the box under the picture</span><input id="swMeter" type="checkbox"></label>
+  <label class="switch"><span>Show the box under the picture, in 2D and 3D</span><input id="swMeter" type="checkbox"></label>
   <p id="mNow"></p>
   <p>A tap on the box hides it and gives its room to the picture. The small button at the right of Hide controls brings it back. Time, memory and speed are measured on this device while a run goes.</p>
   <ul class="l3">
@@ -205,6 +231,7 @@
   <div class="head"><h2 id="detTitle">Results</h2><button class="btn" data-close>Done</button></div>
   <div id="detBody"></div>
 </div>
+<div id="toastP" role="status" aria-live="polite" hidden><span></span><button hidden></button></div>
 <div id="photo" hidden>
   <div id="phHead"><h2 id="phTitle">Add photo</h2><button id="phCancel" class="btn">Cancel</button></div>
   <div id="phStage"><canvas id="phCv"></canvas></div>
@@ -257,6 +284,7 @@
       <p id="pmStage">Next stage: meshing and solving this model. It is not in the app yet. Done keeps the model on this device.</p>
     </div>
     <div id="phNav" class="orow">
+      <button id="phRemove" class="btn danger" hidden>Remove</button>
       <button id="phBack" class="btn ghost" hidden>Back</button>
       <label id="phOther" class="btn ghost" for="phFile" style="display:inline-flex;align-items:center">Other photo</label>
       <button id="phNext" class="btn primary" hidden>Next</button>

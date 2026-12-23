@@ -17,12 +17,12 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   let t = open(O());
   await t.wait(40);
   ok('A the 2D app starts as before', !!t.win.FEMSketch && !t.doc.getElementById('app').classList.contains('m3d'));
-  ok('A 3D button in the header', t.shown('#b3Open') && !t.shown('#tools3') && !t.shown('#opts3') && !t.shown('#b3Back'));
+  ok('A 3D button in the header', t.shown('#pl3') && !t.shown('#tools3') && !t.shown('#opts3') && t.doc.querySelector('#places .on').id === 'pl2');
   ok('A 3D floater in the menu examples', !!t.doc.querySelector('#menu .btnrow #b3Ex'));
   ok('A the floater\'s Parameters holds no list of examples, the menu does', t.doc.querySelectorAll('#model3 [data-ex2], #model3 [data-exo], #model3 [data-ex]').length === 0 && t.doc.querySelector('#model3 .head h2').textContent === 'Parameters');
-  t.click('#b3Open'); await t.wait(120);
+  t.click('#pl3'); await t.wait(120);
   ok('A 3D screen is open', t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools3') && t.shown('#opts3') && t.shown('#cv3'));
-  ok('A 2D controls are hidden', !t.shown('#tools') && !t.shown('#opts') && !t.shown('#bUndo') && !t.shown('#b3Open'));
+  ok('A 2D controls are hidden', !t.shown('#tools') && !t.shown('#opts') && !t.shown('#bUndo') && t.doc.querySelector('#places .on').id === 'pl3');
   ok('A title says 3D floater', t.doc.querySelector('#top .brand').textContent === '3D Floater [beam]');
   ok('A thrust case is loaded, held by water springs and three mooring springs', t.S().supports.length === 7 && t.S().supports.filter((q) => q.type === 'moor').map((q) => q.key).join() === 'c1:2,c2:2,c3:2' && t.S().loads.length === 2 && !t.S().gravity);
   const M = t.api().model();
@@ -223,8 +223,8 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   // ---------- G. back to 2D, and what is remembered ----------
   t.click('#tools3 [data-m3="view"]'); t.click('#t3Mesh'); ok('G beam model view on', t.S().mesh === true); t.frame();
   const saved2d = t.win.localStorage.getItem('femmobile.v1');
-  t.click('#b3Back'); await t.wait(40);
-  ok('G back in the 2D sketch', !t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools') && !t.shown('#tools3') && t.shown('#b3Open'));
+  t.click('#pl2'); await t.wait(40);
+  ok('G back in the 2D sketch', !t.doc.getElementById('app').classList.contains('m3d') && t.shown('#tools') && !t.shown('#tools3') && t.doc.querySelector('#places .on').id === 'pl2');
   ok('G title is back', t.doc.querySelector('#top .brand').textContent !== '3D Floater [beam]');
   ok('G the 2D drawing is untouched', t.win.localStorage.getItem('femmobile.v1') === saved2d);
   t.click('#bMenu'); ok('G 2D menu opens', !t.hidden('menu'));
@@ -356,7 +356,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#b3Solve'); ok('I a fault in the calculation is caught and said', /unexpected error/.test(t.text('toast3')) && t.errors.length === 1);
   t.api().FEM3.solve = realSolve; t.errors.length = 0;
   t.click('#b3Solve'); ok('I and it works again afterwards', t.ui().mode === 'result');
-  t.click('#b3Back'); await t.wait(30);
+  t.click('#pl2'); await t.wait(30);
   ok('I leaving 3D takes #floater off the link', t.win.location.hash === '' && t.doc.getElementById('toast3').hidden, t.win.location.hash);
   t.close();
 
@@ -385,10 +385,10 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   t.click('#bModes'); await t.wait(250);
   const q0 = two().phase; await t.wait(250);
   ok('J a 2D mode is moving before 3D opens', two().mode === 'modes' && two().phase > q0, two().mode + ' ' + two().phase);
-  t.click('#b3Open'); await t.wait(150);
+  t.click('#pl3'); await t.wait(150);
   const q1 = two().phase; await t.wait(300);
   ok('J the 2D mode rests while the 3D screen covers it', t.ui().on && two().phase === q1, two().phase - q1);
-  t.click('#b3Back'); await t.wait(300);
+  t.click('#pl2'); await t.wait(300);
   ok('J and moves again when 3D closes', !t.ui().on && two().mode === 'modes' && two().phase > q1, two().phase - q1);
   t.click('#tools [data-mode="draw"]'); await t.wait(40);
   t.click('#bSolve'); await t.wait(60);
@@ -597,7 +597,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
 
   // ---------- W. water, waves and a direction vector of your own ----------
   {
-  t = open(O()); await t.wait(40); t.click('#b3Open'); await t.wait(120);
+  t = open(O()); await t.wait(40); t.click('#pl3'); await t.wait(120);
   t.click('#b3Params'); t.click('[data-c3="waves"]');
   ok('W the waves case: no supports, in water with a wave', t.S().supports.length === 0 && t.S().water.on && t.S().water.wave && t.S().water.draft === 20);
   t.click('[data-m3="load"]'); t.click('[data-k3="w"]');
@@ -859,7 +859,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
   }
   // ---------- T. half size while the model is moved ----------
   {
-    const t = open(O()); await t.wait(40); t.click('#b3Open'); await t.wait(120); t.click('[data-m3="erase"]'); t.click('[data-e3w="tap"]'); t.frame();
+    const t = open(O()); await t.wait(40); t.click('#pl3'); await t.wait(120); t.click('[data-m3="erase"]'); t.click('[data-e3w="tap"]'); t.frame();
     const at = (k) => { const b = t.api().buffers(), s = t.surface(), w = Math.round(390 * b.rs), h = Math.round(560 * b.rs); return b.rs === (k === 'half' ? r0 / 2 : r0) && b.bw === w && b.bh === h && s.width === w && s.height === h && b.img.width === w && b.img.data.length === 4 * w * h && b.idb.length === w * h && b.zb.length === w * h && b.idb.some((v) => v > 0); };
     const r0 = t.api().buffers().rs, go = (type, x, y, o) => t.rawEv(type, 1, x, y, o), copy = () => t.api().buffers().idb.slice();
     let c0 = JSON.stringify(t.cam()); go('pointerdown', 100, 300); go('pointermove', 103, 302); ok('T a finger that hardly moves leaves the picture sharp', at('full')); go('pointermove', 130, 310); go('pointermove', 150, 320);
@@ -877,7 +877,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
     const Y = u.win.FEMSym, cx = u.doc.createElement('canvas').getContext('2d');
     ok('S the page has the shared symbols', !!Y && Y.TYPES.join() === 'fixed,pin,roller,guide,spring,water');
     ok('S each symbol draws, and an unknown one does not', !!Y && Y.TYPES.every((k) => Y.draw(cx, k, 50, 50, { dir: [0, 1] }) === true) && Y.draw(cx, 'blob', 50, 50) === false);
-    u.click('#b3Open'); await u.wait(120);
+    u.click('#pl3'); await u.wait(120);
     const seen = [], d0 = Y.draw;
     Y.draw = function (c, k, x, y, o) { seen.push({ k, dir: o && o.dir }); return d0.apply(this, arguments); };
     u.frame(); Y.draw = d0;

@@ -18,7 +18,7 @@ var FEMModelUI = (function () {
 
   function unit() { return UNIT[m.unit]; }
   /* a number as it was typed, up to six digits; any other with four */
-  function fmt(v) { var a = v / unit(), b = +a.toPrecision(6); return String(Math.abs(a - b) <= 1e-9 * a ? b : +a.toPrecision(4)); }
+  function fmt(v, u) { var a = v / (u || unit()), b = +a.toPrecision(6); return String(Math.abs(a - b) <= 1e-9 * a ? b : +a.toPrecision(4)); }
   function withUnit(v) { return fmt(v) + ' ' + m.unit; }
   /* a volume in the unit that reads best */
   function litres(v) { var a = v >= 0.1 ? [v, 'm\u00b3'] : v >= 1e-3 ? [v * 1e3, 'litres'] : [v * 1e6, 'cm\u00b3']; return +a[0].toPrecision(3) + ' ' + a[1]; }
@@ -45,6 +45,12 @@ var FEMModelUI = (function () {
   /* The last model is kept on this device: its shape and sizes, not the photo. */
   function save() { try { localStorage.setItem(KEY, JSON.stringify({ v: 1, unit: m.unit, part: m.p })); return !!saved(); } catch (e) { return false; } }
   function saved() { try { var d = JSON.parse(localStorage.getItem(KEY) || 'null'), p = d && d.v === 1 ? F.read(d.part) : null; return p ? { part: p, unit: UNIT[d.unit] ? d.unit : 'mm' } : null; } catch (e) { return null; } }
+
+  /* taken off the device: what was there is returned, for an Undo right after, and is gone with the page */
+  function drop() { try { var d = localStorage.getItem(KEY); localStorage.removeItem(KEY); return d && localStorage.getItem(KEY) === null ? d : ''; } catch (e) { return ''; } }
+  function putBack(d) { try { localStorage.setItem(KEY, d); } catch (e) { /* it stays removed */ } }
+  /* a kept model in a few words */
+  function words(d) { var b = F.box(d.part.o), u = UNIT[d.unit], n = d.part.holes.length; return [b.w, b.h, d.part.depth].map(function (v) { return fmt(v, u); }).join(' \u00d7 ') + ' ' + d.unit + (n ? n === 1 ? ', 1 hole' : ', ' + n + ' holes' : ''); }
 
   /* ---------- sizes ---------- */
   function set(key, text) {
@@ -234,5 +240,5 @@ var FEMModelUI = (function () {
     }); });
   }
   if (typeof document !== 'undefined') { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind(); }
-  return { start: start, stop: stop, resume: resume, save: save, saved: saved, sync: sync, hint: hint, note: note, draw: draw, down: down, move: move, up: up, cancel: cancel, wheel: wheel, refused: refused, shape: shape, pick: pick, set: set, cam: cam, state: function () { return m; }, sizeText: withUnit, screen: function (x, y, z) { return at(view(), x, y, z); }, buffers: function () { return buf; } };
+  return { start: start, stop: stop, resume: resume, save: save, saved: saved, drop: drop, putBack: putBack, words: words, sync: sync, hint: hint, note: note, draw: draw, down: down, move: move, up: up, cancel: cancel, wheel: wheel, refused: refused, shape: shape, pick: pick, set: set, cam: cam, state: function () { return m; }, sizeText: withUnit, screen: function (x, y, z) { return at(view(), x, y, z); }, buffers: function () { return buf; } };
 })();

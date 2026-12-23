@@ -1,5 +1,25 @@
-/* start from a photo: a full screen over the app */
-label.chip{display:inline-flex;align-items:center;cursor:pointer}
+/* Photo: a place of its own beside the 2D sketch and 3D, under the same top bar. The steps from a picture to a model cover the whole screen. */
+#phHome{display:none;position:fixed;top:var(--bar);left:0;right:0;bottom:0;z-index:6;overflow:auto;-webkit-overflow-scrolling:touch;background:var(--bg);padding:18px 16px;padding-bottom:calc(24px + env(safe-area-inset-bottom,0px));padding-left:calc(16px + env(safe-area-inset-left,0px));padding-right:calc(16px + env(safe-area-inset-right,0px))}
+#phHome>*{max-width:560px;margin-left:auto;margin-right:auto}
+#phHome h2{font-size:20px;margin-top:0;margin-bottom:6px}
+#phHome h3{font-size:16px;margin-top:20px;margin-bottom:4px}
+#phHome p,#phHome li{font-size:14.5px;line-height:1.45}
+#phHome p{margin-top:0;margin-bottom:12px}
+#phHome ul{margin-top:6px;margin-bottom:12px;padding-left:18px}
+#phHome #bPhoto{display:flex;align-items:center;justify-content:center;gap:10px;min-height:52px;font-size:17px;cursor:pointer}
+#bPhoto svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#phKept{margin-top:16px;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:14px}
+#phKept[hidden]{display:none}
+#phHome #phKept h3{margin-top:0}
+#phKept .btn{flex:0 1 auto;min-width:96px}
+#app.mph #phHome{display:block}
+#app.mph #stage,#app.mph #meter,#app.mph #bOpts,#app.mph #opts,#app.mph #tools{visibility:hidden}
+#app.mph #bUndo,#app.mph #bRedo,#app.mph #bFit{display:none!important}
+#toastP{position:fixed;top:calc(62px + env(safe-area-inset-top,0px));left:10px;right:10px;margin:0 auto;max-width:440px;display:flex;align-items:center;gap:10px;background:rgba(17,24,39,.94);color:#fff;padding:10px 12px;border-radius:12px;font-size:14px;line-height:1.3;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:30}
+#toastP[hidden],#toastP button[hidden]{display:none}
+#toastP.warn{background:#92400e}
+#toastP span{flex:1 1 auto}
+#toastP button{flex:0 0 auto;min-height:40px;padding:0 14px;border:0;border-radius:9px;background:rgba(255,255,255,.18);color:#fff;font-weight:600;font-size:14px}
 .phfile{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip-path:inset(50%);pointer-events:none}
 #photo{position:fixed;inset:0;z-index:40;display:flex;flex-direction:column;background:var(--bg);color:var(--text)}
 #phHead{flex:0 0 auto;display:flex;align-items:center;gap:8px;background:var(--panel);border-bottom:1px solid var(--line);padding:6px 10px;padding-top:calc(6px + env(safe-area-inset-top,0px));padding-left:calc(14px + env(safe-area-inset-left,0px));padding-right:calc(10px + env(safe-area-inset-right,0px))}
@@ -16,6 +36,7 @@ label.chip{display:inline-flex;align-items:center;cursor:pointer}
 #phSize label{font-size:14.5px}
 #phNav{justify-content:flex-end}
 #phNav .btn.primary{flex:0 1 auto;min-width:96px}
+#phRemove{margin-right:auto}
 /* the buttons at the bottom stay in reach when the panel is taller than its room */
 #phPanel{padding-bottom:0}
 #phNav{position:sticky;bottom:0;background:var(--panel);padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}

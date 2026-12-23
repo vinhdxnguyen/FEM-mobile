@@ -103,7 +103,7 @@ async function until(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 < (
 
   /* ---------- the floater ---------- */
   t = H3.open(); await t.wait(60);
-  if (!t.ui().on) { t.click('#b3Open'); await t.wait(80); }
+  if (!t.ui().on) { t.click('#pl3'); await t.wait(80); }
   t.click('#b3Solve'); t.ui().anim = 1;
   change(t, 'res3Field', 'xx'); t.frame();
   const ss = t.ui().ss, m = Math.max(-ss.lo, ss.hi);

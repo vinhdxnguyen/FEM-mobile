@@ -17,7 +17,7 @@ async function picture(name) {
 function start(o) {
   const t = open(Object.assign({ each: true }, o)), was = t.win.Element.prototype.getBoundingClientRect, el = t.el = (id) => t.doc.getElementById(id);
   t.win.Element.prototype.getBoundingClientRect = function () { return this.id === 'phCv' || this.id === 'phStage' ? RECT : was.call(this); };
-  t.X = () => t.api().x.photo; t.st = () => t.X().state(); t.M = t.win.FEMModelUI; t.F = t.win.FEMSolid; t.P = t.win.FEMPhoto; t.p = () => t.M.state().p;
+  t.x = () => t.api().x; t.X = () => t.x().photo; t.st = () => t.X().state(); t.M = t.win.FEMModelUI; t.F = t.win.FEMSolid; t.P = t.win.FEMPhoto; t.p = () => t.M.state().p;
   t.pev = (type, x, y, id) => {
     const e = new t.win.MouseEvent(type, { bubbles: true, cancelable: true, clientX: x + RECT.left, clientY: y + RECT.top, button: 0 });
     Object.defineProperty(e, 'pointerId', { value: id || 1 }); el('phCv').dispatchEvent(e);
@@ -38,7 +38,7 @@ function start(o) {
 (async () => {
   // ---------- A. a plate of 300 by 170 mm in a photo that leans by 7 degrees ----------
   let t = start(); await t.wait(100);
-  ok(t.M && t.F && t.hidden('phModel') && t.hidden('bModel3'), 'the model screen is on the page, and with nothing kept there is no button for it');
+  ok(t.M && t.F && t.hidden('phModel') && t.hidden('phKept'), 'the model screen is on the page, and with nothing kept there is no button for it');
   await t.toModel('plate', 300);
   ok(t.st().step === 'model' && t.text('phTitle') === 'Your 3D model' && t.shown('phModel') && t.hidden('phBuild') && t.text('phNext') === 'Done' && t.shown('phBack') && t.hidden('phOther'), '3D model opens the model');
   ok(near(t.val('pmW'), 300, 1.5) && near(t.val('pmH'), 170, 1.5), 'its width and height are the ones of the plate, though the photo leans', t.val('pmW') + ' x ' + t.val('pmH'));
@@ -91,7 +91,7 @@ function start(o) {
   t.click('#ph3d'); ok(t.val('pmW') === 280 && t.p().depth > 0, 'which comes back with its typed sizes', t.val('pmW'));
   t.click('#phBack'); t.click('#phBack'); t.setInput('phLen', 600); t.click('#phNext'); t.click('#ph3d'); ok(near(t.val('pmW'), 600, 3) && t.p().depth === 0.03 && /sizes typed before are gone/.test(t.text('phNote')), 'after another known length it starts afresh and keeps the depth', t.val('pmW') + ' ' + t.p().depth + t.text('phNote'));
   t.click('#phBack'); t.click('#phBack'); t.setInput('phLen', 300); t.click('#phNext'); t.click('#ph3d'); ok(near(t.val('pmW'), 300, 1.5) && !/gone/.test(t.text('phNote')), 'and says nothing of sizes where none was typed', t.text('phNote'));
-  t.click('#phCancel'); ok(t.hidden('photo') && t.st() === null && t.M.state() === null && t.hidden('bModel3') && !t.win.localStorage.getItem('femmobile.model.v1'), 'Cancel keeps nothing');
+  t.click('#phCancel'); ok(t.hidden('photo') && t.st() === null && t.M.state() === null && t.hidden('phKept') && !t.win.localStorage.getItem('femmobile.model.v1'), 'Cancel keeps nothing');
 
   // ---------- E. a plate with four holes ----------
   { const q = await picture('flange'); t.X().open(q.img, q.pic); }
@@ -122,21 +122,50 @@ function start(o) {
 
   // ---------- F. kept on the device ----------
   { const S = t.win.Storage.prototype, put = S.setItem; S.setItem = () => { throw new Error('full'); }; t.click('#phNext'); ok(t.st() && t.st().step === 'model' && t.p().holes.length === 4 && /did not let the app keep/.test(t.text('phNote')), 'a browser that keeps nothing: the model stays open, and it says so', t.text('phNote')); S.setItem = put; }
+  { const b = t.F.box(t.p().o); t.wide = b.w; t.high = b.h; }
   t.click('#phNext'); const kept = JSON.parse(t.win.localStorage.getItem('femmobile.model.v1'));
-  ok(t.hidden('photo') && t.st() === null && kept.part.holes.length === 4 && kept.unit === 'mm' && t.shown('bModel3') && t.text('bModel3') === 'My 3D model' && t.el('bModel3').parentNode.id === 'oDraw', 'Done keeps the model and shows My 3D model in the Draw row', JSON.stringify(kept).slice(0, 900) + t.shown('bModel3') + t.st());
-  ok(/kept on this device/.test(t.text('toastText')), 'and says so', t.text('toastText')); ok(!/data:|blob:/.test(JSON.stringify(kept)) && JSON.stringify(kept).length < 6000, 'the photo is not kept');
+  ok(t.hidden('photo') && t.st() === null && kept.part.holes.length === 4 && kept.unit === 'mm' && t.shown('phKept') && t.el('phHome').contains(t.el('phKept')) && t.x().places() === 'photo' && t.text('phKeptTxt') === [t.wide * 1000, t.high * 1000, 12].map((v) => +v.toPrecision(4)).join(' \u00d7 ') + ' mm, 4 holes', 'Done keeps the model and shows it in Photo, with its sizes', JSON.stringify(kept).slice(0, 900) + t.shown('bModel3') + t.st());
+  ok(/kept on this device/.test(t.text('toastP')) && t.shown('toastP'), 'and says so', t.text('toastP')); ok(!/data:|blob:/.test(JSON.stringify(kept)) && JSON.stringify(kept).length < 6000, 'the photo is not kept');
   ok(t.S().prims.length === 0, 'nothing is put into the sketch');
   t.click('#bModel3'); ok(t.st().step === 'model' && t.shown('phModel') && t.hidden('phBack') && t.val('pmD') === 12 && t.p().holes.length === 4 && t.hidden('pmPhoto'), 'My 3D model opens it again, without the photo');
   t.type('pmD', 25); t.click('#phCancel'); t.click('#bModel3'); ok(t.val('pmD') === 12, 'Cancel leaves the kept one as it was', t.val('pmD')); t.type('pmD', 25); t.click('#phNext'); t.click('#bModel3'); ok(t.val('pmD') === 25, 'Done keeps the change'); t.click('#phCancel');
   ok(t.errors.length === 0, 'no errors with the holes', t.errors); const store = t.win.localStorage.getItem('femmobile.model.v1');
 
+  // ---------- F2. removed when it is no longer used ----------
+  { const KEY = 'femmobile.model.v1', raw = () => t.win.localStorage.getItem(KEY), was = raw(), undo = () => t.el('toastP').querySelector('button');
+    t.click('#bModelRm'); ok(raw() === null && t.hidden('phKept') && /removed from this device/.test(t.text('toastP')) && !undo().hidden && undo().textContent === 'Undo', 'Remove takes it off the device at once and offers Undo', t.text('toastP'));
+    t.click(undo()); ok(raw() === was && t.shown('phKept') && t.hidden('toastP'), 'Undo brings it back as it was');
+    t.click('#bModel3'); ok(t.shown('phRemove'), 'the opened model has Remove too'); t.type('pmD', 77); t.click('#phRemove'); ok(raw() === null && t.hidden('photo') && t.st() === null && t.hidden('phKept') && t.x().places() === 'photo', 'which closes it and leaves none');
+    t.click(undo()); ok(raw() === was, 'and Undo brings back the kept one, not the change'); t.click('#bModelRm'); t.click('#pl2'); ok(t.hidden('toastP') && raw() === null, 'leaving Photo ends the Undo, and it stays gone'); t.click('#plP'); ok(t.hidden('phKept') && t.shown('bPhoto') && t.shown('phFile'), 'Photo with nothing kept still offers Add photo');
+    const S = t.win.Storage.prototype, rm = S.removeItem; t.win.localStorage.setItem(KEY, was); t.click('#pl2'); t.click('#plP'); ok(t.shown('phKept'), 'a model put back shows again'); S.removeItem = () => { throw new Error('no'); }; t.click('#bModelRm'); ok(t.shown('phKept') && /did not let/.test(t.text('toastP')), 'where the browser refuses, it says so and the model stays in the list', t.text('toastP')); S.removeItem = rm;
+    await t.toModel('plate', 300); ok(t.hidden('phRemove'), 'a model fresh from a photo has no Remove: Cancel does that'); t.click('#phCancel'); }
+
+  // ---------- F3. the three places ----------
+  { const lit = () => Array.from(t.doc.querySelectorAll('#places button')).filter((b) => b.classList.contains('on') && b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent).join(), app = t.el('app').classList, F3 = t.win.FEMSketch3D, FS = t.win.FEMSketchS, KEY = 'femmobile.place', put = () => t.win.localStorage.getItem(KEY);
+    ok(Array.from(t.doc.querySelectorAll('#top #places button')).map((b) => b.textContent).join('|') === '2D|3D|Photo' && t.doc.querySelector('#top').firstElementChild.id === 'places', 'three places at the top left', lit());
+    t.click('#pl2'); ok(lit() === '2D' && !app.contains('mph') && put() === null, 'the sketch', lit()); t.click('#plP'); ok(lit() === 'Photo' && app.contains('mph') && put() === 'photo', 'Photo', lit()); t.click('#plP'); ok(lit() === 'Photo', 'a tap on the lit one changes nothing');
+    t.click('#pl3'); await t.wait(60); ok(lit() === '3D' && F3.ui.on && !app.contains('mph') && put() === null, '3D opens the floater the first time', lit()); FS.open('pipe'); await t.wait(30); ok(lit() === '3D' && FS.ui.on && !F3.ui.on, 'an example keeps 3D lit', lit());
+    t.click('#plP'); ok(lit() === 'Photo' && !FS.ui.on && !F3.ui.on, 'Photo from a 3D screen', lit()); t.click('#pl3'); await t.wait(30); ok(FS.ui.on && FS.state().id === 'pipe', '3D leads back to the example seen last', FS.state().id); t.click('#pl2'); ok(lit() === '2D' && !FS.ui.on, 'and 2D to the sketch');
+    t.click('#plP'); t.click('#bMenu'); t.click('#menuTabs [data-tab="how"]'); const how = Array.from(t.doc.querySelectorAll('#menu [data-how]')).filter((d) => !d.hidden); ok(how.length === 1 && how[0].getAttribute('data-how') === 'photo' && /Remove/.test(how[0].textContent) && /Add photo/.test(how[0].textContent), 'How to use there has the steps of Photo');
+    t.click('#pl2'); ok(t.hidden('menu') && lit() === 'Photo', 'with the menu open a tap on the bar only closes the menu'); t.click('#bMenu'); t.click('#menuEx [data-exo="plate"]'); await t.wait(30); ok(lit() === '3D' && FS.ui.on && !app.contains('mph') && put() === null, 'an example picked from Photo opens', lit());
+    t.click('#plP'); t.click('#bMenu'); t.click('#menuEx [data-ex="portal"]'); ok(lit() === '2D' && t.S().prims.length > 0 && !app.contains('mph'), 'also one of the sketch', lit());
+    const n = t.S().prims.length; t.click('#plP'); { const q = await picture('plate'); t.X().open(q.img, q.pic); } t.click('#phNext'); t.setInput('phLen', 3); t.click('#phNext'); t.click('#ph2d'); ok(lit() === '2D' && t.S().prims.length === n + 4 && t.hidden('photo'), 'an outline sent to the sketch shows the sketch', lit()); t.click('#plP'); ok(t.errors.length === 0, 'no errors in the places', t.errors); }
+
+  // ---------- F4. the message with Undo and the menu, an example picked while it is up, and 3D after a reload ----------
+  { const KEY = 'femmobile.model.v1', L = t.win.localStorage; L.setItem(KEY, store); t.click('#pl2'); t.click('#plP'); t.click('#bModelRm'); const order = Array.from(t.doc.body.children).map((e) => e.id);
+    ok(order.indexOf('menu') < order.indexOf('toastP') && /#menu:not\(\[hidden\]\)~#toastP\{z-index:19\}/.test(t.doc.querySelector('style').textContent.replace(/\s+/g, '').replace(/#menu:not\(\[hidden\]\)~#toast3,#menu:not\(\[hidden\]\)~#toastS,/, '')), 'an open menu lies over the message');
+    t.click('#bMenu'); t.click('#menuEx [data-exo="tank"]'); await t.wait(30); ok(t.hidden('toastP') && L.getItem(KEY) === null && t.win.FEMSketchS.ui.on, 'an example picked while Undo is offered ends it');
+    t.click('#pl2'); const all = {}; for (let i = 0; i < L.length; i++) all[L.key(i)] = L.getItem(L.key(i)); const u = start({ storage: all }); await u.wait(80); u.click('#pl3'); await u.wait(30); ok(u.win.FEMSketchS.ui.on && u.win.FEMSketchS.state().id === 'tank' && u.errors.length === 0, 'after a reload 3D leads back to the example seen last', u.win.FEMSketchS.state().id); u.close(); t.click('#plP'); }
+
   // ---------- G. the 3D screens draw as before after it ----------
-  t.win.FEMSketchS.open('plate'); await t.wait(60); t.win.FEMSketchS.draw(); ok(t.win.FEMSketchS.ui.on && t.errors.length === 0, 'the 3D examples open after the model', t.errors); t.win.FEMSketchS.close();
-  t.click('#bModel3'); ok(t.st().step === 'model' && t.errors.length === 0, 'and the model after them', t.errors); t.close();
+  t.win.localStorage.setItem('femmobile.model.v1', store); t.win.FEMSketchS.open('plate'); await t.wait(60); t.win.FEMSketchS.draw(); ok(t.win.FEMSketchS.ui.on && t.errors.length === 0, 'the 3D examples open after the model', t.errors); t.win.FEMSketchS.close();
+  t.click('#plP'); t.click('#bModel3'); ok(t.st().step === 'model' && t.errors.length === 0, 'and the model after them', t.errors); t.close();
 
   // ---------- H. the next visit, and a store that holds nonsense ----------
-  t = start({ storage: { 'femmobile.model.v1': store } }); await t.wait(80); ok(t.shown('bModel3'), 'the model is there on the next visit'); t.click('#bModel3'); ok(t.val('pmD') === 25, 'with its sizes'); t.close();
-  for (const bad of ['{', '{"v":1,"part":{"v":1,"kind":"extrude","o":{"pts":[[0,0],[1,0]],"sweep":[0,0]},"holes":[],"depth":1}}', '{"v":2}']) { t = start({ storage: { 'femmobile.model.v1': bad } }); await t.wait(60); ok(t.hidden('bModel3') && t.errors.length === 0, 'a broken store shows no button: ' + bad.slice(0, 12), t.errors); t.close(); }
+  t = start({ storage: { 'femmobile.model.v1': store } }); await t.wait(80); ok(t.shown('phKept') && t.x().places() === '2d', 'the model is there on the next visit'); t.click('#bModel3'); ok(t.val('pmD') === 25, 'with its sizes'); t.close();
+  for (const bad of ['{', '{"v":1,"part":{"v":1,"kind":"extrude","o":{"pts":[[0,0],[1,0]],"sweep":[0,0]},"holes":[],"depth":1}}', '{"v":2}']) { t = start({ storage: { 'femmobile.model.v1': bad } }); await t.wait(60); ok(t.hidden('phKept') && t.errors.length === 0, 'a broken store shows no button: ' + bad.slice(0, 12), t.errors); t.close(); }
+
+  t = start({ storage: { 'femmobile.place': 'photo', 'femmobile.model.v1': store } }); await t.wait(80); ok(t.x().places() === 'photo' && t.shown('phKept'), 'a page dropped while the camera was open comes back to Photo'); t.close();
 
   // ---------- I. a disc: one size, no straight side ----------
   t = start(); await t.wait(80); await t.toModel('disc', 200); t.type('pmD', 10);

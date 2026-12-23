@@ -61,7 +61,7 @@ const ODD = [undefined, null, '', '12', 'ten', 0, 31, -3, 12.5, 1e9, true, [], {
 
   /* ---------- the floater of beams, with the work on a second thread ---------- */
   const open3 = (nm, o) => H3.open(Object.assign({ before: (w) => { st = FW.install(w, { mode: 'ok' }); }, storage: nm === undefined ? {} : { 'femmobile3d.v1': JSON.stringify({ v: 1, nm }) } }, o || {}));
-  t = open3(); await t.wait(60); t.click('#b3Open'); await t.wait(20);
+  t = open3(); await t.wait(60); t.click('#pl3'); await t.wait(20);
   t.click('#b3Modes'); await until(() => t.ui().modes); L = t.ui().modes;
   ok(L.list.length === 20 && L.nRigid === 6 && both(t, '3d', 20), 'beam floater: twenty until another number is picked');
   choose(t, '3d', 30); ok(t.ui().modes === L, 'the twenty stay until the thirty are there'); await until(() => t.ui().modes !== L); R = t.ui().modes;
@@ -77,7 +77,7 @@ const ODD = [undefined, null, '', '12', 'ten', 0, 31, -3, 12.5, 1e9, true, [], {
     ok(R && R.list.length === 30 && R.nRigid === 6 && rising(R.list), 'struts as ' + k + ': 30 vibrations', R && R.list.length);
   }
   ok(t.errors.length === 0, 'and no errors', t.errors.join(' | ')); t.close();
-  t = open3(12); await t.wait(60); t.click('#b3Open'); await t.wait(20); t.click('#b3Modes'); choose(t, '3d', 25, 1); ok(t.ui().modes === null, 'the number changed while the first run is under way');
+  t = open3(12); await t.wait(60); t.click('#pl3'); await t.wait(20); t.click('#b3Modes'); choose(t, '3d', 25, 1); ok(t.ui().modes === null, 'the number changed while the first run is under way');
   await until(() => t.ui().modes); ok(t.ui().modes.want === 25 && t.ui().modes.list.length === 25, 'the run starts again for the new number', t.ui().modes && t.ui().modes.want); await t.wait(120); ok(t.ui().modes.list.length === 25 && saved(t, 'femmobile3d.v1').nm === 25, 'and the old one never comes back');
   ok(t.errors.length === 0, 'beam floater: no errors', t.errors.join(' | ')); t.close();
   for (const v of ODD.slice(1).concat([30])) { t = open3(v); await t.wait(5); const want = v === 30 ? 30 : 20; ok(t.S().nm === want && both(t, '3d', want) && t.errors.length === 0, 'beam floater: saved as ' + JSON.stringify(v) + ' opens as ' + want, t.S().nm); t.close(); }

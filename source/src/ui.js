@@ -1328,7 +1328,7 @@ var FEMCount = (function () {
     if (!raf || modeLoop) return;
     var last = null;
     modeLoop = raf(function tick(t) {
-      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden || /(^|\s)m3[ds](\s|$)/.test($('app').className)) { modeLoop = 0; return; }   // nothing to animate, or a sheet or the 3D screen covers it
+      if (ui.mode !== 'modes' || !ui.modes || !ui.play || !$('backdrop').hidden || /(^|\s)(m3[ds]|mph)(\s|$)/.test($('app').className)) { modeLoop = 0; return; }   // nothing to animate, or a sheet, a 3D screen or Photo covers it
       if (last !== null) ui.phase += Math.max(0, Math.min(0.1, (t - last) / 1000)) * 2 * PI / MODE_BEAT;
       last = t; draw();
       modeLoop = raf(tick);
@@ -1433,6 +1433,29 @@ var FEMCount = (function () {
     $('detBody').innerHTML = h;
   }
   function openSheet(id) { $('backdrop').hidden = false; $(id).hidden = false; }
+  /* ---------- the three places at the top left: the 2D sketch, 3D and Photo ----------
+     The class of #app says which one is on the screen: m3d or m3s for a 3D screen, mph for Photo, none for the sketch. The 3D screens call
+     places() when they open or close, whatever the way there. last3: the 3D screen seen last, where the 3D button leads back to. */
+  var last3 = '', PLACE = 'femmobile.place', LAST3 = 'femmobile.place3';
+  try { last3 = localStorage.getItem(LAST3) === 'FEMSketchS' ? 'FEMSketchS' : ''; } catch (e) { /* 3D opens on the floater */ }
+  function keepPlace(photo) { try { if (photo) localStorage.setItem(PLACE, 'photo'); else localStorage.removeItem(PLACE); } catch (e) { /* the next visit opens on the sketch */ } }
+  function places() {
+    var c = $('app').classList, d3 = c.contains('m3s') ? 'FEMSketchS' : c.contains('m3d') ? 'FEMSketch3D' : '', at;
+    if (d3 && d3 !== last3) { last3 = d3; try { localStorage.setItem(LAST3, d3); } catch (e) { /* kept until the page is closed */ } }
+    if (d3 && c.contains('mph')) { c.remove('mph'); keepPlace(false); window.FEMSketch.x.photo.hush(); }   // an example picked from the menu of Photo
+    at = d3 ? '3d' : c.contains('mph') ? 'photo' : '2d';
+    each('#places button', function (b) { var on = b.getAttribute('data-place') === at; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+    return at;
+  }
+  function go(to) {
+    if (places() === to) return;
+    [window.FEMSketchS, window.FEMSketch3D].forEach(function (X) { if (X && X.ui && X.ui.on) X.close(); });
+    $('app').classList.toggle('mph', to === 'photo'); keepPlace(to === 'photo');
+    var X = window[last3] || window.FEMSketch3D || window.FEMSketchS, ph = window.FEMSketch.x.photo;
+    if (to === '3d' && X) X.open();
+    if (ph) { if (to === 'photo') ph.home(); else ph.hush(); }
+    places(); runModes();
+  }
   /* The menu has three parts, How to use, Add examples and Reference. It opens on its three buttons alone. A tap on one shows that part, and closing the menu folds all away again. */
   function menuTab(tab) {
     each('#menuTabs button', function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
@@ -1504,10 +1527,11 @@ var FEMCount = (function () {
       while (el && el !== this && !(el.getAttribute && el.getAttribute('data-mi') !== null)) el = el.parentNode;
       if (el && el !== this && ui.modes) { closeSheets(); showMode(+el.getAttribute('data-mi')); }
     });
+    each('#places button', function (b) { b.addEventListener('click', function () { go(b.getAttribute('data-place')); }); });
     $('bUndo').addEventListener('click', doUndo); $('bRedo').addEventListener('click', doRedo);
     $('bFit').addEventListener('click', function () { disarmClear(); zoomFit(); draw(); });
     /* the menu holds the examples, the same on every screen, and how to use the screen it is opened from; the values are in Parameters */
-    $('bMenu').addEventListener('click', function () { each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== '2d'; }); each('#menu .btn.cur', function (b) { b.classList.remove('cur'); b.removeAttribute('aria-current'); }); openSheet('menu'); });
+    $('bMenu').addEventListener('click', function () { var how = places() === 'photo' ? 'photo' : '2d'; each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== how; }); each('#menu .btn.cur', function (b) { b.classList.remove('cur'); b.removeAttribute('aria-current'); }); openSheet('menu'); });
     each('#menuTabs button', function (b) { b.addEventListener('click', function () { menuTab(b.getAttribute('data-tab')); }); });
     each('#bParams, #oResult [data-par], #oModes [data-par]', function (b) { b.addEventListener('click', function () { syncAll(); syncEx(); openSheet('params2'); }); });   // in the rows of Draw, Solve and Modes
     $('backdrop').addEventListener('click', closeSheets);
@@ -1563,7 +1587,7 @@ var FEMCount = (function () {
     });
     $('bDetails').addEventListener('click', function () { if (ui.result) { details(ui.result); openSheet('details'); } });
     each('[data-ex]', function (b) { b.addEventListener('click', function () {
-      [window.FEMSketchS, window.FEMSketch3D].forEach(function (X) { if (X && X.ui && X.ui.on) X.close(); });   // picked from the menu of a 3D screen: back to the 2D screen first
+      go('2d');   // picked from the menu of a 3D screen or of Photo: back to the sketch first
       loadExample(b.getAttribute('data-ex'));
     }); });
     var sel = $('preset');
@@ -1657,7 +1681,7 @@ var FEMCount = (function () {
     return arr.length;
   }
   window.FEMSketch = { menuTab: menuTab, elements: elements2, state: function () { return S; }, ui: ui, view: view, cfg: cfg, FEM: FEM, resume: runModes, example: loadExample, fields: FIELDS, draw: draw,
-    x: { model: modelNow, show: showState, addStress: addStress, live: function () { return LIVE.map(function (f) { return f.id; }); }, toast: toast, hideToast: hideToast, fmtU: fmtU, fmtF: function (v, id) { return fmtF(v, fieldOf(id)); }, solve: doSolve, sync: syncAll, addOutline: addOutline,
+    x: { model: modelNow, show: showState, addStress: addStress, live: function () { return LIVE.map(function (f) { return f.id; }); }, toast: toast, hideToast: hideToast, fmtU: fmtU, fmtF: function (v, id) { return fmtF(v, fieldOf(id)); }, solve: doSolve, sync: syncAll, addOutline: addOutline, places: places, go: go,
          scaleTo: function (top, diag) { if (top > 0) { ui.scale = niceNear(Math.max(1e-6, 0.13 * Math.max(diag, 1e-9) / top)); $('resScale').textContent = 'shown ×' + trim(ui.scale, 2); } } } };
   if (window.__PWA__) {
     var ob = $('offBox'), os = $('offState');

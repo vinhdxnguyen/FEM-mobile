@@ -28,7 +28,7 @@ async function until(f, n) { for (let i = 0; i < (n || 800); i++) { if (f()) ret
   t.click('#menuTabs [data-tab="how"]');
   ok(!t.hidden('menuHow') && t.hidden('menuEx') && t.hidden('menuRef') && lit() === 'how' && pressed() === 'true,false,false', 'How to use shows its part and lights its button', lit() + ' ' + pressed());
   ok(how() === '2d' && /Draw/.test(t.doc.querySelector('#menuHow [data-how="2d"]').textContent), 'with the steps of the 2D sketch', how());
-  ok(sel('#menu [data-how]').every((d) => d.parentNode === el('menuHow')) && sel('#menu [data-how]').length === 3, 'the steps of all three screens live in it', sel('#menu [data-how]').length);
+  ok(sel('#menu [data-how]').every((d) => d.parentNode === el('menuHow')) && sel('#menu [data-how]').length === 4, 'the steps of all four screens live in it', sel('#menu [data-how]').length);
   ok(/Status box: time, memory, speed and mesh/.test(t.text('menuHow')) && el('menuHow').contains(el('swMeter')) && el('menuHow').contains(el('mNow')) && /GFLOP/.test(t.text('menuHow')), 'and the status box, with its switch and what its figures mean');
   ok(sel('#menuHow [data-ex], #menuHow [data-exo], #menuHow #b3Ex, #menuHow .btnrow').length === 0 && !/Beams|Plates, shells and solids|Machine learning/.test(t.text('menuHow')), 'it lists no examples');
   { const sw = el('swMeter'), was = sw.checked; sw.checked = !was; sw.dispatchEvent(new t.win.Event('change', { bubbles: true })); ok(t.hidden('mLine') === was, 'the switch of the status box still works from there');
@@ -89,9 +89,9 @@ async function until(f, n) { for (let i = 0; i < (n || 800); i++) { if (f()) ret
   t.click('#bMenu'); t.click('#menuEx [data-ex="portal"]'); await t.wait(20); twice('#bMenu', 0, '2D sketch');
   { const n = n2(); ok(n > 0 && !el('bUndo').disabled, 'an example is on the sketch'); t.click('#bMenu'); t.click('#bUndo'); ok(t.hidden('menu') && n2() === n, 'with the menu open, a tap on Undo closes the menu and undoes nothing', n2()); t.click('#bUndo'); ok(n2() !== n, 'the next one undoes', n2()); }
   t.click('#bMenu'); t.click('#menuEx [data-exo="plate"]'); await t.wait(40); twice('#bSMenu', 2, 'plates, shells and solids');
-  t.click('#bSMenu'); t.click('#bSBack'); ok(t.hidden('menu') && t.hidden('backdrop') && t.ui().on, 'a tap on the way back to the sketch only closes the menu'); t.click('#bSBack'); ok(!t.ui().on, 'the next one goes back');
+  t.click('#bSMenu'); t.click('#pl2'); ok(t.hidden('menu') && t.hidden('backdrop') && t.ui().on, 'a tap on the way back to the sketch only closes the menu'); t.click('#pl2'); ok(!t.ui().on, 'the next one goes back');
   t.click('#bMenu'); t.click('#menuEx #b3Ex'); await t.wait(60); t.click('#model3 [data-x3]'); twice('#b3Menu', 1, 'floater of beams');
-  t.click('#b3Menu'); t.click('#b3Back'); ok(t.hidden('menu') && t.win.FEMSketch3D.ui.on, 'the same on the floater');
+  t.click('#b3Menu'); t.click('#pl2'); ok(t.hidden('menu') && t.win.FEMSketch3D.ui.on, 'the same on the floater');
   t.click('#b3Params'); ok(!t.hidden('model3') && t.hidden('menu') && wide() === 'false,false,false', 'Parameters opens by itself'); el('model3').querySelector('[data-ref="tim"]').click(); ok(t.hidden('model3') && !t.hidden('menuRef') && wide() === 'false,true,false', 'a theory there opens in the menu', wide());
   t.click('#refBack'); ok(!t.hidden('model3') && t.hidden('menu') && !t.hidden('backdrop') && wide() === 'false,false,false', 'and leads back to Parameters', wide());
   el('model3').querySelector('[data-ref="tim"]').click(); t.click('#b3Menu'); ok(t.hidden('model3') && t.hidden('menu') && t.hidden('backdrop') && !el('refBack'), 'from there the menu button closes it all');

@@ -148,7 +148,7 @@ function floaterState(c) {
     loads: c.loads || [], dloads: c.dloads || [], gravity: !!c.gravity, mesh: false, az: -0.62, el: 0.44, clip: { on: false, axis: 1, pos: 0, sgn: 1 } };
 }
 async function check3D(t, name) {
-  if (!t.ui().on) { t.click('#b3Open'); await t.wait(80); }
+  if (!t.ui().on) { t.click('#pl3'); await t.wait(80); }
   t.click('#b3Solve'); t.ui().anim = 1;
   const r = t.ui().result;
   ok(t.ui().mode === 'result' && !!r, 'floater ' + name + ' solves', t.text('toast3'));

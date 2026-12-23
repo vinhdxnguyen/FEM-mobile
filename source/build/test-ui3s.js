@@ -25,7 +25,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(t.errors.length === 0, 'page loads without errors: ' + t.errors.join(' | '));
   ok(!!t.api() && !t.ui().on, 'the examples screen is off at the start');
   ok(!t.doc.getElementById('app').classList.contains('m3s'), 'no m3s class at the start');
-  ok(t.shown('#tools') && !t.shown('#toolsS') && !t.shown('#optsS') && !t.shown('#bSBack'), 'the 2D tools show and the new ones do not');
+  ok(t.shown('#tools') && !t.shown('#toolsS') && !t.shown('#optsS') && t.doc.querySelector('#places .on').id === 'pl2', 'the 2D tools show and the new ones do not');
   ok(sel(t, '#menu [data-exo]').length === 15, 'fifteen example buttons in the menu');
   ok(sel(t, '#menu [data-ex]').length === 4, 'the four 2D examples are still there');
   ok(/Plates, shells and solids/.test(t.doc.getElementById('menu').textContent), 'the menu has the heading');
@@ -36,14 +36,14 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(t.hidden('menu') && t.hidden('backdrop'), 'the menu closed');
   ok(t.doc.getElementById('app').classList.contains('m3s'), 'm3s class set');
   ok(t.doc.querySelector('#top .brand').textContent === 'Water tank', 'the title shows the example');
-  ok(t.shown('#toolsS') && t.shown('#optsS') && t.shown('#bSBack') && t.shown('#bSFit') && t.shown('#bSMenu'), 'the new tools show');
-  ok(!t.shown('#tools') && !t.shown('#opts') && !t.shown('#bMenu') && !t.shown('#bUndo') && !t.shown('#b3Open'), 'the 2D tools are hidden');
+  ok(t.shown('#toolsS') && t.shown('#optsS') && t.doc.querySelector('#places .on').id === 'pl3' && t.shown('#bSFit') && t.shown('#bSMenu'), 'the new tools show');
+  ok(!t.shown('#tools') && !t.shown('#opts') && !t.shown('#bMenu') && !t.shown('#bUndo'), 'the 2D tools are hidden');
   t.frame();
   const b0 = t.api().buffers();
   ok(b0.rs > 1.8 && b0.bw === Math.round(390 * b0.rs) && b0.bh === Math.round(560 * b0.rs) && b0.bw * b0.bh <= 762000, 'the picture is sharp, within its limit of size (' + b0.bw + 'x' + b0.bh + ')');
   ok(drawn(t) > 50000, 'the tank is drawn (' + drawn(t) + ' pixels)');
   ok(t.texts.indexOf('Sea water to 20 m') >= 0, 'the water load is named');
-  t.click('#bSBack');
+  t.click('#pl2');
   ok(!t.ui().on && !t.doc.getElementById('app').classList.contains('m3s'), 'Back closes it');
   ok(t.doc.querySelector('#top .brand').textContent === brand0, 'the title is back');
   ok(t.shown('#tools') && !t.shown('#toolsS'), 'the 2D tools are back');
@@ -326,7 +326,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   t.click('#bSModeList'); ok(sel(t, '#detSBody tr.pick').length === 20, 'and the list has twenty rows'); t.click('#detailsS [data-xs]');
   t.click('#toolsS [data-ms="support"]'); t.frame(); lab = t.api().labels().find((q) => q.r.name === 'Back edge'); t.tapScreen((lab.x0 + lab.x1) / 2, (lab.y0 + lab.y1) / 2);
   t.click('#supSBtns [data-sup="free"]'); ok(t.ui().modes === null, 'a changed support drops the modes');
-  t.click('#bSModes'); t.click('#bSBack'); await t.wait(200); ok(!t.ui().on && t.ui().modes === null && !t.api().busy(), 'leaving while it works stops the work');
+  t.click('#bSModes'); t.click('#pl2'); await t.wait(200); ok(!t.ui().on && t.ui().modes === null && !t.api().busy(), 'leaving while it works stops the work');
   ok(t.errors.length === 0, 'modes: no errors ' + t.errors.join(' | '));
   t.close();
   t = H.open({ hash: '#beam', calm: true }); await t.wait(10);
@@ -399,7 +399,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(t.ui().on && !t.win.FEMSketch3D.ui.on && t.S().id === 'roof' && t.shown('#toolsS') && !t.shown('#tools3') && t.hidden('menu') && t.hidden('backdrop'), 'and an example picked there opens');
   ok(t.doc.querySelector('#top .brand').textContent === 'Barrel roof', 'with its title');
   t.frame(); ok(drawn(t) > 8000, 'drawn again');
-  t.click('#bSBack'); ok(!t.ui().on && !t.win.FEMSketch3D.ui.on && t.shown('#tools') && t.doc.querySelector('#top .brand').textContent === brand0, 'Back goes to the 2D sketch');
+  t.click('#pl2'); ok(!t.ui().on && !t.win.FEMSketch3D.ui.on && t.shown('#tools') && t.doc.querySelector('#top .brand').textContent === brand0, 'Back goes to the 2D sketch');
   t.click('#bMenu'); t.click('#menu [data-ex="cantilever"]'); ok(t.win.FEMSketch.state().prims.length === 1 && t.win.FEMSketch.state().supports.length === 1, 'a 2D example still loads');
   // every menu offers the same full list of examples, and each one opens on its own screen
   const labs = (q) => sel(t, q).map((b) => b.textContent).join("|"), two2 = () => t.win.FEMSketch.state(), F3 = t.win.FEMSketch3D;
@@ -422,9 +422,9 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(two2().prims.length === 1 && two2().prims[0].kind === 'circle' && /"open":false/.test(t.win.localStorage.getItem('femmobile3d.v1')) && t.doc.querySelector('#top .brand').textContent === brand0, 'and loads the ring there, with the floater saved as closed');
   ok(/Example loaded/.test(t.doc.getElementById('toastText').textContent) && !t.hidden('toast'), 'with the 2D message');
   t.click('#bUndo'); ok(two2().prims.length === 1 && two2().prims[0].kind === 'line', 'Undo brings back the sketch that was there, on this path too');
-  t.click('#b3Open'); await t.wait(60); t.click('#b3Menu'); t.click('#menu [data-exo="pipe"]'); await t.wait(30);
+  t.click('#pl3'); await t.wait(60); t.click('#b3Menu'); t.click('#menu [data-exo="pipe"]'); await t.wait(30);
   ok(t.ui().on && !F3.ui.on && t.S().id === 'pipe' && t.shown('#toolsS') && t.hidden('menu') && t.hidden('backdrop'), 'a solid example picked in the floater menu opens it');
-  t.click('#bSBack');
+  t.click('#pl2');
   ok(t.errors.length === 0, 'beside the others: no errors ' + t.errors.join(' | '));
   t.close();
   // a link that names a 3D screen loses its ending when a 2D example is picked there, so a reload stays on the 2D sketch
@@ -648,7 +648,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     t.close();
     for (const id of IDS) { t = H.open({ hash: '#' + id, dark: id === 'tank' }); await t.wait(10); t.click('[data-ms="erase"]'); t.frame(); ok(t.errors.length === 0 && drawn(t) > 0 && names(t).length > 0, id + ': Erase draws without errors'); t.close(); }
     /* the other two screens keep their own messages */
-    t = H.open({ hash: '#plate' }); await t.wait(10); t.click('[data-ms="erase"]'); t.tapRegion('Plate'); t.click('#bSBack');
+    t = H.open({ hash: '#plate' }); await t.wait(10); t.click('[data-ms="erase"]'); t.tapRegion('Plate'); t.click('#pl2');
     ok(t.hidden('toastS') && !t.doc.getElementById('app').classList.contains('m3s'), 'leaving for the 2D sketch takes the message down');
     t.close();
   }

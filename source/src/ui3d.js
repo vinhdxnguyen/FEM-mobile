@@ -1219,8 +1219,7 @@
   function mount() {
     var app = $('app'), top = $('top');
     stage = $('stage');
-    add(top, '<button id="b3Open" class="chip c3" aria-label="Open 3D Floater [beam]">3D</button><button id="b3Back" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
-      '<button id="b3Fit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="b3Menu" class="ib" aria-label="How to use, examples and reference" aria-controls="menu" aria-expanded="false">' + ICON.menu + '</button>', $('bUndo'));
+    add(top, '<button id="b3Fit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="b3Menu" class="ib" aria-label="How to use, examples and reference" aria-controls="menu" aria-expanded="false">' + ICON.menu + '</button>', $('bUndo'));
     add(stage, '<canvas id="cv3" role="img" aria-label="3D view of the floater. Drag to turn, two fingers to move and zoom, tap a point to pick it."></canvas><canvas id="ov3" aria-hidden="true"></canvas>', $('toast'));
     add(document.body, '<div id="toast3" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-d3="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-d3="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
@@ -1350,8 +1349,6 @@
     cv.addEventListener('wheel', onWheel, { passive: false });
     cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
-    $('b3Open').addEventListener('click', open);
-    $('b3Back').addEventListener('click', close);
     if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { var was = ui.on; $('backdrop').click(); if (was) return; open(); askCase(); });   // picked again where it already is: the menu only closes
     $('b3Fit').addEventListener('click', function () { cam.az = AZ0; cam.el = EL0; fitView(); draw(); saveSoon(); });
     $('b3Menu').addEventListener('click', function () {   // the examples, the same menu as on the other screens, with how to use this one
@@ -1528,7 +1525,7 @@
   function open() {
     if (window.FEMSketchS && window.FEMSketchS.ui.on) window.FEMSketchS.close();
     if (ui.on) return;
-    ui.on = true; $('app').classList.add('m3d');
+    ui.on = true; $('app').classList.add('m3d'); window.FEMSketch.x.places();
     var b = document.querySelector('#top .brand'); if (b) { brand0 = b.textContent; b.textContent = NAME3; }
     S.open = true; save(); sync(); resize(); draw();
     resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
@@ -1549,7 +1546,7 @@
   function close() {
     if (!ui.on) return;
     hideToast(); closeSheets();
-    ui.on = false; $('app').classList.remove('m3d'); rest();
+    ui.on = false; $('app').classList.remove('m3d'); window.FEMSketch.x.places(); rest();
     var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
     S.open = false; save();
     try { if (/^#floater/i.test(location.hash || '') && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the link keeps its ending */ }

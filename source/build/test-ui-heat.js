@@ -211,7 +211,7 @@ function kind(t, name, k) { t.tapRegion(name); t.click('#kindH [data-hk="' + k +
   t.setInput('heatVal', '100', 'change');
   // leaving the screen
   t.win.FEMHeatUI.start({ steps: 40 }); await done(t);
-  t.click('#bSBack'); await t.wait(10);
+  t.click('#pl2'); await t.wait(10);
   ok(!run(t) && t.hidden('heatBar'), 'leaving the screen leaves the run');
   ok(t.errors.length === 0, 'no errors: ' + t.errors.join(' | '));
 

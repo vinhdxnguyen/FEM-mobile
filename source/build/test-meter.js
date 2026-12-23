@@ -105,7 +105,7 @@ function says(t, what, name, extra) {
     t.click('#mLine'); ok(t.hidden('mLine') && !t.hidden('bMeter') && !t.doc.getElementById('swMeter').checked && sized === 1, 'a tap hides the box, shows its button and sizes the picture anew');
     ok(t.win.localStorage.getItem(KEY) === '0', 'the choice is kept');
     t.api().example('cantilever'); t.click('#bSolve'); ok(last(t) && last(t).how === 'done' && t.hidden('mLine'), 'a run is measured while the box is hidden');
-    t.click('#b3Open'); await t.wait(60); ok(t.doc.getElementById('app').classList.contains('m3d') && t.hidden('mLine') && !t.hidden('bMeter'), 'it stays hidden on the next screen');
+    t.click('#pl3'); await t.wait(60); ok(t.doc.getElementById('app').classList.contains('m3d') && t.hidden('mLine') && !t.hidden('bMeter'), 'it stays hidden on the next screen');
     t.click('#bMeter'); await t.wait(45); ok(!t.hidden('mLine') && t.hidden('bMeter') && /^Solve /.test(line(t)) && t.win.localStorage.getItem(KEY) === '1', 'the button brings it back with the last run', line(t));
     const sw = t.doc.getElementById('swMeter'); sw.checked = false; sw.dispatchEvent(new t.win.Event('change', { bubbles: true })); ok(t.hidden('mLine') && !t.hidden('bMeter'), 'the switch in the menu does the same');
     ok(t.errors.length === 0, 'no errors on the way', t.errors[0]); t.close();
@@ -128,7 +128,7 @@ function says(t, what, name, extra) {
   /* ---------- D. the 3D floater of beams ---------- */
   for (const mode of ['none', 'ok']) {
     let st = null; const nm = mode === 'ok' ? 'floater, second thread: ' : 'floater: ', t = H3.open({ before: (w) => { if (mode === 'ok') st = FW.install(w, {}); } }); await t.wait(40);
-    t.click('#b3Open'); await t.wait(120); let m = await mesh(t); const M = t.api().model();
+    t.click('#pl3'); await t.wait(120); let m = await mesh(t); const M = t.api().model();
     ok(m.beam === M.elems.length && m.node === M.nodes.length && m.unknown === 6 * M.nodes.length, nm + 'the mesh, free on springs', JSON.stringify(m));
     t.click('#b3Solve'); await until(() => !!t.ui().result); says(t, nm + 'solve', 'Solve'); m = await mesh(t);
     ok(m.unknown === t.ui().result.nFree || t.ui().result.nFree === undefined, nm + 'as many unknowns as Solve had', m.unknown + ' ' + t.ui().result.nFree);

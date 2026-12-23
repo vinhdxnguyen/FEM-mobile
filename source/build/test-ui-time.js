@@ -253,7 +253,7 @@ async function solve2(t) { t.click('#bSolve'); return until(() => t.ui().mode ==
   t.click('#bSTime'); await t.wait(10); t.setInput('tmZeta', 0, 'change'); t.click('#tmRun'); ok(await done(t), 'a run on a solid');
   T = run(t);
   ok(T.top / ub > 1.7 && T.top / ub < 2.1, 'solid beam, load at once: ' + T.top / ub);
-  t.click('#bSBack'); await t.wait(10);
+  t.click('#pl2'); await t.wait(10);
   ok(!run(t) && t.hidden('timeBar'), 'leaving the screen leaves the run');
   ok(t.errors.length === 0, 'no errors: ' + t.errors.join(' | '));
   t.close();

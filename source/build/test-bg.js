@@ -105,7 +105,7 @@ const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor',
     t.click('#bSModes'); await t.wait(30); api.changed(1);
     ok(api.busy(), 'a change of load leaves the modes running');
     ok(await until(() => !!t.ui().modes && !api.busy()), 'and they arrive');
-    t.click('#bSSolve'); await t.wait(1); t.click('#bSBack'); await t.wait(300);
+    t.click('#bSSolve'); await t.wait(1); t.click('#pl2'); await t.wait(300);
     ok(!t.ui().on && !api.busy() && !t.ui().result && !t.win.FEMBG.busy(), 'leaving the screen stops the work');
     ok(t.errors.length === 0, 'no errors', t.errors);
     t.close();

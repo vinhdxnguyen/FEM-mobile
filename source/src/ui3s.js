@@ -1785,8 +1785,7 @@
   function mount() {
     var app = $('app'), top = $('top');
     stage = $('stage');
-    add(top, '<button id="bSBack" class="chip c3" aria-label="Back to the 2D sketch">2D sketch</button>' +
-      '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="How to use, examples and reference" aria-controls="menu" aria-expanded="false">' + ICON.menu + '</button>', $('bUndo'));
+    add(top, '<button id="bSFit" class="ib" aria-label="Fit the model to the screen">' + ICON.fit + '</button><button id="bSMenu" class="ib" aria-label="How to use, examples and reference" aria-controls="menu" aria-expanded="false">' + ICON.menu + '</button>', $('bUndo'));
     add(stage, '<canvas id="cvS" role="img" aria-label="3D view of the example. Drag to turn, two fingers to move and zoom, tap a named edge or face to pick it."></canvas><canvas id="ovS" aria-hidden="true"></canvas>', $('toast'));
     add(document.body, '<div id="toastS" role="status" aria-live="polite" hidden></div>');
     var dirs = ''; [0, 1, 2].forEach(function (a) { dirs += '<button class="chip" data-ds="' + a + '+" aria-label="Along plus ' + AX[a] + '">+' + AX[a] + '</button><button class="chip" data-ds="' + a + '-" aria-label="Along minus ' + AX[a] + '">&minus;' + AX[a] + '</button>'; });
@@ -1906,7 +1905,6 @@
     cv.addEventListener('wheel', onWheel, { passive: false });
     cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
-    on('bSBack', 'click', close);
     each('[data-exo]', function (b) { b.addEventListener('click', function () { $('backdrop').click(); open(b.getAttribute('data-exo') || undefined); }); });
     on('bSFit', 'click', function () { disarmS(); homeView(); fitView(); draw(); saveSoon(); });
     on('bSMenu', 'click', function () {   // the examples, the same menu as on the other screens, with how to use this one
@@ -2112,7 +2110,7 @@
     if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; S.level = 1; EX = null; camSaved = false; }
     if (ui.on) return;
     if (!EX) { ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.mode = 'view'; remodel(); if (!camSaved) homeView(); camSaved = true; cam.fitted = false; }
-    ui.on = true; $('app').classList.add('m3s');
+    ui.on = true; $('app').classList.add('m3s'); window.FEMSketch.x.places();
     var b = document.querySelector('#top .brand'); if (b) brand0 = b.textContent;
     S.open = true; save(); sync(); resize(); draw();
     resizeSoon(); setTimeout(resize, 60); setTimeout(resize, 400);
@@ -2120,7 +2118,7 @@
   function close() {
     if (!ui.on) return;
     timeOff(); cancelJob(); hideToast(); closeSheets();
-    ui.on = false; $('app').classList.remove('m3s'); rest();
+    ui.on = false; $('app').classList.remove('m3s'); window.FEMSketch.x.places(); rest();
     var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
     S.open = false; save();
     try { if (hashId() && window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* the link keeps its ending */ }

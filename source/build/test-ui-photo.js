@@ -59,7 +59,7 @@ function off(p, S) {
   ok(P && P.VERSION === 1, 'the outline part is on the page');
   const lab = t.doc.getElementById('bPhoto'), inp = t.doc.getElementById('phFile');
   ok(lab && lab.tagName === 'LABEL' && lab.getAttribute('for') === 'phFile' && lab.textContent === 'Add photo', 'Add photo opens the phone picker');
-  ok(lab.parentNode.id === 'oDraw', 'Add photo sits in the Draw row');
+  ok(lab.parentNode.id === 'phHome' && t.doc.querySelector('#places').contains(t.doc.getElementById('plP')) && !t.doc.querySelector('#oDraw label, #oDraw input'), 'Add photo sits in Photo, beside the 2D sketch and 3D');
   ok(inp.type === 'file' && inp.getAttribute('accept') === 'image/*' && !inp.hasAttribute('capture'), 'the picker offers both camera and library');
   ok(t.hidden('photo'), 'the photo screen starts closed');
 
@@ -340,7 +340,7 @@ function off(p, S) {
   fails = true;
   input.dispatchEvent(new t.win.Event('change', { bubbles: true }));
   await t.wait(200);
-  ok(t.hidden('photo') && /could not be read as a picture/.test(t.text('toastText')), 'a file that is no picture is told as such', t.text('toastText'));
+  ok(t.hidden('photo') && /could not be read as a picture/.test(t.text('toastP')), 'a file that is no picture is told as such', t.text('toastP'));
   ok(t.errors.length === 0, 'no errors with files', t.errors);
   t.close();
 

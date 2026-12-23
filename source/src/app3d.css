@@ -3,9 +3,8 @@
 #ov3{position:absolute;top:0;left:0;width:100%;height:100%;display:none;pointer-events:none}
 #app.m3d #cv3,#app.m3d #ov3{display:block}
 #app.m3d #cv{visibility:hidden}
-#app.m3d #opts,#app.m3d #tools,#app.m3d #toast,#app.m3d #fit,#app.m3d #bUndo,#app.m3d #bRedo,#app.m3d #bFit,#app.m3d #bMenu,#app.m3d #b3Open{display:none!important}
-#app:not(.m3d) #opts3,#app:not(.m3d) #tools3,#app:not(.m3d) #b3Back,#app:not(.m3d) #b3Fit,#app:not(.m3d) #b3Menu{display:none!important}
-.c3{min-height:36px;padding:0 11px;margin-right:2px;font-weight:600}
+#app.m3d #opts,#app.m3d #tools,#app.m3d #toast,#app.m3d #fit,#app.m3d #bUndo,#app.m3d #bRedo,#app.m3d #bFit,#app.m3d #bMenu{display:none!important}
+#app:not(.m3d) #opts3,#app:not(.m3d) #tools3,#app:not(.m3d) #b3Fit,#app:not(.m3d) #b3Menu{display:none!important}
 #opts3{flex:0 0 auto;background:var(--panel);border-top:1px solid var(--line);padding:8px 10px;padding-left:calc(10px + env(safe-area-inset-left,0px));padding-right:calc(10px + env(safe-area-inset-right,0px))}
 #tools3{flex:0 0 auto;display:flex;gap:2px;background:var(--panel);border-top:1px solid var(--line);padding:6px;padding-bottom:calc(6px + env(safe-area-inset-bottom,0px));padding-left:calc(6px + env(safe-area-inset-left,0px));padding-right:calc(6px + env(safe-area-inset-right,0px))}
 #tools3 button{flex:1 1 0;min-width:0;min-height:54px;border:0;background:transparent;color:var(--muted);border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;padding:0}
@@ -41,6 +40,5 @@
 .sheet .g3{display:flex;width:100%;margin:4px 0 6px}
 .sheet .g3 button{flex:1 1 0;min-width:0;padding:4px 4px;font-size:13px;line-height:1.15;white-space:normal}
 .sheet .field[hidden],.sheet #own3[hidden],.sheet #in3Inside[hidden]{display:none}
-@media (max-width:359px){#top{padding-left:calc(8px + env(safe-area-inset-left,0px))}#top .ib{width:38px}.c3{padding:0 8px}}
+@media (max-width:359px){#top{padding-left:calc(8px + env(safe-area-inset-left,0px))}#top .ib{width:38px}#places button{padding:0 8px}}
 @media (orientation:landscape) and (max-height:500px){#opts3{padding-top:4px;padding-bottom:4px}#tools3{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools3 button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
-#app.m3d #top .brand{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
