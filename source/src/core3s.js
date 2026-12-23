@@ -95,6 +95,18 @@ var FEMS = (function () {
       out[p + 3 * k] = c * c * w[0] + s * s * w[1] - 2 * c * s * w[2]; out[p + 3 * k + 1] = s * s * w[0] + c * c * w[1] + 2 * c * s * w[2]; out[p + 3 * k + 2] = c * s * (w[0] - w[1]) + (c * c - s * s) * w[2];
     }
   }
+  /* Solids of cells of all kinds: a model of kind 'solid' with `mid`, twelve numbers a cell behind its eight of conn. A wedge, a pyramid or a tetrahedron is a brick
+     some of whose corners have come together: a b c c d e f f, a b c d p p p p, a b c c p p p p. mid names the nodes in the middle of the cell's sides, in the order of
+     SIDES, and its first corner where a side has none. All sides of the cells that are no bricks have one, and so has a brick on the sides it shares with
+     them. These nodes stand behind those of the corners in X; the pictures leave them out. */
+  var SIDES = { 8: [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]], 6: [[0, 1], [1, 2], [2, 0], [4, 5], [5, 6], [6, 4], [0, 4], [1, 5], [2, 6]], 5: [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 4], [2, 4], [3, 4]], 4: [[0, 1], [1, 2], [2, 0], [0, 4], [1, 4], [2, 4]] };
+  function cellKind(c, e) { var a = 8 * e; return c[a + 4] === c[a + 7] ? (c[a + 2] === c[a + 3] ? 4 : 5) : c[a + 2] === c[a + 3] ? 6 : 8; }
+  /* The nodes of one of the six faces (FACE) of a solid cell: its corners, each once, and the middles of its sides. */
+  function faceNodes(model, e, f) {
+    var c = model.conn, out = [], k; for (k = 0; k < 4; k++) { var n = c[8 * e + FACE[f][k]]; if (out.indexOf(n) < 0) out.push(n); }
+    if (model.mid) { var co = out.slice(), s = SIDES[cellKind(c, e)]; s.forEach(function (q, i) { var m = model.mid[12 * e + i]; if (m !== c[8 * e] && co.indexOf(c[8 * e + q[0]]) >= 0 && co.indexOf(c[8 * e + q[1]]) >= 0) out.push(m); }); }
+    return out;
+  }
   function dims(model) { var nen = model.kind === 'shell' ? 4 : 8; return { nen: nen, nd: model.kind === 'shell' || model.kind === 'joined' ? 6 : 3, nn: model.X.length / 3, ne: model.conn.length / nen }; }
   /* Shells and bricks in one model (kind 'joined'): every row of conn has eight nodes. A brick fills its row; a shell has its four nodes
      twice. The material tells them apart: a shell's has a thickness, a brick's has none. Every node has six unknowns, as in a shell
@@ -194,12 +206,16 @@ var FEMS = (function () {
     for (i = 0; i < X.length; i++) h = (h * 31 + X[i] * 1e6 + i) % 1e15;
     for (i = 0; i < c.length; i++) h = (h * 17 + c[i] + 1) % 1e15;
     if (model.emat) for (i = 0; i < model.emat.length; i++) h = (h * 13 + model.emat[i] + 1) % 1e15;
-    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(','); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashText(model.lines) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashText(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '') + (model.lam ? '|y' + model.lam.n + ',' + hashText([{ of: model.lam.of, sets: model.lam.sets }]) : '');
+    if (model.mid) for (i = 0; i < model.mid.length; i++) h = (h * 19 + model.mid[i] + 1) % 1e15;
+    return s + X.length + '|' + c.length + '|' + h + '|' + model.mat.map(function (m) { return [m.E, m.nu, m.t, m.rho].join(',') + (m.wall ? ',w' : ''); }).join(';') + (nLines(model) ? '|l' + model.lines.length + ',' + hashText(model.lines) : '') + (nPoints(model) ? '|p' + model.points.length + ',' + hashText(model.points) : '') + (nSolids(model) ? '|s' + model.solids.conn.length + ',' + Array.prototype.reduce.call(model.solids.conn, function (h, v) { return (h * 17 + v + 1) % 1e15; }, 0) + ',' + JSON.stringify(model.solids.mat) + (model.solids.emat ? Array.prototype.join.call(model.solids.emat, '') : '') : '') + (model.lam ? '|y' + model.lam.n + ',' + hashText([{ of: model.lam.of, sets: model.lam.sets }]) : '');
   }
+  /* Bricks of a thin wall, one through its thickness: a material marked `wall` gives its bricks the way of core-rs/src/wall3s.rs, which bends
+     and curves as a shell does. Nodes 0 to 3 of such a brick lie on one face of the wall, 4 to 7 on the other. 1 for each such material. */
+  function wallMats(model) { return model.mat.concat(nSolids(model) ? model.solids.mat : []).map(function (m) { return m.wall ? 1 : 0; }); }
   function makeModel(model) {
     var D = dims(model), mats = [], h;
     model.mat.forEach(function (m) { mats.push(Number(m.E), Number(m.nu), model.kind === 'solid' ? Number(m.t) : Number(m.t) || 0, Number(m.rho)); });
-    var lam = model.kind === 'shell' && model.lam ? model.lam : null, first = 0;
+    var lam = (model.kind === 'shell' || model.mid) && model.lam ? model.lam : null, first = 0;
     if (nSolids(model)) {   // shells with bricks beside them: one joined model for the core, the shells first
       var nb = nSolids(model), sc = model.solids.conn, c8 = new Uint32Array(8 * (D.ne + nb)), em = new Uint32Array(D.ne + nb), e, k;
       for (e = 0; e < D.ne; e++) { for (k = 0; k < 8; k++) c8[8 * e + k] = model.conn[4 * e + (k & 3)]; em[e] = model.emat ? model.emat[e] : 0; }
@@ -210,22 +226,31 @@ var FEMS = (function () {
       h = W.x.m3s_new(2, D.nn, D.ne + nb, W.put(model.X, 'f64'), W.put(c8, 'u32'), W.put(em, 'u32'), mats.length / 4, W.put(mats, 'f64'), model.kd === undefined ? KD : Number(model.kd));
     } else {
       if (lam) { first = model.mat.length; lamMats(model, mats); }
-      var px = W.put(model.X, 'f64'), pc = W.put(model.conn, 'u32'), pe = lam ? W.put(lamEmat(model, first), 'u32') : model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
-      h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : 1, D.nn, D.ne, px, pc, pe, mats.length / 4, pm, model.kd === undefined ? KD : Number(model.kd));
+      var all = model.conn; if (model.mid) { all = new Uint32Array(20 * D.ne); for (var a = 0; a < D.ne; a++) { all.set(model.conn.subarray(8 * a, 8 * a + 8), 20 * a); all.set(model.mid.subarray(12 * a, 12 * a + 12), 20 * a + 8); } }
+      var px = W.put(model.X, 'f64'), pc = W.put(all, 'u32'), pe = lam ? W.put(lamEmat(model, first), 'u32') : model.emat ? W.put(model.emat, 'u32') : 0, pm = W.put(mats, 'f64');
+      h = W.x.m3s_new(model.kind === 'shell' ? 0 : model.kind === 'joined' ? 2 : model.mid ? 3 : 1, D.nn, D.ne, px, pc, pe, mats.length / 4, pm, model.kd === undefined ? KD : Number(model.kd));
     }
     if (lam) W.x.m3s_lam(h, first, lam.n, W.put(lam.sets, 'f64'));
+    var wm = wallMats(model); if (lam && model.mid) for (var wl = 0; wl < lam.n; wl++) wm.push(1);
+    if (wm.some(Number)) W.x.m3s_wall(h, wm.length, W.put(wm, 'u8'));
     W.done();
     var n = nLines(model);
     if (n) {   // a few hundred at a time, so that the stiffnesses of all of them are never held twice
-      var nx = 2 * D.nd, nq = nx * nx, ref = linkRef(model), most = Math.min(n, 256), nodes = new Uint32Array(2 * most), ks = new Float64Array(most * nq), ms = new Float64Array(most * nq), i, i0;
-      for (i0 = 0; i0 < n; i0 += most) {
-        var c = Math.min(most, n - i0), any = false;
-        for (i = 0; i < c; i++) {
-          var q = linePart(model, model.lines[i0 + i], ref, false, ROOM); nodes[2 * i] = q.a; nodes[2 * i + 1] = q.b; ks.set(q.K, i * nq);
-          if (q.M) { ms.set(q.M, i * nq); any = true; } else ms.fill(0, i * nq, (i + 1) * nq);
+      var ref = linkRef(model), sets = [], i;   // by the nodes a part joins: 2, and for a beam that sits on several 4 to 20
+      for (i = 0; i < n; i++) { var on = model.lines[i].on, jn = on ? on[0].length + on[1].length : 2; (sets[jn] = sets[jn] || []).push(i); }
+      sets.forEach(function (ids, per) {
+        var nx = per * D.nd, nq = nx * nx, most = Math.min(ids.length, 256), nodes = new Uint32Array(per * most), ks = new Float64Array(most * nq), ms = new Float64Array(most * nq), i0;
+        for (i0 = 0; i0 < ids.length; i0 += most) {
+          var c = Math.min(most, ids.length - i0), any = false;
+          for (i = 0; i < c; i++) {
+            var q = linePart(model, model.lines[ids[i0 + i]], ref, false, ROOM);
+            if (q.on) nodes.set(q.on[0].concat(q.on[1]), per * i); else { nodes[2 * i] = q.a; nodes[2 * i + 1] = q.b; }
+            ks.set(q.K, i * nq);
+            if (q.M) { ms.set(q.M, i * nq); any = true; } else ms.fill(0, i * nq, (i + 1) * nq);
+          }
+          W.x.m3s_ext(h, c, per, W.put(c < most ? nodes.subarray(0, per * c) : nodes, 'u32'), W.put(c < most ? ks.subarray(0, c * nq) : ks, 'f64'), any ? W.put(c < most ? ms.subarray(0, c * nq) : ms, 'f64') : 0); W.done();
         }
-        W.x.m3s_ext(h, c, 2, W.put(c < most ? nodes.subarray(0, 2 * c) : nodes, 'u32'), W.put(c < most ? ks.subarray(0, c * nq) : ks, 'f64'), any ? W.put(c < most ? ms.subarray(0, c * nq) : ms, 'f64') : 0); W.done();
-      }
+      });
     }
     var np = nPoints(model);
     if (np) {
@@ -307,6 +332,10 @@ var FEMS = (function () {
                 up (the direction the section's own "up" leans to; z when left out). Shell models only: a beam end turns with its node.
                 off [x, y, z] (optional): where the beam's axis runs, from its two nodes, held there by rigid arms. A stiffener on a plate has
                 its nodes on the plate and its axis at its centroid, half the plate's thickness plus yc out along its web.
+                on [[...], [...]] (solids of thin walls): the nodes that each end sits on, a and b being the first of each. Nodes of bricks do
+                not turn, so an end sits on the two nodes that lie across the wall from each other, and where plates meet on all
+                those of the corner they share: it runs through the middle of them and moves and turns as they do (see `seat`).
+                whole (true): for ends on three nodes or more, that take every turn from them, as at the end of a strut.
        'rod'    A, E, rho: pull and push along its line, nothing else.
        'spring' k (N/m) along its line; when both ends sit in one place, k in every direction.
        'link'   holds its two ends as one rigid piece. k (N/m) says how stiff; left out, it is LINK times the stiffest part it meets.
@@ -330,28 +359,113 @@ var FEMS = (function () {
       r = Math.max(r, Number(sm.E) * Math.hypot(X[3 * sb] - X[3 * sa], X[3 * sb + 1] - X[3 * sa + 1], X[3 * sb + 2] - X[3 * sa + 2]));
     }
     for (i = 0; i < nLines(model); i++) {
-      var l = model.lines[i], L = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]);
+      var l = model.lines[i], dv = lineVec(X, l), L = Math.hypot(dv[0], dv[1], dv[2]);
       if (l.kind === 'spring') r = Math.max(r, Number(l.k));
       else if (l.kind === 'beam' && L > 0) r = Math.max(r, Number(l.E) * l.sec.A / L);
       else if (l.kind === 'rod' && L > 0) r = Math.max(r, Number(l.E) * Number(l.A) / L);
     }
     return r > 0 ? r : 1;
   }
+  function mid(X, on) { var x = 0, y = 0, z = 0, m = on.length, k; for (k = 0; k < m; k++) { var q = 3 * on[k]; x += X[q] / m; y += X[q + 1] / m; z += X[q + 2] / m; } return [x, y, z]; }
+  /* From end a to end b of a line part; an end on several nodes is the middle of them. */
+  function lineVec(X, l) {
+    if (l.on === undefined) return [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]];
+    var a = mid(X, l.on[0]), b = mid(X, l.on[1]); return [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  }
+  /* The seat of a beam end on nodes that move and do not turn. With r_i the place of node i from the middle of them, the end moves by the mean
+     u = sum u_i / m and turns by the one turn that fits their movements best, theta = inv(J) sum r_i x u_i, J = sum (r_i . r_i) I - r_i r_i'.
+     Forces go the other way by the same table, so a force and a moment on the end reach the nodes whole.
+     Two nodes p and q across a wall, d = X_q - X_p, n = d / |d|: theta = n x (u_q - u_p) / |d|, two turns, about the lines in the wall. The third,
+     about n, they cannot give; n is then set. `beamTie` finds it. Gives { T: six rows (u, theta) over the 3 m movements, n }. */
+  function seat(X, on) {
+    var m = on.length, w = 3 * m, G = new Float64Array(6 * w), n = [0, 0, 0], two = seatInto(X, on, G, 0, w, n), T = [];
+    for (var i = 0; i < 6; i++) T.push(G.subarray(i * w, i * w + w));
+    return { T: T, n: two ? n : null };
+  }
+  /* The six rows of a seat into the table G of rows of w numbers, from place o on (which must hold zeros); n takes the normal. True on two nodes. */
+  var SR = new Float64Array(30);
+  function seatInto(X, on, G, o, w, n) {
+    var m = on.length, cx = 0, cy = 0, cz = 0, r = SR, k, q, a00 = 0, a01 = 0, a02 = 0, a11 = 0, a12 = 0, a22 = 0, f = 1 / m;
+    for (k = 0; k < m; k++) { q = 3 * on[k]; cx += X[q] * f; cy += X[q + 1] * f; cz += X[q + 2] * f; }
+    for (k = 0; k < m; k++) { q = 3 * on[k]; r[3 * k] = X[q] - cx; r[3 * k + 1] = X[q + 1] - cy; r[3 * k + 2] = X[q + 2] - cz; }
+    if (m === 2) {   // r x u has no part along n, so J is one number here
+      var dx = r[3] - r[0], dy = r[4] - r[1], dz = r[5] - r[2], t = sqrt(dx * dx + dy * dy + dz * dz); n[0] = dx / t; n[1] = dy / t; n[2] = dz / t; a00 = a11 = a22 = 2 / (t * t);
+    } else {
+      var xx = 0, yy = 0, zz = 0, xy = 0, yz = 0, zx = 0;
+      for (k = 0; k < w && k < 3 * m; k += 3) { var x = r[k], y = r[k + 1], z = r[k + 2]; xx += x * x; yy += y * y; zz += z * z; xy += x * y; yz += y * z; zx += z * x; }
+      var j0 = yy + zz, j1 = zz + xx, j2 = xx + yy, c0 = j1 * j2 - yz * yz, c1 = xy * j2 + yz * zx, c2 = xy * yz + j1 * zx, det = j0 * c0 - xy * c1 - zx * c2;   // J = [j0 -xy -zx; -xy j1 -yz; -zx -yz j2]
+      a00 = c0 / det; a01 = c1 / det; a02 = c2 / det; a11 = (j0 * j2 - zx * zx) / det; a12 = (j0 * yz + xy * zx) / det; a22 = (j0 * j1 - xy * xy) / det;
+    }
+    for (k = 0; k < m; k++) {
+      var rx = r[3 * k], ry = r[3 * k + 1], rz = r[3 * k + 2], c = o + 3 * k, u = c + 3 * w;
+      G[c] = f; G[c + w + 1] = f; G[c + 2 * w + 2] = f;
+      // r x e_x = (0, rz, -ry), r x e_y = (-rz, 0, rx), r x e_z = (ry, -rx, 0)
+      G[u] = a01 * rz - a02 * ry; G[u + 1] = a02 * rx - a00 * rz; G[u + 2] = a00 * ry - a01 * rx; u += w;
+      G[u] = a11 * rz - a12 * ry; G[u + 1] = a12 * rx - a01 * rz; G[u + 2] = a01 * ry - a11 * rx; u += w;
+      G[u] = a12 * rz - a22 * ry; G[u + 1] = a22 * rx - a02 * rz; G[u + 2] = a02 * ry - a12 * rx;
+    }
+    return m === 2;
+  }
+  /* A beam whose ends sit on several nodes: G (twelve rows of w) gives the movements and turns of both ends from the movements of the nodes of a, then of b.
+     The turn of an end about the normal n of the plate the beam stands on is not taken from the nodes: two of them cannot give it, and the
+     four of a corner would clamp the beam sideways. It comes from the line that the beam's axis runs on. With o the way from the seats to the axis,
+     v = u_b + theta_b x o - u_a - theta_a x o, e the beam's direction and L its length,
+         n . theta = n . (e x v) / L + (e . n) (e . theta),   theta = the turn of the seat + phi t   at both ends,
+     where t is the line that the seat's turn lacks: the one through its two nodes, or n itself, taken out of the turn of a seat on more. These are two
+     equations for the two phi. It is right for any turn of the whole. The beam then does not resist being
+     bent in the plane of its plate, which is far stiffer that way than the beam; its pull, its bending out of that plane and its twist are
+     all there. (With phi left free, the ends of a beam that runs beside the edge of its plate, as a face plate does, would turn away and the beam
+     would lose most of its pull.) */
+  function beamTie(X, l, ax, L, G) {
+    var ma = 3 * l.on[0].length, w = ma + 3 * l.on[1].length, n = [[0, 0, 0], [0, 0, 0]], t = [[0, 0, 0], [0, 0, 0]], ex = ax[0], ey = ax[1], ez = ax[2], o = l.off || AT0, up = l.up || UPZ, e, j, k; G.fill(0);
+    if (l.whole) { seatInto(X, l.on[0], G, 0, w, n[0]); seatInto(X, l.on[1], G, 6 * w + ma, w, n[1]); return w; }   // ends on three nodes or more that take every turn from them
+    for (e = 0; e < 2; e++) {   // n: the normal of the plate the beam's web stands on, t: the line about which the seat gives no turn, or gives one that is not wanted
+      var two = seatInto(X, l.on[e], G, e ? 6 * w + ma : 0, w, t[e]), d = up[0] * ex + up[1] * ey + up[2] * ez, h = 0; for (k = 0; k < 3; k++) { n[e][k] = up[k] - d * ax[k]; h += n[e][k] * n[e][k]; } h = sqrt(h); for (k = 0; k < 3; k++) n[e][k] /= h;
+      if (!two || !(h > 0.1)) for (k = 0; k < 3; k++) { if (h > 0.1) t[e][k] = n[e][k]; else n[e][k] = t[e][k]; } else if (abs(dot(n[e], t[e])) < 0.5) for (k = 0; k < 3; k++) n[e][k] = t[e][k];
+      if (!two) for (j = 0; j < w; j++) { var g = (e ? 9 : 3) * w + j, s = G[g] * t[e][0] + G[g + w] * t[e][1] + G[g + 2 * w] * t[e][2]; G[g] -= s * t[e][0]; G[g + w] -= s * t[e][1]; G[g + 2 * w] -= s * t[e][2]; }
+    }
+    var na = n[0], nb = n[1], da = t[0], db = t[1], ea = dot(ax, na), eb = dot(ax, nb), ca = cross(na, ax), cb = cross(nb, ax), ta = cross(da, o), tb = cross(db, o), A = 3 * w, C = 9 * w; for (k = 0; k < 3; k++) { ca[k] /= L; cb[k] /= L; }   // n . (e x v) / L = (n x e) . v / L
+    var m00 = dot(na, da) - ea * dot(ax, da) + dot(ca, ta), m01 = -dot(ca, tb), m10 = dot(cb, ta), m11 = dot(nb, db) - eb * dot(ax, db) - dot(cb, tb), det = m00 * m11 - m01 * m10;
+    for (j = 0; j < w; j++) {
+      var a0 = G[A + j], a1 = G[A + w + j], a2 = G[A + 2 * w + j], b0 = G[C + j], b1 = G[C + w + j], b2 = G[C + 2 * w + j];
+      var t0 = b0 - a0, t1 = b1 - a1, t2 = b2 - a2, v0 = G[6 * w + j] - G[j] + t1 * o[2] - t2 * o[1], v1 = G[7 * w + j] - G[w + j] + t2 * o[0] - t0 * o[2], v2 = G[8 * w + j] - G[2 * w + j] + t0 * o[1] - t1 * o[0];
+      var r0 = ca[0] * v0 + ca[1] * v1 + ca[2] * v2 + ea * (ex * a0 + ey * a1 + ez * a2) - na[0] * a0 - na[1] * a1 - na[2] * a2, r1 = cb[0] * v0 + cb[1] * v1 + cb[2] * v2 + eb * (ex * b0 + ey * b1 + ez * b2) - nb[0] * b0 - nb[1] * b1 - nb[2] * b2;
+      var pa = (m11 * r0 - m01 * r1) / det, pb = (m00 * r1 - m10 * r0) / det;
+      G[A + j] = a0 + pa * da[0]; G[A + w + j] = a1 + pa * da[1]; G[A + 2 * w + j] = a2 + pa * da[2]; G[C + j] = b0 + pb * db[0]; G[C + w + j] = b1 + pb * db[1]; G[C + 2 * w + j] = b2 + pb * db[2];
+    }
+    return w;
+  }
+  /* o = A B and o = G' M G for a 12 x 12 A or M and a B or G of twelve rows of w */
+  function mulG(A, B, w, o) { o.fill(0); for (var i = 0; i < 12; i++) for (var k = 0; k < 12; k++) { var v = A[12 * i + k], a = w * i, b = w * k; if (v !== 0) for (var j = 0; j < w; j++) o[a + j] += v * B[b + j]; } return o; }
+  var MG = {};
+  function turnG(G, M, w, o) { var T = mulG(M, G, w, MG[w] || (MG[w] = new Float64Array(12 * w))); o.fill(0); for (var k = 0; k < 12; k++) for (var i = 0; i < w; i++) { var v = G[w * k + i], a = w * i, b = w * k; if (v !== 0) for (var j = 0; j < w; j++) o[a + j] += v * T[b + j]; } return o; }
+  /* The nodes that the two ends of a beam sit on: two or four each, all different. */
+  function onFine(on, nn) {
+    return Array.isArray(on) && on.length === 2 && on.every(function (l) { return Array.isArray(l) && l.length >= 2 && l.length <= 10 && l.every(function (n, i) { return n >= 0 && n < nn && n % 1 === 0 && l.indexOf(n) === i; }); });
+  }
   /* What is wrong with a line part, in a few words, or null when it can be used. */
   function lineFault(model, l) {
     var D = dims(model), X = model.X;
     if (!l || !(l.a >= 0 && l.a < D.nn && l.b >= 0 && l.b < D.nn) || l.a % 1 || l.b % 1 || l.a === l.b) return 'its two ends must be two nodes of the model';
-    var L = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]);
+    if (l.on !== undefined) {
+      if (l.kind !== 'beam' || D.nd !== 3) return 'only a beam on a solid can sit on several nodes';
+      if (!onFine(l.on, D.nn) || l.on[0][0] !== l.a || l.on[1][0] !== l.b) return 'each of its ends must sit on two to ten nodes of the model';
+    }
+    var dv = lineVec(X, l), L = Math.hypot(dv[0], dv[1], dv[2]);
+    if (l.on !== undefined && L > 0) for (var e = 0; e < 2; e++) if (l.on[e].length === 2 && !l.whole) {
+      var p2 = 3 * l.on[e][0], q2 = 3 * l.on[e][1], n0 = X[q2] - X[p2], n1 = X[q2 + 1] - X[p2 + 1], n2 = X[q2 + 2] - X[p2 + 2];
+      if (!(abs(n0 * dv[0] + n1 * dv[1] + n2 * dv[2]) < 0.9 * L * Math.hypot(n0, n1, n2))) return 'a beam on a thin wall runs along it, not out of it';
+    }
     if (l.off !== undefined && l.kind !== 'beam') return 'only a beam can be set off its nodes';
     if (l.kind === 'spring') return l.k > 0 && isFinite(l.k) ? null : 'a spring needs a stiffness above zero';
     if (!(L > 0)) return 'its two ends sit in one place';
     if (l.kind === 'rod') return l.E > 0 && l.A > 0 && isFinite(l.E * l.A) ? null : 'a rod needs a material and an area';
     if (l.kind !== 'beam' && l.kind !== 'link') return 'it is not a beam, a rod, a spring or a link';
-    if (D.nd !== 6) return 'a beam or a stiff link needs nodes that can turn: on a solid, use a rod or a spring';
+    if (D.nd !== 6 && l.on === undefined) return 'a beam or a stiff link needs nodes that can turn: on a solid, use a rod or a spring, or a beam that sits on several nodes';
     if (l.off !== undefined) {
       if (!(l.off && l.off.length === 3 && isFinite(l.off[0] + l.off[1] + l.off[2]))) return 'the offset of a beam is three numbers';
       /* a stiffener stands on its plate: its axis is out along its web, which is its own up (local z) */
-      var sk = l.sec && l.sec.kind, Rz = beams().rotOf([(X[3 * l.b] - X[3 * l.a]) / L, (X[3 * l.b + 1] - X[3 * l.a + 1]) / L, (X[3 * l.b + 2] - X[3 * l.a + 2]) / L], l.up || [0, 0, 1]);
+      var sk = l.sec && l.sec.kind, Rz = beams().rotOf([dv[0] / L, dv[1] / L, dv[2] / L], l.up || [0, 0, 1]);
       if ((sk === 'T' || sk === 'flat') && !(l.off[0] * Rz[6] + l.off[1] * Rz[7] + l.off[2] * Rz[8] > 0)) return 'a stiffener is set off along its web, the way its up points';
     }
     if (l.kind === 'link') return l.k === undefined || (l.k > 0 && isFinite(l.k)) ? null : 'a link needs a stiffness above zero';
@@ -364,12 +478,13 @@ var FEMS = (function () {
      ref: what linkRef gives for this model, when the caller has it already. use: arrays to work in (ROOM), for a caller that is done with
      K, M, B and kl before it asks for the next part; without it each part has its own. noK: leave K out, for a caller that reads only
      B and kl (R is always the part's own). */
-  var ROOM = { K: new Float64Array(144), M: new Float64Array(144), B: new Float64Array(144), kl: new Float64Array(144), ml: new Float64Array(144) }, NONE = {}, AT0 = [0, 0, 0], UPZ = [0, 0, 1];
+  var ROOM = { K: new Float64Array(144), M: new Float64Array(144), B: new Float64Array(144), kl: new Float64Array(144), ml: new Float64Array(144) }, ROOMS = {}, NONE = {}, AT0 = [0, 0, 0], UPZ = [0, 0, 1];
+  function roomG(w) { return { G: new Float64Array(12 * w), B: new Float64Array(12 * w), K: new Float64Array(w * w), M: new Float64Array(w * w) }; }
   function linePart(model, l, ref, noMass, use, noK) {
     var why = lineFault(model, l); if (why) throw new Error('line part: ' + why);
     var D = dims(model), nd = D.nd, nx = 2 * nd, X = model.X, beam = l.kind === 'beam' || l.kind === 'link', K = beam ? null : new Float64Array(nx * nx), i, j;
     use = use || NONE;
-    var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]);
+    var d = lineVec(X, l), L = Math.hypot(d[0], d[1], d[2]);
     var ax = L > 0 ? [d[0] / L, d[1] / L, d[2] / L] : null, out = { kind: l.kind, a: l.a, b: l.b, L: L, ax: ax, K: K };
     if (l.kind === 'rod' || l.kind === 'spring') {
       var k = l.kind === 'rod' ? Number(l.E) * Number(l.A) / L : Number(l.k);
@@ -391,7 +506,12 @@ var FEMS = (function () {
       if (l.rho > 0 && !noMass) out.M = B3.btab(out.B, B3.mLocal(L, Number(l.rho), l.sec, kb.py, kb.pz, use.ml), use.M);
     } else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }, use.kl).k; out.k = kk; }
     out.kl = kl;
-    if (!noK) out.K = B3.btab(out.B, kl, use.K);
+    if (!noK || l.on !== undefined) out.K = B3.btab(out.B, kl, use.K);
+    if (l.on !== undefined) {   // the same beam over the movements of the nodes its ends sit on
+      var wd = 3 * (l.on[0].length + l.on[1].length), wide = use.K ? ROOMS[wd] || (ROOMS[wd] = roomG(wd)) : roomG(wd);
+      out.on = l.on; out.G = wide.G; out.w = beamTie(X, l, ax, L, wide.G);
+      out.B = mulG(out.B, wide.G, wd, wide.B); out.K = turnG(wide.G, out.K, wd, wide.K); if (out.M) out.M = turnG(wide.G, out.M, wd, wide.M);
+    }
     return out;
   }
   /* What every line part carries for nodal values U. N is the pull along the part (push when negative), ext how much longer it got
@@ -409,8 +529,10 @@ var FEMS = (function () {
         continue;
       }
       var ue = new Float64Array(12), ul = new Float64Array(12), f = new Float64Array(12);
-      for (i = 0; i < 6; i++) { ue[i] = U[6 * q.a + i]; ue[6 + i] = U[6 * q.b + i]; }
-      for (i = 0; i < 12; i++) { s = 0; for (j = 0; j < 12; j++) s += q.B[i * 12 + j] * ue[j]; ul[i] = s; }
+      var wd = q.on ? q.w : 12;
+      if (q.on) { ue = []; q.on[0].concat(q.on[1]).forEach(function (n) { ue.push(U[3 * n], U[3 * n + 1], U[3 * n + 2]); }); }
+      else for (i = 0; i < 6; i++) { ue[i] = U[6 * q.a + i]; ue[6 + i] = U[6 * q.b + i]; }
+      for (i = 0; i < 12; i++) { s = 0; for (j = 0; j < wd; j++) s += q.B[i * wd + j] * ue[j]; ul[i] = s; }
       for (i = 0; i < 12; i++) { s = 0; for (j = 0; j < 12; j++) s += q.kl[i * 12 + j] * ul[j]; f[i] = s; }
       out.push({ kind: q.kind, L: q.L, N: f[6], ext: ul[6] - ul[0], f: f, R: q.R });
     }
@@ -519,6 +641,7 @@ var FEMS = (function () {
      Gives { nv, V (the points, 3 each), node (the node each point rides on), quad (4 points each, anticlockwise from outside),
      ql (the line part of each face, or -1 - point number), kind (0 beam or rod, 1 link, 2 spring, 3 mass, 4 leg, per face),
      end (0 or 1: which end of its part a point sits on), wy, wz (where on the section's wall a beam's point sits) }.
+     rig, rigs: for a point of a beam that sits on several nodes the number of its end in `rigs`, a list of those nodes; -1 for any other point.
      thin: the half width of sticks, legs and blocks, in metres (they have no size of their own).
      A beam may say how its body is drawn past its two nodes, where it runs on into another part: draw { a, b } lengthens it by so many
      metres beyond each end, and { va, vb } shorten that by so much for each metre a point sits off the middle of the section, which
@@ -529,10 +652,10 @@ var FEMS = (function () {
      the inside of the bend, and the body runs on to the nearest. The body is only lengthened, never cut short. These change the
      picture only. */
   function partSkin(model, thin) {
-    var X = model.X, nd = dims(model).nd, V = [], node = [], end = [], wy = [], wz = [], quad = [], ql = [], kind = [], NS = 12, i, k;
-    function pt(n, off, e, y, z) { V.push(X[3 * n] + off[0], X[3 * n + 1] + off[1], X[3 * n + 2] + off[2]); node.push(n); end.push(e); wy.push(y || 0); wz.push(z || 0); return node.length - 1; }
+    var X = model.X, nd = dims(model).nd, V = [], node = [], rig = [], rigs = [], end = [], wy = [], wz = [], quad = [], ql = [], kind = [], NS = 12, i, k;
+    function pt(n, off, e, y, z, g) { var c = g === undefined ? [X[3 * n], X[3 * n + 1], X[3 * n + 2]] : rigs[g].c; V.push(c[0] + off[0], c[1] + off[1], c[2] + off[2]); rig.push(g === undefined ? -1 : g); node.push(n); end.push(e); wy.push(y || 0); wz.push(z || 0); return node.length - 1; }
     function tubeOf(l, i, ring, kd, open) {   // ring: [[y, z], ...] round the section, anticlockwise seen from end b; open: a strip, not closed
-      var d = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], L = Math.hypot(d[0], d[1], d[2]); if (!(L > 0)) return;
+      var d = lineVec(X, l), L = Math.hypot(d[0], d[1], d[2]); if (!(L > 0)) return;
       var R = beams().rotOf([d[0] / L, d[1] / L, d[2] / L], l.up || [0, 0, 1]), A = [], Bv = [], q, dr = l.draw, o = l.kind === 'beam' && l.off ? l.off : [0, 0, 0];
       var mit = function (m, s, w) {   // how far a point at w off the node runs on to the plane m through it (s: 1 at end a, -1 at end b)
         var c = s * (m[0] * d[0] + m[1] * d[1] + m[2] * d[2]) / L; return c > 0.2 ? (m[0] * w[0] + m[1] * w[1] + m[2] * w[2]) / c : NaN;
@@ -541,10 +664,11 @@ var FEMS = (function () {
         for (var j = 0; j < ms.length; j++) { var q = mit(ms[j], s, w); if (q === q) e = e === e ? (near ? Math.min(e, q) : Math.max(e, q)) : q; }
         return e > 0 ? Math.min(e, 1) : 0;
       };
+      var ga, gb; if (l.on) { ga = rigs.push({ on: l.on[0], c: mid(X, l.on[0]) }) - 1; gb = rigs.push({ on: l.on[1], c: mid(X, l.on[1]) }) - 1; }
       for (q = 0; q < ring.length; q++) {
         var y = ring[q][0], z = ring[q][1], off = [o[0] + R[3] * y + R[6] * z, o[1] + R[4] * y + R[7] * z, o[2] + R[5] * y + R[8] * z];
         var ea = dr ? (Number(dr.a) || 0) - (Number(dr.va) || 0) * Math.abs(y) + (dr.ma ? runOn(dr.ma, 1, off) : 0) + (dr.na ? runOn(dr.na, 1, off, true) : 0) : 0, eb = dr ? (Number(dr.b) || 0) - (Number(dr.vb) || 0) * Math.abs(y) + (dr.mb ? runOn(dr.mb, -1, off) : 0) + (dr.nb ? runOn(dr.nb, -1, off, true) : 0) : 0;
-        A.push(pt(l.a, [off[0] - ea * d[0] / L, off[1] - ea * d[1] / L, off[2] - ea * d[2] / L], 0, y, z)); Bv.push(pt(l.b, [off[0] + eb * d[0] / L, off[1] + eb * d[1] / L, off[2] + eb * d[2] / L], 1, y, z));
+        A.push(pt(l.a, [off[0] - ea * d[0] / L, off[1] - ea * d[1] / L, off[2] - ea * d[2] / L], 0, y, z, ga)); Bv.push(pt(l.b, [off[0] + eb * d[0] / L, off[1] + eb * d[1] / L, off[2] + eb * d[2] / L], 1, y, z, gb));
       }
       for (q = 0; q < (open ? ring.length - 1 : ring.length); q++) { var r = (q + 1) % ring.length; quad.push(A[q], A[r], Bv[r], Bv[q]); ql.push(i); kind.push(kd); }
     }
@@ -588,7 +712,7 @@ var FEMS = (function () {
         for (k = 0; k < 4; k++) { var a = c4[k], b = c4[(k + 1) % 4], ek = a < b ? a + '_' + b : b + '_' + a; if (!es.has(ek)) { es.add(ek); edge.push(a, b); } }
       });
     }
-    return { nv: node.length, V: new Float32Array(V), node: new Int32Array(node), end: new Uint8Array(end), wy: new Float32Array(wy), wz: new Float32Array(wz),
+    return { nv: node.length, V: new Float32Array(V), node: new Int32Array(node), rig: new Int32Array(rig), rigs: rigs, end: new Uint8Array(end), wy: new Float32Array(wy), wz: new Float32Array(wz),
       quad: new Int32Array(quad), ql: new Int32Array(ql), kind: new Uint8Array(kind), edge: new Int32Array(edge) };
   }
   /* The stresses of the bricks beside the shells, smoothed from their centres to their nodes: six a node (xx yy zz xy yz zx, Pa),
@@ -629,9 +753,14 @@ var FEMS = (function () {
      U may hold nd values per node (a result) or be a mode shape in the same layout. */
   function skinMotion(model, sk, U) {
     var nd = dims(model).nd, X = model.X, D = new Float32Array(3 * sk.nv);
+    var ends = sk.rigs.map(function (g) { var T = g.T || (g.T = seat(X, g.on).T); return T.map(function (row) { var s = 0; g.on.forEach(function (n, k) { s += row[3 * k] * U[nd * n] + row[3 * k + 1] * U[nd * n + 1] + row[3 * k + 2] * U[nd * n + 2]; }); return s; }); });
     for (var v = 0; v < sk.nv; v++) {
       var n = sk.node[v], o = nd * n, ux = U[o], uy = U[o + 1], uz = U[o + 2];
-      if (nd === 6) { var rx = sk.V[3 * v] - X[3 * n], ry = sk.V[3 * v + 1] - X[3 * n + 1], rz = sk.V[3 * v + 2] - X[3 * n + 2], a = U[o + 3], b = U[o + 4], c = U[o + 5]; ux += b * rz - c * ry; uy += c * rx - a * rz; uz += a * ry - b * rx; }
+      if (sk.rig[v] >= 0) {
+        var g = ends[sk.rig[v]], c = sk.rigs[sk.rig[v]].c, px = sk.V[3 * v] - c[0], py = sk.V[3 * v + 1] - c[1], pz = sk.V[3 * v + 2] - c[2];
+        ux = g[0] + g[4] * pz - g[5] * py; uy = g[1] + g[5] * px - g[3] * pz; uz = g[2] + g[3] * py - g[4] * px;
+      }
+      else if (nd === 6) { var rx = sk.V[3 * v] - X[3 * n], ry = sk.V[3 * v + 1] - X[3 * n + 1], rz = sk.V[3 * v + 2] - X[3 * n + 2], a = U[o + 3], b = U[o + 4], c = U[o + 5]; ux += b * rz - c * ry; uy += c * rx - a * rz; uz += a * ry - b * rx; }
       D[3 * v] = ux; D[3 * v + 1] = uy; D[3 * v + 2] = uz;
     }
     return D;
@@ -781,6 +910,12 @@ var FEMS = (function () {
   /* Load on brick faces. faces: [[element, face], ...]. kind 'p': pressure p (Pa, or a function of x, y, z) pushing into the solid; kind 't': a force per unit area [tx, ty, tz]. Returns the area. */
   function solidFace(model, faces, kind, val, F) {
     var area = 0, nd = dims(model).nd;
+    if (model.mid) {   // cells of all kinds: the core shares the load out over corners and middles
+      var hm = handle(model), ef = new Uint32Array(2 * faces.length); faces.forEach(function (q, i) { ef[2 * i] = q[0]; ef[2 * i + 1] = q[1]; });
+      var pv0 = kind === 'p', fn = typeof val === 'function', one = function (list, v) { W.x.m3s_press(hm, list.length / 2, W.put(list, 'u32'), pv0 ? 0 : 1, pv0 ? v : v[0], pv0 ? 0 : v[1], pv0 ? 0 : v[2]); W.done(); var f = W.view(0), i; for (i = 0; i < f.length; i++) if (f[i]) F[i] += f[i]; area += W.view(1)[0]; };
+      if (!fn) one(ef, val); else faces.forEach(function (q) { var n = [], p = [0, 0, 0]; for (var k = 0; k < 4; k++) { var c = model.conn[8 * q[0] + FACE[q[1]][k]]; if (n.indexOf(c) < 0) n.push(c); } n.forEach(function (c) { for (var k = 0; k < 3; k++) p[k] += model.X[3 * c + k] / n.length; }); one([q[0], q[1]], val(p[0], p[1], p[2])); });   // a pressure that varies is taken at the middle of each face
+      return area;
+    }
     for (var q = 0; q < faces.length; q++) {
       var e = faces[q][0], fc = FACE[faces[q][1]], n = [], P = [], g, i, k;
       for (i = 0; i < 4; i++) { n.push(model.conn[e * 8 + fc[i]]); P.push([model.X[3 * n[i]], model.X[3 * n[i] + 1], model.X[3 * n[i] + 2]]); }
@@ -816,9 +951,15 @@ var FEMS = (function () {
     for (var e = 0; e < nLines(model); e++) {
       var l = model.lines[e], A = l.kind === 'beam' ? l.sec.A : l.kind === 'rod' ? Number(l.A) : 0, rho = Number(l.rho) || 0;
       if (!(A * rho > 0) || lineFault(model, l)) continue;
-      var X = model.X, dl = [X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]], Ll = Math.hypot(dl[0], dl[1], dl[2]);
+      var X = model.X, dl = lineVec(X, l), Ll = Math.hypot(dl[0], dl[1], dl[2]);
       var q = { L: Ll, ax: [dl[0] / Ll, dl[1] / Ll, dl[2] / Ll] }, w = [rho * A * g[0], rho * A * g[1], rho * A * g[2]], d;
       mass += rho * A * q.L;
+      if (l.on !== undefined) {   // the same forces and moments on its two ends, handed to the nodes they sit on
+        var tq = linePart(model, l, 1, true, ROOM), fe = new Float64Array(12), mq = cross(q.ax, w), mz = l.off ? cross(l.off, w) : [0, 0, 0];
+        for (d = 0; d < 3; d++) { fe[d] = fe[6 + d] = w[d] * q.L / 2; fe[3 + d] = mz[d] * q.L / 2 + mq[d] * q.L * q.L / 12; fe[9 + d] = mz[d] * q.L / 2 - mq[d] * q.L * q.L / 12; }
+        l.on[0].concat(l.on[1]).forEach(function (n, h) { for (var c = 0; c < 3; c++) for (var b = 0; b < 12; b++) F[nd * n + c] += tq.G[tq.w * b + 3 * h + c] * fe[b]; });
+        continue;
+      }
       for (d = 0; d < 3; d++) { F[nd * l.a + d] += w[d] * q.L / 2; F[nd * l.b + d] += w[d] * q.L / 2; }
       if (l.kind === 'beam') { var m = cross(q.ax, w); for (d = 0; d < 3; d++) { F[6 * l.a + 3 + d] += m[d] * q.L * q.L / 12; F[6 * l.b + 3 + d] -= m[d] * q.L * q.L / 12; } }
       if (l.kind === 'beam' && l.off) { var mo = cross(l.off, w); for (d = 0; d < 3; d++) { F[6 * l.a + 3 + d] += mo[d] * q.L / 2; F[6 * l.b + 3 + d] += mo[d] * q.L / 2; } }   // its weight hangs on the arms
@@ -833,7 +974,19 @@ var FEMS = (function () {
   }
   /* ---------- values at element centres ---------- */
   /* Shell: six numbers per element (Nx, Ny, Nxy, Mx, My, Mxy in the element's axes). Brick: the six stresses in global axes. */
-  function centres(model, U) { var h = handle(model), p = W.put(U, 'f64'); W.x.m3s_centres(h, p); W.done(); checked(h); return W.out(0); }
+  /* With cells of thin walls among the materials the stresses on the faces of every element (`faces`, twelve each) follow behind these. */
+  function centres(model, U) {
+    var h = handle(model), p = W.put(U, 'f64');
+    if (model.mid) {   // cells of all kinds: behind the centres of the cells the stresses at the nodes, six each, evened out over the cells round them
+      W.x.m3s_stress(h, p); W.done(); checked(h); var sn = W.out(0), sc = W.out(1), sw = wallMats(model).some(Number) ? faces(model, U) : [], so = new Float64Array(sc.length + sn.length + sw.length), si; for (si = 0; si < sn.length; si++) if (sn[si] !== sn[si]) sn[si] = 0; so.set(sc); so.set(sn, sc.length); so.set(sw, sc.length + sn.length); return so;   // and behind those the two faces of the cells of thin walls
+    }
+    W.x.m3s_centres(h, p); W.done(); checked(h); var c = W.out(0);
+    if (!wallMats(model).some(Number)) return c;
+    var f = faces(model, U), o = new Float64Array(c.length + f.length); o.set(c); o.set(f, c.length); return o;
+  }
+  /* The stresses on the two faces of the bricks of thin walls: twelve numbers an element, xx yy zz xy yz zx on the face of its nodes 0 to 3, then
+     on that of 4 to 7; zeros for other elements. */
+  function faces(model, U) { var h = handle(model), p = W.put(U, 'f64'); W.x.m3s_faces(h, p); W.done(); checked(h); return W.out(0); }
   function vonMises3(s) { return sqrt(0.5 * ((s[0] - s[1]) * (s[0] - s[1]) + (s[1] - s[2]) * (s[1] - s[2]) + (s[2] - s[0]) * (s[2] - s[0])) + 3 * (s[3] * s[3] + s[4] * s[4] + s[5] * s[5])); }
   function vonMises2(sx, sy, txy) { return sqrt(sx * sx - sx * sy + sy * sy + 3 * txy * txy); }
 
@@ -884,10 +1037,10 @@ var FEMS = (function () {
     return modesEnd(st, !!(opt && opt.single));
   }
 
-  return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
+  return { SIDES: SIDES, seat: seat, cellKind: cellKind, faceNodes: faceNodes, KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
     shellAreas: shellAreas,
-    dims: dims, lamEmat: lamEmat, layerStress: layerStress, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, addNodes: addNodes, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, lamEmat: lamEmat, layerStress: layerStress, signature: signature, LINK: LINK, linePart: linePart, lineVec: lineVec, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, addNodes: addNodes, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
-    centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
+    centres: centres, faces: faces, wallMats: wallMats, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMS;

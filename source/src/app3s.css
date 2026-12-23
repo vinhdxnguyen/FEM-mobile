@@ -42,9 +42,11 @@
 #partsS .seg button{padding:0 10px;font-size:14px}
 #partsS .part b{font-weight:600}
 /* the materials of an example whose parts have materials of their own: a part folds, and each material has its boxes in one row */
-#matS .mpart{border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:0 12px}
-#matS .mpart summary{font-weight:600;padding:12px 0;cursor:pointer}
-#matS .mpart .note{font-size:13px;color:var(--muted);margin:0 0 8px}
+#meshS .mpart,#matS .mpart{border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:0 12px}
+#meshS .mpart summary,#matS .mpart summary{font-weight:600;padding:12px 0;cursor:pointer}
+#meshS .note:not(.warn),#matS .mpart .note{font-size:13px;color:var(--muted);margin:0 0 8px}
+
+#meshS .btn.wide{margin:2px 0 8px}
 #matS .mat{margin:0 0 14px}
 #matS .mat b{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
 #matS .boxes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}

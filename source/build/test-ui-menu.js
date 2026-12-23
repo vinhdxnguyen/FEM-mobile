@@ -40,9 +40,9 @@ async function until(f, n) { for (let i = 0; i < (n || 800); i++) { if (f()) ret
   ok(heads() === 'Beams|Plates, shells and solids (3D)|Machine learning (ML/DL)', 'three sections of examples, the last for machine learning', heads());
   ok(sel('#menuEx > *').every((e) => e.tagName === 'H3' || e.classList.contains('btnrow')) && sel('#menuEx > *').length === 6 && sel('#menuEx p, #menuEx ol, #menuEx ul, #menuEx label, #menuEx input').length === 0, 'it holds the lists of examples and no text', sel('#menuEx > *').map((e) => e.tagName).join());
   ok(row(0).join('|') === t.doc.getElementById('b3Ex').textContent + '|Cantilever|Portal frame|Ring|Pile in waves', 'Beams has the floater of beams and the four sketches', row(0).join('|'));
-  ok(row(1).length === 14 && row(1).indexOf('ML Plate') < 0 && row(1).indexOf('Square plate') >= 0, 'Plates, shells and solids has its fourteen, without ML Plate', row(1).join('|'));
+  ok(row(1).length === 16 && row(1).indexOf('ML Plate') < 0 && row(1).indexOf('Square plate') >= 0, 'Plates, shells and solids has its sixteen, without ML Plate', row(1).join('|'));
   ok(row(2).join('|') === 'ML Plate' && sel('#menuEx > .btnrow')[2].querySelector('button').getAttribute('data-exo') === 'mlplate', 'Machine learning has ML Plate', row(2).join('|'));
-  ok(sel('#menu [data-ex], #menu #b3Ex, #menu [data-exo]').length === 20 && sel('#menuEx [data-ex], #menuEx #b3Ex, #menuEx [data-exo]').length === 20, 'all twenty examples are in this part');
+  ok(sel('#menu [data-ex], #menu #b3Ex, #menu [data-exo]').length === 22 && sel('#menuEx [data-ex], #menuEx #b3Ex, #menuEx [data-exo]').length === 22, 'all twenty-two examples are in this part');
   t.click('#menuTabs [data-tab="ref"]'); ok(t.hidden('menuHow') && t.hidden('menuEx') && !t.hidden('menuRef') && lit() === 'ref' && pressed() === 'false,false,true', 'Reference shows its part and hides the others', lit() + ' ' + pressed());
   t.click('#menuTabs [data-tab="how"]'); ok(!t.hidden('menuHow') && t.hidden('menuEx') && t.hidden('menuRef') && lit() === 'how', 'the buttons switch back and forth');
   t.click('#menu [data-close]'); ok(t.hidden('menu') && t.hidden('backdrop') && t.hidden('menuHow') && t.hidden('menuEx') && lit() === '', 'Done closes the menu and folds all parts away');

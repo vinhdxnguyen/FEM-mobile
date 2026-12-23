@@ -13,13 +13,13 @@ fn main() {
         for j in 0..=n { for i in 0..=n { x.extend_from_slice(&[2.0 * i as f64 / n as f64, 2.0 * j as f64 / n as f64, 0.0]); let edge = i == 0 || j == 0 || i == n || j == n; for _ in 0..6 { fix.push(edge as u8); } } }
         for j in 0..n { for i in 0..n { conn.extend_from_slice(&[id(i, j), id(i + 1, j), id(i + 1, j + 1), id(i, j + 1)]); } }
         let ne = conn.len() / 4;
-        Model3s::new(0, x, conn, vec![0; ne], vec![Mat { e: 210e9, nu: 0.3, t: 0.01, rho: 7850.0, lam: None }], 0.02)
+        Model3s::new(0, x, conn, vec![0; ne], vec![Mat { e: 210e9, nu: 0.3, t: 0.01, rho: 7850.0, lam: None, wall: false }], 0.02)
     } else {
         let (nx, ny, nz) = if kind == "cube" { (n, n, n) } else { (4 * n, n, n) }; let id = |i: usize, j: usize, k: usize| ((k * (ny + 1) + j) * (nx + 1) + i) as u32;
         for k in 0..=nz { for j in 0..=ny { for i in 0..=nx { x.extend_from_slice(&[4.0 * i as f64 / nx as f64, 0.5 * j as f64 / ny as f64, 0.5 * k as f64 / nz as f64]); for _ in 0..3 { fix.push((i == 0) as u8); } } } }
         for k in 0..nz { for j in 0..ny { for i in 0..nx { conn.extend_from_slice(&[id(i,j,k),id(i+1,j,k),id(i+1,j+1,k),id(i,j+1,k),id(i,j,k+1),id(i+1,j,k+1),id(i+1,j+1,k+1),id(i,j+1,k+1)]); } } }
         let ne = conn.len() / 8;
-        Model3s::new(1, x, conn, vec![0; ne], vec![Mat { e: 210e9, nu: 0.3, t: 1.0, rho: 7850.0, lam: None }], 0.02)
+        Model3s::new(1, x, conn, vec![0; ne], vec![Mat { e: 210e9, nu: 0.3, t: 1.0, rho: 7850.0, lam: None, wall: false }], 0.02)
     };
     let nn = model.nn(); let nd = model.nd();
     let t = Instant::now(); let g = model.graph(); println!("graph {:?}", t.elapsed());

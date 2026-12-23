@@ -57,11 +57,11 @@ const ENTRIES = require('./reference.js').make(fs.readFileSync(path.join(__dirna
   // ---------- 4. plates, shells and solids ----------
   await t.wait(20); const LIST = t.win.FEMSX.LIST;
   for (const it of LIST) {
-    t.click(t.win.FEMSketch3D.ui.on ? '#b3Menu' : '#bSMenu'); t.click('#menuTabs [data-tab="ex"]'); t.doc.querySelector('#menuEx [data-exo="' + it.id + '"]').click(); await t.wait(10); t.click('#bSParams');
+    t.click(t.win.FEMSketch3D.ui.on ? '#b3Menu' : '#bSMenu'); t.click('#menuTabs [data-tab="ex"]'); t.doc.querySelector('#menuEx [data-exo="' + it.id + '"]').click(); await t.wait(it.mesher ? 150 : 10); t.click('#bSParams');
     const want = [].concat(...t.win.FEMSX.elements(t.ex()).map((q) => q.refs));
     ok(!t.hidden('modelS') && t.text('exSSub').length > 60 && refs('exSEls').join() === want.join() && want.length > 0, it.title + ': Parameters says what its parts are worked out in', refs('exSEls').join());
     ok(lines('exSEls').every((l) => /^[A-Z][^:]+: ./.test(l)), it.title + ': each line names the part first', lines('exSEls').join('|'));
-    if (it.opts && it.id !== 'turbine') { const seen = [t.text('exSEls')], keys = it.opts[0]; for (const c of keys.choices.slice(1)) { const b = t.doc.querySelector('#partsS [data-pv="' + c[0] + '"]') || sel('#partsS button').filter((x) => x.textContent === c[1])[0]; b.click(); await t.wait(10); if (t.hidden('modelS')) t.click('#bSParams'); seen.push(t.text('exSEls')); } ok(new Set(seen).size === seen.length, it.title + ': the lines follow the choice under Parts', seen.join(' || ')); }
+    if (it.opts && it.id !== 'turbine') { const seen = [t.text('exSEls')], keys = it.opts.filter((q) => !q.drawn && !q.opened)[0]; for (const c of keys.choices.slice(1)) { const b = t.doc.querySelector('#partsS [data-pv="' + c[0] + '"]') || sel('#partsS button').filter((x) => x.textContent === c[1])[0]; b.click(); await t.wait(it.mesher ? 150 : 10); if (t.hidden('modelS')) t.click('#bSParams'); seen.push(t.text('exSEls')); } ok(new Set(seen).size === seen.length, it.title + ': the lines follow the choice under Parts', seen.join(' || ')); }
     t.click('#modelS [data-xs]');
   }
   t.click('#bSMenu'); t.click('#menuTabs [data-tab="ex"]'); t.click('#menuEx [data-exo="plate"]'); await t.wait(10); t.click('#bSParams'); there('modelS', 'shell', 'Parameters', 'Square plate'); t.click('#modelS [data-xs]');

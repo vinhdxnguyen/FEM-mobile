@@ -14,8 +14,8 @@ const massOf = (m) => { const wv = new Float64Array(m.X.length * 2); F.weight(m,
 // ---------- 1. its place in the list ----------
 {
   const L = X.LIST, it = L.filter((x) => x.id === 'inside')[0];
-  ok(it && it.title === '3D floater w/ internal' && it.kind === 'shell' && !it.opts, 'the floater with its inside is in the list, a shell example with no choice of kind');
-  ok(it && it.parts.map((q) => q.join(':')).join() === 'Plates:Shells,Stiffeners and face plates:Beams, set off,Struts:Beam,Ballast:Mass,Water and mooring:Springs', 'its parts are named', it && it.parts.join());
+  ok(it && it.title === '3D floater w/ internal' && it.kind === 'shell' && it.opts.length === 1 && it.opts[0].choices.map((c) => c.join(':')).join() === 'plates:Shells,cells:Cells', 'the floater with its inside is in the list, a shell example whose plates can be cells');
+  ok(it && it.parts.map((q) => q.join(':')).join() === 'Stiffeners and face plates:Beams, set off,Struts:Beam,Ballast:Mass,Water and mooring:Springs', 'its parts are named', it && it.parts.join());
 }
 
 // ---------- 2. the model at Coarse and Normal ----------
@@ -138,8 +138,8 @@ ok(slow[0] && slow[1] && slow[1].slice(0, 6).every((f, i) => Math.abs(f / slow[0
   t.api().level(0); await t.wait(10);
   ok(t.doc.getElementById('bSReset').disabled, 'on another mesh, with nothing changed, there is nothing to put back');
   t.click('#bSParams'); await t.wait(10);
-  const rows = Array.from(t.doc.getElementById('partsS').querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + r.querySelector('b').textContent);
-  ok(rows.join() === 'Plates:Shells,Stiffeners and face plates:Beams, set off,Struts:Beam,Ballast:Mass,Water and mooring:Springs', 'Parameters names its parts', rows.join());
+  const rows = Array.from(t.doc.getElementById('partsS').querySelectorAll('.part')).map((r) => r.firstChild.textContent + ':' + (r.querySelector('b') || r.querySelector('.on')).textContent);
+  ok(rows.join() === 'Stiffeners and face plates:Beams, set off,Struts:Beam,Ballast:Mass,Water and mooring:Springs,Plates:Shells', 'Parameters names its parts', rows.join());
   const mat = t.text('matS');
   ok(/Column plates and bulkheads thickness/.test(mat) && /Pontoon plates thickness/.test(mat) && /Ring and web frames thickness/.test(mat) && t.doc.querySelector('[data-mat="rho"]').value === '7850', 'the three thicknesses can be typed, and the density shows steel\'s own', mat.slice(0, 200));
   ok(/shell elements/.test(t.text('meshSInfo')) && /beams/.test(t.text('meshSInfo')), 'the mesh line counts its plates and beams', t.text('meshSInfo'));

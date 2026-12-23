@@ -107,7 +107,7 @@ impl M3sOp {
         let mut symb32: Option<SparseChol<f32>> = None;
         let vecs = (nt * 8 * (KEEP + 9)) as f64;
         if kind == 0 {
-            let sky_ok = num.work <= CAP && sky_bytes <= mem;
+            let sky_ok = num.work <= CAP && sky_bytes <= mem && m.kind != 3;
             // the factor with the fewest numbers, for a step reads all of them: the profile while the model is small, the sparse factor beyond.
             // A solid whose factor would be large is stepped with conjugate gradients and block Jacobi, which suit K + s M: it is far better
             // conditioned than K alone. A shell takes thousands of their steps, so if its factor does not fit comfortably in double precision

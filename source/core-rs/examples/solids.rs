@@ -41,7 +41,7 @@ pub fn build(kind: &str, n: usize) -> (Model3s, Vec<u8>, Vec<f64>) {
     } } }
     for k in 0..nz { for j in 0..ny { for i in 0..nx { conn.extend_from_slice(&[id(i,j,k),id(i+1,j,k),id(i+1,j+1,k),id(i,j+1,k),id(i,j,k+1),id(i+1,j,k+1),id(i+1,j+1,k+1),id(i,j+1,k+1)]); } } }
     let ne = conn.len() / 8;
-    let model = Model3s::new(1, x, conn, vec![0; ne], vec![Mat { e: 210e9, nu: 0.3, t: 1.0, rho: 7850.0, lam: None }], 0.02);
+    let model = Model3s::new(1, x, conn, vec![0; ne], vec![Mat { e: 210e9, nu: 0.3, t: 1.0, rho: 7850.0, lam: None, wall: false }], 0.02);
     let nn = model.nn(); let mut f = vec![0.0; nn * 3];
     for i in 0..nn {
         if kind == "pipe" { let (px, py) = (model.x[3 * i], model.x[3 * i + 1]); let r = (px * px + py * py).sqrt(); if (r - 0.5).abs() < 1e-9 { f[3 * i] = px / r; f[3 * i + 1] = py / r; } }

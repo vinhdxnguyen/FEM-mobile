@@ -77,15 +77,15 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
 /// 1 when an element met in the last call was too badly shaped to use.
 #[no_mangle] pub extern "C" fn m3s_bad(h: usize) -> i32 { M3S.with(|m| m.borrow()[h].as_ref().unwrap().bad.get() as i32) }
 
-/// kind 0 shell, 1 solid, 2 shells and solids joined (rows of eight nodes; a shell repeats its four). mats: 4 numbers each (E, nu, t, rho). emat may be null.
+/// kind 0 shell, 1 solid, 2 shells and solids joined (rows of eight nodes; a shell repeats its four), 3 solid cells of all kinds (rows of twenty, see element.rs). mats: 4 numbers each (E, nu, t, rho). emat may be null.
 #[no_mangle] pub unsafe extern "C" fn m3s_new(kind: i32, nn: usize, ne: usize, x: *const f64, conn: *const u32, emat: *const u32, nmat: usize, mats: *const f64, kd: f64) -> usize {
-    let nen = if kind == 0 { 4 } else { 8 };
-    let ms: Vec<Mat> = sl(mats, nmat * 4).chunks(4).map(|c| Mat { e: c[0], nu: c[1], t: c[2], rho: c[3], lam: None }).collect();
+    let nen = if kind == 0 { 4 } else if kind == 3 { 20 } else { 8 };
+    let ms: Vec<Mat> = sl(mats, nmat * 4).chunks(4).map(|c| Mat { e: c[0], nu: c[1], t: c[2], rho: c[3], lam: None, wall: false }).collect();
     let em = if emat.is_null() { Vec::new() } else { sl(emat, ne).to_vec() };
     let m = Model3s::new(kind, sl(x, nn * 3).to_vec(), sl(conn, ne * nen).to_vec(), em, ms, kd);
     M3S.with(|s| { let mut s = s.borrow_mut(); if let Some(i) = s.iter().position(|v| v.is_none()) { s[i] = Some(Box::new(m)); i } else { s.push(Some(Box::new(m))); s.len() - 1 } })
 }
-/// Add parts that are not elements of the mesh, all on the same number of nodes (1 or 2): `count` of them, their nodes one
+/// Add parts that are not elements of the mesh, all on the same number of nodes (1 or 2, or up to 8 of a solid): `count` of them, their nodes one
 /// after the other, then their stiffness matrices one after the other (each square over nodes x unknowns per node),
 /// and their mass matrices in the same layout (null when none of them has mass; a part whose table is all zero has none).
 #[no_mangle] pub unsafe extern "C" fn m3s_ext(h: usize, count: usize, per: usize, nodes: *const u32, k: *const f64, mass: *const f64) {
@@ -103,10 +103,13 @@ pub(crate) fn with_m<R>(h: usize, f: impl FnOnce(&mut Model3s) -> R) -> R { M3S.
 #[no_mangle] pub unsafe extern "C" fn m3s_lam(h: usize, first: usize, count: usize, v: *const f64) {
     let v = sl(v, count * crate::lam3s::LAM); with_m(h, |m| for i in 0..count { m.mats[first + i].lam = Some(Box::new(crate::lam3s::Lam::read(&v[i * crate::lam3s::LAM..]))); })
 }
+/// Say which materials are those of thin walls: `count` numbers, one a material from the first on, not zero for a wall (see wall3s.rs).
+#[no_mangle] pub unsafe extern "C" fn m3s_wall(h: usize, count: usize, v: *const u8) { let v = sl(v, count); with_m(h, |m| for i in 0..count { m.mats[i].wall = v[i] != 0; }) }
 #[no_mangle] pub extern "C" fn m3s_free(h: usize) { M3S.with(|s| { let mut s = s.borrow_mut(); if h < s.len() { s[h] = None; } while let Some(None) = s.last() { s.pop(); } }); }
 
 /// Element values of one element: slot 0 K, slot 1 mass table, slot 2 [mt, mr, nz0, nz1, nz2, size, warp, ok].
 #[no_mangle] pub extern "C" fn m3s_elem(h: usize, e: usize) {
+    clear_out(); if with_m(h, |m| m.kind) == 3 { with_m(h, |m| { let mut r = [0u32; 20]; let n = 3 * crate::cells::nodes(&m.conn[20 * e..20 * e + 20], &mut r).0; let mut k = vec![0.0; 3600]; m.cell_k(e, &mut k); k.truncate(n * n); put(0, k); put(1, r[..n / 3].iter().map(|&v| v as f64).collect()); }); return; }   // a cell of a mixed model: its table, and the nodes in the order of its rows
     clear_out(); with_m(h, |m| { let el = m.elem_k(e); put(0, el.k); put(1, el.mm); put(2, vec![el.mt, el.mr, el.nz[0], el.nz[1], el.nz[2], el.size, el.warp, if el.ok { 1.0 } else { 0.0 }]); });
 }
 /// Equation numbers and profile: slot 0 eq, slot 1 first, slot 2 ptr, slot 3 [n, size, work]. order: null for the best of natural and RCM, else a node order.
@@ -141,6 +144,10 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
 }
 #[no_mangle] pub unsafe extern "C" fn m3s_internal(h: usize, u: *const f64) { clear_out(); with_m(h, |m| { let nt = m.nn() * m.nd(); put(0, m.internal(sl(u, nt))); }) }
 #[no_mangle] pub unsafe extern "C" fn m3s_centres(h: usize, u: *const f64) { clear_out(); with_m(h, |m| { let nt = m.nn() * m.nd(); put(0, m.centres(sl(u, nt))); }) }
+
+/// The stresses on the two faces of every cell of a thin wall: slot 0, twelve numbers an element (xx yy zz xy yz zx on the face of its first four
+/// nodes, then on that of the other four), zero for any other element.
+#[no_mangle] pub unsafe extern "C" fn m3s_faces(h: usize, u: *const f64) { clear_out(); with_m(h, |m| { let nt = m.nn() * m.nd(); put(0, m.faces(sl(u, nt))); }) }
 
 /// Linear static solve. Returns 0, or a failure code. Slot 0 U, slot 1 R,
 /// slot 2 [residual, n, work, size, warp, method, iterations, bytes], or on failure [at, work_or_residual].
@@ -184,6 +191,7 @@ fn num_from(eq: &[f64], first: &[f64], ptr: &[f64], n: usize) -> crate::skyline:
 #[no_mangle] pub extern "C" fn m3s_weight(h: usize, g0: f64, g1: f64, g2: f64) {
     clear_out(); with_m(h, |m| {
         let (nen, nd) = (m.nen(), m.nd()); let mut f = vec![0.0; m.nn() * nd]; let mut mass = 0.0; let mut xe = [0.0; 24];
+        if m.kind == 3 { let mut r = [0u32; 20]; for e in 0..m.ne() { let (n, c) = crate::cells::nodes(&m.conn[20 * e..20 * e + 20], &mut r); let (p, k, _) = m.cell(e); let s = crate::cells::shares(&p, k, c); let rho = m.mat(e).rho; for i in 0..n { let w = rho * s[i]; mass += w; let q = r[i] as usize * 3; f[q] += w * g0; f[q + 1] += w * g1; f[q + 2] += w * g2; } } put(0, f); put(1, vec![mass]); return; }
         for e in 0..m.ne() {
             m.elem_x(e, &mut xe); let mt = m.mat(e);
             // a joined model keeps a shell on the first four nodes of its row of eight

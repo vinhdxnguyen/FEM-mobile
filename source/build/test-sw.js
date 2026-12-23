@@ -21,7 +21,7 @@ function world(net) {
   return { stores, fire, Res, get: (url, method, mode) => fire('fetch', { request: { url: new URL(url, ORIGIN).href, method: method || 'GET', mode: mode || 'no-cors' } }) };
 }
 (async () => {
-  const files = { '': 'APP v1', 'index.html': 'APP v1', 'manifest.webmanifest': 'M', 'fem-sketch-180.png': 'I', 'fem-sketch-192.png': 'I', 'fem-sketch-512.png': 'I', 'fem-sketch-icon.svg': 'I', 'fem-sketch-32.png': 'I', 'ml-plate.json': 'MODEL', 'reference.html': 'THEORY' };
+  const files = { '': 'APP v1', 'index.html': 'APP v1', 'manifest.webmanifest': 'M', 'fem-sketch-180.png': 'I', 'fem-sketch-192.png': 'I', 'fem-sketch-512.png': 'I', 'fem-sketch-icon.svg': 'I', 'fem-sketch-32.png': 'I', 'ml-plate.json': 'MODEL', 'femmesh.wasm': 'MESHER', 'reference.html': 'THEORY' };
   let mode = 'online', body = 'APP v1';
   const net = (u) => new Promise((res, rej) => {
     const rel = u.replace(ORIGIN, '').split('?')[0];
@@ -34,7 +34,7 @@ function world(net) {
   const w = world(net);
   await w.fire('install');
   const name = [...w.stores.keys()][0];
-  ok(w.stores.size === 1 && /^fem-mobile-[0-9a-f]{10}$/.test(name) && w.stores.get(name).size === 10, 'install saves all ten files', [...w.stores.keys()]);
+  ok(w.stores.size === 1 && /^fem-mobile-[0-9a-f]{10}$/.test(name) && w.stores.get(name).size === 11, 'install saves all eleven files', [...w.stores.keys()]);
   w.stores.set('fem-mobile-old', new Map([['x', 1]])); w.stores.set('someone-elses', new Map()); w.stores.set('fem-sketch-0123456789', new Map());
   await w.fire('activate');
   ok(!w.stores.has('fem-mobile-old') && w.stores.has('someone-elses') && w.stores.has(name), 'activate removes only this app\'s older copies');
@@ -48,6 +48,7 @@ function world(net) {
   ok((await w.get('index.html?source=pwa')).body === 'APP v2', 'offline: index.html with a query still opens');
   ok((await w.get('fem-sketch-192.png')).body === 'I', 'offline: icon from the saved copy');
   ok((await w.get('ml-plate.json')).body === 'MODEL', 'offline: the trained model of ML Plate from the saved copy');
+  ok((await w.get('femmesh.wasm')).body === 'MESHER', 'offline: the mesher from the saved copy');
   ok((await w.get('reference.html')).body === 'THEORY', 'offline: the Reference from the saved copy');
   ok((await w.get('some/other/page', 'GET', 'navigate')).body === 'APP v2', 'offline: opening an unknown page falls back to the app');
   const pic = await w.get('fem-sketch-180.png?v=9');

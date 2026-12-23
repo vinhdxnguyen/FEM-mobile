@@ -125,11 +125,11 @@ function runExample(id, level, change, label) {
   var ex = X.build(id, level), cfg = X.defaults(ex); if (change) change(cfg, ex);
   var res = X.run(ex, cfg), tag = id + (label ? ' (' + label + ')' : '') + ' L' + level;
   if (!res.ok) { ok(tag + ' solves', false, res.msg); return null; }
-  ok(tag + ' solves: ' + res.n + ' unknowns, ' + (res.work / 1e6).toFixed(0) + 'M operations, ' + res.ms + ' ms', res.residual < (id === 'turbine' ? 1e-6 : id === 'hull' || id === 'inside' ? 1e-5 : 1e-8) && (id === 'hull' || id === 'inside' || id === 'turbine' || id === 'rotor' || res.work < F.CAP), 'residual ' + res.residual.toExponential(1));
+  ok(tag + ' solves: ' + res.n + ' unknowns, ' + (res.work / 1e6).toFixed(0) + 'M operations, ' + res.ms + ' ms', res.residual < (id === 'turbine' ? 1e-6 : id === 'hull' || id === 'inside' ? 1e-5 : 1e-8) && (id === 'hull' || id === 'inside' || id === 'turbine' || id === 'rotor' || ex.model.mid || res.work < F.CAP), 'residual ' + res.residual.toExponential(1));
   /* the blade is a long, thin cantilever that narrows to its tip: its equations are worse conditioned, so the balance holds to nearly eight digits, not nine.
      The tower's joint is made of stiff links, a thousand times stiffer than the wall they hold, which costs about three digits more */
   ok(tag + ' supports carry exactly the load', [0, 1, 2].every(function (d) { return Math.abs(res.load[d] + res.react[d]) < (id === 'turbine' || id === 'hull' || id === 'inside' ? 1e-4 : id === 'tower' ? 1e-6 : id === 'blade' || id === 'rotor' ? 2e-8 : 1e-9) * res.gross; }));
-  ok(tag + ' has checks to show', res.checks.length > 0);
+  if (id !== 'car' && id !== 'shape') ok(tag + ' has checks to show', res.checks.length > 0);   // no textbook has these shapes
   res.checks.forEach(function (c) { var tol = (TOL[c.label] || 0.02) * (level === 0 ? 4 : 1); ok(tag + ' ' + c.label, Math.abs(c.diff) <= tol, 'computed ' + c.fe.toPrecision(5) + ' theory ' + c.ref.toPrecision(5) + ' difference ' + (c.diff * 100).toFixed(2) + ' % (allowed ' + (tol * 100).toFixed(1) + ' %)'); });
   return { ex: ex, cfg: cfg, res: res };
 }
@@ -159,6 +159,7 @@ var twist = runExample('box', 1, function (cfg) { cfg.loads[0].v = 0; cfg.loads[
     Object.keys(c.sup).forEach(function (nm) { if (!e.byName[nm] || !X.supportOf(e.byName[nm], c.sup[nm])) good = false; });
     c.loads.forEach(function (l) { if (!e.byName[l.r] || e.byName[l.r].loads.indexOf(l.k) < 0) good = false; });
     ok(it.id + ': regions, starting supports and loads are consistent', good);
+    if (e.model.mid) return;   // cells of all kinds: see test-shapes.js
     var vol = 0, D = F.dims(e.model), q; for (q = 0; q < D.ne; q++) vol += F.elemK(e.model, q).size;
     ok(it.id + ': every element has a positive size', vol > 0 && (function () { for (q = 0; q < D.ne; q++) if (!(F.elemK(e.model, q).size > 0)) return false; return true; })());
   });
