@@ -116,9 +116,9 @@
     <div id="phKept" hidden>
       <h3>My 3D model</h3>
       <div id="phFlatRow" hidden><p id="phKeptTxt"></p>
-      <div class="orow"><button id="bModel3" class="btn">Open</button><button id="bModelRm" class="btn danger">Remove</button></div></div>
+      <div class="orow"><button id="bModel3" class="btn">Open</button><button id="bModelMesh" class="btn" aria-label="Mesh the flat part">Mesh</button><button id="bModelRm" class="btn danger">Remove</button></div></div>
       <div id="phFullRow" hidden><p id="phFullTxt"></p>
-      <div class="orow"><button id="bFull3" class="btn" aria-label="Open the full 3D object">Open</button><button id="bFullRm" class="btn danger" aria-label="Remove the full 3D object">Remove</button></div></div>
+      <div class="orow"><button id="bFull3" class="btn" aria-label="Open the full 3D object">Open</button><button id="bFullMesh" class="btn" aria-label="Mesh the full 3D object">Mesh</button><button id="bFullRm" class="btn danger" aria-label="Remove the full 3D object">Remove</button></div></div>
       <div id="phHalfRow" hidden><p>A full 3D object from your last photo is not finished yet.</p>
       <div class="orow"><button id="bHalf" class="btn">Go on</button><button id="bHalfRm" class="btn danger" aria-label="Remove the unfinished object">Remove</button></div></div>
     </div>
@@ -126,7 +126,7 @@
     <p>The outline with a depth you type, with exact sizes. For a bracket or a plate, on a plain background, with the camera held straight on. It is solid all through, so a hollow object comes out as a full block.</p>
     <div data-full hidden><h3>Full 3D object</h3>
     <p>The whole shape, rougher and slower. For a chair, a car or a cup, seen from a corner and a little above. It needs a neural network of about 490 MB that is downloaded once; the app asks first.</p></div>
-    <p>The picture stays on this device. Meshing and solving these models from here is not in the app yet.</p>
+    <p>The picture stays on this device. <b>Mesh</b>, under My 3D model, fills a model with cells on the 3D screen, where you hold, load and solve it.</p>
   </section>
 </div>
 <div id="menu" class="sheet" hidden>
@@ -151,13 +151,14 @@
   <ol>
     <li><b>Add photo</b>: take or choose a picture of an object. It stays on this device. <span data-full hidden>The first photo downloads about 20 MB, once, for the tool that finds the object.</span></li>
     <li>If the wrong object is marked, go <b>Back</b> and tap yours. If a part is missing, <span data-full hidden>press <b>Correct the outline</b>, then </span>press <b>Brush: add</b> and paint over it with a finger, starting on the object. <b>Brush: erase</b> takes a part away, and Undo takes back a stroke. What is inside the outline is what is built.</li>
-    <li data-full hidden>Choose <b>Flat part</b>, with exact sizes and a depth you type, or <b>Full 3D object</b>, where a neural network builds the whole shape. The next steps are those of a flat part.</li>
+    <li data-full hidden>Tap <b>Build a full 3D object</b>, where a neural network builds the whole shape, or <b>Build a flat part</b>, with exact sizes and a depth you type. The next steps are those of a flat part.</li>
     <li><b>Check the outline</b> and its holes. Drag a corner to move it, or the small dot on a side to bend it. <b>Add a part</b> takes in a part of one colour with a tap. Tap a hole to leave it out, or use <b>Add a hole</b> for one that was missed.</li>
     <li><b>Give one length</b> you know. It sets the size in both directions.</li>
-    <li><b>3D model</b>: type the depth, which a photo cannot show, then turn the model with a finger. Every size can be changed: type the width, height or depth, or tap a side or a hole for its own sizes. The straight parts take up a change, and round corners and holes keep their size, unless Keep proportions is on. The model is solid all through. The app cannot solve it yet.</li>
+    <li><b>3D model</b>: type the depth, which a photo cannot show, then turn the model with a finger. Every size can be changed: type the width, height or depth, or tap a side or a hole for its own sizes. The straight parts take up a change, and round corners and holes keep their size, unless Keep proportions is on. The model is solid all through.</li>
     <li><b>2D sketch</b>, beside 3D model, puts the outline into the sketch as members instead, without its holes.</li>
     <li data-full hidden><b>Full 3D object</b>: take the photo from a corner and a little above. The first time, the app asks before it downloads a neural network of about 490 MB, which is not your photo and stays on this device. One photo cannot show how deep a thing is, so measure the depth and set it with the sliders. <b>Round</b> makes a cup or a bottle truly round, <b>Mirror</b> copies the good side, and Undo takes any change back. If the phone closes the page, it goes on from the last finished part.</li>
     <li><b>Done</b> keeps the last model of each kind on this device, where <b>My 3D model</b> opens it again. <b>Remove</b> takes it off the device, and Undo brings it back for a few seconds.</li>
+    <li><b>Mesh</b>, there and on the open model, fills the model with cells on the 3D screen, in its real size. It stands on its lowest faces and is made of steel until you change that with Support, Load and Parameters. Then <b>Solve</b>. For finer cells, type a smaller <b>Cell size</b> in Parameters: Coarse, Normal and Fine put sizes of their own in its place, which can be too large for a thin part. <b>Photo</b> takes you back to the model. Tapping Mesh again, also after closing the page, starts with new cells and without your supports and loads.</li>
   </ol>
   </div>
   <h3>Status box: time, memory, speed and mesh</h3>
@@ -265,8 +266,8 @@
       <button id="phDraw" class="btn">Paint it by hand</button>
     </div>
     <div id="phKind" hidden>
-      <button id="phFlat" class="btn"><b>Flat part</b><span>For a bracket or a plate, with exact sizes</span></button>
-      <button id="phFull" class="btn"><b>Full 3D object</b><span>For a chair, a car or a cup, but rougher</span></button>
+      <button id="phFull" class="btn"><b>Build a full 3D object</b><span>The whole shape, for a box, a chair, a car or a cup. The first time it downloads about 490 MB, and the next screen asks before it does.</span></button>
+      <button id="phFlat" class="btn"><b>Build a flat part</b><span>This outline with a depth you type, in exact sizes. For a bracket or a plate.</span></button>
       <button id="phFix" class="chip">Correct the outline</button>
     </div>
     <div id="phSize" class="orow" hidden>
@@ -300,13 +301,13 @@
         <button id="pmFront" class="chip" aria-pressed="false">Front view</button>
         <button id="pmPhoto" class="chip" aria-pressed="false">Photo</button>
       </div>
-      <p id="pmStage">Next stage: meshing and solving this model. It is not in the app yet. Done keeps the model on this device.</p>
+      <div class="orow" id="pmStage"><button id="pmMesh" class="btn">Mesh</button><span>Fills the model with cells on the 3D screen, to hold, load and solve it. Done keeps it under My 3D model.</span></div>
     </div>
     <div id="phNav" class="orow">
       <button id="phRemove" class="btn danger" hidden>Remove</button>
       <button id="phBack" class="btn ghost" hidden>Back</button>
       <button id="phSkip" class="btn" hidden>Skip this tool</button>
-      <label id="phOther" class="btn ghost" for="phFile" style="display:inline-flex;align-items:center">Other photo</label>
+      <label id="phOther" class="btn ghost" for="phFile" style="display:inline-flex;align-items:center">Change photo</label>
       <button id="phNext" class="btn primary" hidden>Next</button>
     </div>
   </div>

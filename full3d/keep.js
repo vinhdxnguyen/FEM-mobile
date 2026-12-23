@@ -4,8 +4,10 @@
    'run':   a calculation that was cut short, as photo3d/light/work.js writes it.
    'shape': the finished shape with every change made to it, as photo3d/shape.js writes it.
    'about': its sizes in words, for the list in the app.
-   'go':    where the app opens when this folder is left, { to: 'outline', at (the time), made (which photo) }. It is written here and not into the session's storage, of which
+   'go':    where the app opens when this folder is left, { to: 'outline', at (the time), made (which photo) } or { to: 'mesh', at, m: as 'mesh' }. It is written here and not into the session's storage, of which
             a page that a browser holds in the background can see an old state.
+   'mesh':  the finished shape as it is now, for the mesher of the app: { V: points with x to the right, y away from the camera and z up, T: triangles, mm: how
+            many millimetres one step of V is, 0 while no length was typed }. It is always written together with 'shape' and 'about'.
    The network lies in the other store, photo3d, which the test pages use too, so a device that has it never loads it again. */
 globalThis.FEMKept = (function () {
   'use strict';
@@ -31,6 +33,7 @@ globalThis.FEMKept = (function () {
   return {
     get: function (k) { return ask('readonly', function (s) { return s.get(k); }); },
     has: function (k) { return ask('readonly', function (s) { return s.count(k); }).then(function (n) { return n > 0; }); },
+    all: function (o) { return ask('readwrite', function (s) { var q; Object.keys(o).forEach(function (k) { q = o[k] === null ? s.delete(k) : s.put(o[k], k); }); return q; }); },     // several at once, all or none; null takes one away
     put: function (k, v) { return ask('readwrite', function (s) { return s.put(v, k); }); },
     del: function (k) { return ask('readwrite', function (s) { return s.delete(k); }); }
   };

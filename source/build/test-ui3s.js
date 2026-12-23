@@ -349,7 +349,7 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
   ok(sel(t, '#menu [data-exo]').length === 17 && sel(t, '#menu .cur').length === 1 && sel(t, '#menu .cur')[0].textContent === 'Square plate', 'seventeen examples, the present one marked');
   ok(sel(t, '#menu [data-ex]').map((b) => b.textContent).join('|') === 'Cantilever|Portal frame|Ring|Pile in waves' && sel(t, '#menu #b3Ex').length === 1, 'the menu also offers the four 2D examples and the floater');
   ok(sel(t, '#menu [data-how]').filter((d) => !d.hidden).map((d) => d.getAttribute('data-how')).join() === 's' && /Select/.test(t.doc.querySelector('#menu [data-how="s"]').textContent), 'with how to use this screen');
-  ok(!/Values you can change|Mesh/.test(t.text('menu')), 'and no values');
+  ok(!/Values you can change|Mesh/.test(sel(t, '#menu [data-how]').filter((d) => d.hidden).reduce((a, d) => a.replace(d.textContent, ''), t.text('menu'))), 'and no values');
   t.click('#menu [data-close]'); ok(t.hidden('menu') && t.hidden('backdrop'), 'Done closes it');
   t.click('#bSParams');
   ok(!t.hidden('modelS') && t.text('exSName') === 'Square plate' && sel(t, '#modelS [data-exs], #modelS [data-exo], #modelS [data-ex2], #modelS [data-ex]').length === 0, 'Parameters opens with the values of this example and no list of examples');

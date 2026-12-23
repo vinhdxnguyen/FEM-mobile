@@ -182,7 +182,7 @@
     var s = st.step, n = st.scan ? st.scan.objects.length : 0, o = st.o, hint = '', note = '';
     $('phTitle').textContent = st.leaving ? 'Full 3D object' : TITLE[s];
     if (s === 'busy') hint = st.leaving ? 'Opening the full 3D object...' : st.first ? 'Getting the tool that finds the object, about 20 MB. It stays on this device for the next photos. Without it, parts of the object can be missed.' : 'Looking for the object in the photo...' + (st.slow ? ' This takes longer than usual. Without this tool, parts of the object can be missed.' : '');
-    if (s === 'kind') hint = 'What should it become?' + (st.msg || st.alone ? '' : ' If this is not your object, go Back and tap it.') + ' If a part is missing, press Correct the outline and paint it in.';
+    if (s === 'kind') hint = 'This is your object. Tap what to build from it.' + (st.msg || st.alone ? '' : ' If it is the wrong one, go Back and tap yours.') + ' If a part is missing, press Correct the outline and paint it in.';
     var alone = st.alone && (s === 'pick' || (s === 'kind' && !mended()));       // once corrected by hand, it is the user's own outline
     if (alone) note = st.alone + (s === 'kind' ? ' This outline comes from the colours alone and can miss parts of the object.' : '');
     if (s === 'pick') hint = st.brush ? 'Paint over your whole object with a finger. After that you can add to it and rub out.' : n > 1 ? 'This photo shows ' + n + ' objects. Tap the one to use.' : n === 1 ? 'Tap the object to use, or another spot to look for an object there.' : 'No object stood out in this photo. Tap the object to look for it there.';
@@ -484,6 +484,18 @@
     });
   }
   function home() { kept(); $('phHome').scrollTop = 0; helper(); }
+  /* ---------- on to the mesher of the 3D screen ---------- */
+  function refused(why) { kept(); say(why, 'warn'); clearTimeout(sayT); sayT = setTimeout(hush, 12000); }
+  function told(words) { say(words); clearTimeout(sayT); sayT = setTimeout(hush, 30000); }
+  function asking() { var x = window.FEMSketch && window.FEMSketch.x; return !st && !!x && x.places() === 'photo'; }       // Photo's first screen is still on show
+  function meshFlat() { var d = M.saved(), s; if (!d) { kept(); return; } s = F.surface(d.part); FEMToMesh.open({ name: 'Flat part from a photo', V: s.X, T: s.tri, k: 1000, flat: true }, told, refused, asking); }
+  function meshFull(now) {      // now: as it was on the page of the full 3D object, on the way back from there
+    return (now ? Promise.resolve(now) : K.get('mesh')).then(function (m) {
+      if (!asking()) return; if (!m) { say('Opening the full 3D object...'); return visit('#mesh'); }      // kept before the app could mesh
+      if (!m.mm) return say('Its real size is not known yet. Open it and type one length you know, such as the height.', 'warn', 'Open', function () { visit('#open'); });
+      FEMToMesh.open({ name: 'Full 3D object from a photo', V: m.V, T: m.T, k: m.mm }, told, refused, asking);
+    });
+  }
 
   /* ---------- the full 3D object, in its own folder ---------- */
   /* The folder has a small helper of its own (full3d/sw.js), which lets that page use several processor threads. It is started when Photo opens, so it is there in time. */
@@ -548,14 +560,16 @@
       return !wanted() ? null : visit('', wanted).then(function (gone) { if (st !== job) return; if (gone) { close(); kept(); } else { st.leaving = false; go('kind'); } });
     });
   }
-  /* Back from the page of the full 3D object to correct the outline: the photo is still kept, with the cut-out and the outline as they were. */
+  /* Back from the page of the full 3D object, to its mesh or to correct the outline: the photo is still kept, with the cut-out and the outline as they were. */
   function again3() {
     var x = window.FEMSketch && window.FEMSketch.x, from = x && x.places(), way;
     return K.get('go').then(function (to) {
-      if (!to) return null; way = to; K.del('go'); return st || !(Date.now() - to.at < 60000) ? null : K.get('photo');
+      if (!to) return null; way = to; K.del('go'); if (st || !(Date.now() - to.at < 60000) || (x && x.places() !== 'photo' && x.places() !== from)) return null;       // too late, or the user has gone elsewhere
+      if (to.to === 'mesh') { place('photo'); meshFull(to.m); return null; }
+      return K.get('photo');
     }).then(function (d) {
-      if (d && ((way.made && d.made !== way.made) || (x && x.places() !== 'photo' && x.places() !== from))) return;       // another photo by now, or the user has gone elsewhere
-      if (!d || st) return; place('photo'); var c = document.createElement('canvas'), n = d.w * d.h, m = new Float32Array(n), i, x2, img; c.width = d.w; c.height = d.h; x2 = c.getContext('2d'); img = x2.createImageData(d.w, d.h);
+      if (!d || st || (way.made && d.made !== way.made)) return;       // another photo by now
+      place('photo'); var c = document.createElement('canvas'), n = d.w * d.h, m = new Float32Array(n), i, x2, img; c.width = d.w; c.height = d.h; x2 = c.getContext('2d'); img = x2.createImageData(d.w, d.h);
       for (i = 0; i < 4 * n; i++) if (i % 4 === 3) { m[i >> 2] = d.px[i] / 255; img.data[i] = 255; } else img.data[i] = d.px[i];
       x2.putImageData(img, 0, 0); open(img, c, { m: m, w: d.w, h: d.h, exact: true }); if (!st.obj) return;
       if (st.net && d.outline) { st.o = d.outline.o; st.tol = d.outline.tol; st.holes = d.outline.holes; st.obj.base = { o: copy(st.o), holes: holesOn().map(function (h) { return copy(h.o); }) }; }
@@ -588,6 +602,11 @@
     keep(); st.tol = t; st.o = o; st.turns = []; st.own = false; st.sel = -1;
   }
   function brush(b) { st.brush = b; st.adding = st.holing = st.ring = false; st.sel = -1; if (!b && st.loose.length) { st.loose = []; st.msg = 'What was yellow did not touch the object, so it is left out.'; } }
+  function keepModel() {      // the flat part goes to My 3D model, and Photo to its first screen
+    if (!M.state().p.depth) { M.state().sel = 'all'; st.msg = 'Type the depth first: measure it on the object.'; fresh(); $('pmD').focus(); return false; }
+    if (!M.save()) { st.msg = 'This browser did not let the app keep the model. It stays open here; Cancel closes it.'; return false; }
+    close(); place('photo'); kept(); return true;
+  }
   var ACT = {
     phCancel: function () { close(); },
     phRemove: remove,
@@ -629,9 +648,7 @@
     phNext: function () {
       if (st.step === 'correct') { st.sel = -1; if (FULL && st.way !== 'flat') return go('kind'); markers(); return go('size'); }
       if (st.step === 'model') {
-        if (!M.state().p.depth) { M.state().sel = 'all'; st.msg = 'Type the depth first: measure it on the object.'; fresh(); $('pmD').focus(); return; }
-        if (!M.save()) { st.msg = 'This browser did not let the app keep the model. It stays open here; Cancel closes it.'; return; }
-        close(); place('photo'); kept(); say('The 3D model is kept on this device, under My 3D model.', ''); return;
+        if (keepModel()) say('The 3D model is kept on this device, under My 3D model.', ''); return;
       }
       if (!(scale() > 0)) { st.msg = dist(st.A, st.B) > 2 ? 'Type the length between the two markers first.' : 'Move the two markers apart first.'; return; }
       st.msg = ''; return go('build');
@@ -641,6 +658,7 @@
       close(); place('2d'); if (x && x.addOutline) x.addOutline(m);
     },
     ph3d: toModel,
+    pmMesh: function () { if (keepModel()) meshFlat(); },
     phSkip: function () { if (st.skip) st.skip(); },
     phFlat: function () { st.way = 'flat'; go('correct'); },
     phFix: function () { st.way = 'full'; go('correct'); },
@@ -650,16 +668,17 @@
     cv = $('phCv'); if (!cv || !P || !F || !M) return;
     g = cv.getContext('2d');
     $('phFile').addEventListener('change', onFile);
-    Object.keys(ACT).forEach(function (id) { $(id).addEventListener('click', function () { if (!st || st.drag) return; st.msg = ''; if (st.step === 'model' && M.refused() && id === 'phNext') return fresh(); ACT[id](); if (st) fresh(); }); });
+    Object.keys(ACT).forEach(function (id) { $(id).addEventListener('click', function () { if (!st || st.drag) return; st.msg = ''; if (st.step === 'model' && M.refused() && (id === 'phNext' || id === 'pmMesh')) return fresh(); ACT[id](); if (st) fresh(); }); });
     $('phReach').addEventListener('input', function () { if (st && st.brush) { st.reach = +$('phReach').value; st.ring = true; draw(); } }); $('phReach').addEventListener('change', function () { if (st && st.ring) { st.ring = false; draw(); } });
     ['phLen', 'phUnit'].forEach(function (id) { $(id).addEventListener('input', function () { if (st) { st.msg = ''; fresh(); } }); $(id).addEventListener('change', function () { if (st) draw(); }); });
     cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', function (e) { if (st && !(st.drag && st.drag.id !== undefined && e.pointerId !== undefined && e.pointerId !== st.drag.id)) { st.drag = null; if (st.step === 'model') M.cancel(); draw(); } });
     cv.addEventListener('wheel', function (e) { if (!st || st.step !== 'model') return; var p = where(e); e.preventDefault(); M.wheel(p[0], p[1], Math.exp(-e.deltaY * 0.0015)); soon(); }, { passive: false });
-    $('bModel3').addEventListener('click', again); $('bModelRm').addEventListener('click', remove);
+    $('bModel3').addEventListener('click', again); $('bModelRm').addEventListener('click', remove); $('bModelMesh').addEventListener('click', meshFlat);
     if (FULL) {
       Array.prototype.forEach.call(document.querySelectorAll('[data-full]'), function (e) { e.hidden = false; });
-      $('bFull3').addEventListener('click', function () { say('Opening the full 3D object...'); visit('#open'); }); $('bFullRm').addEventListener('click', function () { removeFull(['shape', 'about'], 'The full 3D object is removed from this device.'); });
+      $('bFull3').addEventListener('click', function () { say('Opening the full 3D object...'); visit('#open'); }); $('bFullRm').addEventListener('click', function () { removeFull(['shape', 'about', 'mesh'], 'The full 3D object is removed from this device.'); });
+      $('bFullMesh').addEventListener('click', function () { meshFull(false); });
       $('bHalf').addEventListener('click', function () { say('Opening the full 3D object...'); visit(''); }); $('bHalfRm').addEventListener('click', function () { removeFull(['photo', 'run'], 'The photo and what was built of it are removed from this device.'); });
       window.addEventListener('pageshow', function (e) { if (e.persisted) { hush(); kept(); again3(); } });      // back from the full 3D object, with the page as it was left
     }

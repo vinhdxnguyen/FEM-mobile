@@ -327,6 +327,7 @@ globalThis.P3DShape = function (page) {
 
   return {
     hold: hold, outline: outline, second: second, sizes: function () { return sizes; }, has: function () { return !!shape; },
+    mesh: function () { return up && shape && !working ? { V: up.V, T: up.T, mm: scale() || 0 } : null; },   // the shape as it is now, and how many millimetres one step of it is, 0 while no length is known
     hide: function () { shape = up = null; show('three', false); },
     again: function (may) { return S.get('shape').then(function (o) { if (!o || shape || !may() || !o.V || !o.T || !o.C || !o.pose || !o.V.length || !o.T.length) return; try { hold({ V: o.V, T: o.T, C: o.C }, o); } catch (e) { shape = up = null; show('three', false); if (page.say) page.say('  the kept shape could not be shown: ' + String(e && e.message || e).slice(0, 200)); } }); }
   };

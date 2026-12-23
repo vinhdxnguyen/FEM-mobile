@@ -48,7 +48,7 @@ function start(o) {
   ok(t.p().depth === 0.02 && /^Drag to turn/.test(t.text('phHint')), 'a typed depth makes it a solid');
   { const q = t.F.measure(t.M.state().s); ok(q.closed && near(q.volume, 0.3 * 0.17 * 0.02, 0.012 * 0.00102), 'its surface is closed and holds the volume of the plate', q.volume * 1e3 + ' litres');
     ok(/^Volume 1\.0\d litres, solid all through\./.test(t.text('phNote')) && /hollow object.*full block/.test(t.text('phNote')), 'the volume is told, and that a hollow object comes out full', t.text('phNote')); }
-  ok(/^Next stage: meshing and solving/.test(t.text('pmStage')) && /not in the app yet/.test(t.text('pmStage')) && !t.buttons('#photo').some((b) => /mesh|solve/i.test(b)), 'it says that meshing comes next, with no button that does nothing');
+  ok(t.shown('pmMesh') && t.text('pmMesh') === 'Mesh' && /cells on the 3D screen/.test(t.text('pmStage')), 'Mesh leads on to the cells', t.text('pmStage'));
 
   // ---------- B. the picture of it ----------
   const mid = () => t.M.screen(0.15, 0, 0.085), side = () => t.M.screen(0.3, 0.01, 0.085);

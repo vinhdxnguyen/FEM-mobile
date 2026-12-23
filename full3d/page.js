@@ -10,7 +10,7 @@
   function show(id, on) { $(id).hidden = !on; }
   var PHONE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);   // there the graphics chip's way has a known fault, so only the processor is offered
   var HOME = navigator.standalone === true || !!(globalThis.matchMedia && matchMedia('(display-mode: standalone)').matches);   // opened from the Home Screen
-  var OPEN = location.hash === '#open';   // from Open in the app: the kept shape, even when a photo is waiting
+  var OPEN = /^#(open|mesh)$/.test(location.hash), ON = location.hash === '#mesh';   // from Open or Mesh in the app: the kept shape, even when a photo is waiting
 
   function keep(k, v) { try { if (v === null) localStorage.removeItem('femmobile.full.' + k); else localStorage.setItem('femmobile.full.' + k, v); } catch (e) { /* a private tab may refuse */ } }
   function kept(k) { try { return localStorage.getItem('femmobile.full.' + k); } catch (e) { return null; } }
@@ -61,13 +61,17 @@
   /* ---------- the shape, kept in the app's own store ---------- */
   var writing = Promise.resolve(true);
   function sizes() { return { width: $('width').textContent, height: $('height').textContent, depth: $('depth').textContent }; }
+  /* the shape for the mesher of the app, as keep.js tells it */
+  function solid() {
+    var M = Shape.mesh(), i, V; if (!M) return null; V = new Float32Array(M.V.length); for (i = 0; i < V.length; i += 3) { V[i] = M.V[i + 1]; V[i + 1] = -M.V[i]; V[i + 2] = M.V[i + 2]; } return { V: V, T: Uint32Array.from(M.T), mm: M.mm };
+  }
   var Shape = P3DShape({
     say: say, busy: function () { return busy; }, away: function () { show('unkept', false); },
     store: {
       get: function (k) { return K.get(k); },
       put: function (k, v) {
-        if (k !== 'shape' || v) { var about = k === 'shape' ? sizes() : null; writing = K.put(k, v).then(function (ok) { show('unkept', !ok && Shape.has()); return ok && about ? K.put('about', about).then(function () { return true; }) : !!ok; }); return writing; }
-        return Promise.all([K.del('shape'), K.del('about')]);   // taken away; its Undo writes it again
+        if (k !== 'shape' || v) { var about = k === 'shape' ? sizes() : null, M = about ? solid() : null; if (M && M.mm) show('ask', false); writing = (about ? K.all({ shape: v, about: about, mesh: M }) : K.put(k, v)).then(function (ok) { show('unkept', !ok && Shape.has()); return !!ok; }); return writing; }
+        return K.all({ shape: null, about: null, mesh: null });   // taken away; its Undo writes it again
       }
     }
   });
@@ -141,7 +145,17 @@
   }
   var sure = false, away = false;
   $('back1').addEventListener('click', leave); $('done').addEventListener('click', leave);
-  $('fix').addEventListener('click', function () { Promise.race([K.put('go', { to: 'outline', at: Date.now(), made: made }), new Promise(function (ok) { setTimeout(ok, 1000); })]).then(leave); });
+  function to(way) { way.at = Date.now(); Promise.race([K.put('go', way), new Promise(function (ok) { setTimeout(ok, 1000); })]).then(leave); }       // where the app opens
+  var going = false;
+  function onward(turn) {   // to the mesher of the app, which needs real sizes
+    if (busy || (going && !(turn > 0))) return; going = true;
+    if (!turn && document.activeElement && document.activeElement.blur) document.activeElement.blur();      // a number that is still being typed counts
+    var M = solid(); if (!M && Shape.has() && !(turn > 200)) { setTimeout(function () { onward((turn || 0) + 1); }, 50); return; } going = false; if (!M) return;       // the shape is still being worked out
+    if (!M.mm) { show('ask', true); $('long').scrollIntoView({ block: 'center' }); $('long').focus({ preventScroll: true }); return; }
+    to({ to: 'mesh', m: M });
+  }
+  $('mesh').addEventListener('click', function () { onward(0); });
+  $('fix').addEventListener('click', function () { to({ to: 'outline', made: made }); });
   $('go').addEventListener('click', function () { if (!busy && image) build(main === 'fast').catch(stopped); });
   $('other').addEventListener('click', function () { if (!busy && image) build(false).catch(stopped); });
   $('stop').addEventListener('click', function () { keep('left', '1'); busy = false; location.reload(); });   // loading the page again ends every step at once and gives all memory back
@@ -165,7 +179,7 @@
     if (photo) { made = photo.made; how = photo.by || ''; image = P3D.framed(photo.px, photo.w, photo.h, 512); }
     if (!image) {
       await Shape.again(function () { return true; });
-      if (Shape.has()) show('foot', true); if (photo || !Shape.has()) { if (photo) $('noneText').textContent = 'Nothing is left of the object in this cut-out. Go back to Photo and pick the object again.'; else if (OPEN) $('noneText').textContent = 'The full 3D object is no longer on this device. Go back to Photo and make a new one.'; show('none', true); }
+      if (Shape.has()) { show('foot', true); if (ON) { try { history.replaceState(null, '', '#open'); } catch (e) { /* the address keeps its ending */ } onward(0); } } if (photo || !Shape.has()) { if (photo) $('noneText').textContent = 'Nothing is left of the object in this cut-out. Go back to Photo and pick the object again.'; else if (OPEN) $('noneText').textContent = 'The full 3D object is no longer on this device. Go back to Photo and make a new one.'; show('none', true); }
       return;
     }
     photo = null; if (was && kept('of') !== String(mark())) was = null; seen();       // what is told of another picture is over

@@ -34,7 +34,9 @@ details{margin-top:14px}
 summary{cursor:pointer;min-height:44px;line-height:44px;font-weight:600}
 #log{width:100%;height:160px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px;resize:vertical}
 footer{position:sticky;bottom:0;z-index:3;background:var(--panel);border-top:1px solid var(--line);padding:8px 16px;padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}
-footer .btn{max-width:608px;margin:0 auto}
+footer .two,footer p{max-width:608px;margin:0 auto}
+footer p{margin-bottom:8px;color:var(--danger);font-size:14px;font-weight:600}
+footer .btn{margin:0}
 </style>
 <link rel="stylesheet" href="../photo3d/shape.css">
 </head>
@@ -74,7 +76,7 @@ footer .btn{max-width:608px;margin:0 auto}
 <button type="button" class="btn" id="copy">Copy the report</button>
 </details>
 </main>
-<footer id="foot" hidden><button type="button" class="btn main" id="done">Done</button></footer>
+<footer id="foot" hidden><p id="ask" role="alert" hidden>Type one length you know first, such as the height. The cells need its real size.</p><div class="two"><button type="button" class="btn" id="mesh">Mesh</button><button type="button" class="btn main" id="done">Done</button></div></footer>
 <script src="../photo3d/light/net.js"></script>
 <script src="../photo3d/light/store.js"></script>
 <script src="../photo3d/size.js"></script>
