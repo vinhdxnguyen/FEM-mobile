@@ -114,7 +114,7 @@ The plates and shells use a flat four-node element that bends, shears and stretc
 
 **Your own shape** opens an STL file (**Open an STL file** in Parameters), fills it with cells and solves it. The **Car**, 4.4 m long and drawn for this app, is meshed the same way. **Parameters** has the mesh (Coarse, Normal or Fine), the material, the unit of the file and what the shape is: a **solid** block, or a **thin wall** of one thickness along the surface.
 
-**A solid.** A grid of equal boxes is laid over the shape. Boxes well inside stay eight-node bricks (hex8). Near the surface the nodes are moved onto it, and a box that the surface cuts is split into wedges, pyramids and tetrahedra. These cells carry extra nodes in the middle of the sides they do not share with a brick, because a tetrahedron with corner nodes only is much too stiff in bending. The mesh is refused, with the reason in words, when the surface is open or the wall is thinner than the cells can show.
+**A solid.** A grid of equal boxes is laid over the shape. Boxes well inside stay eight-node bricks (hex8). Near the surface the nodes are moved onto it, and a box that the surface cuts is split into wedges, pyramids and tetrahedra. These cells carry extra nodes in the middle of the sides they do not share with a brick, because a tetrahedron with corner nodes only is much too stiff in bending. The sharp edges of the shape become unbroken lines of nodes, while the strips of a cylinder drawn with twelve flat sides or more are known as a curve and not as edges, whatever the size of the cells. The mesh is refused, with the reason in words, when the surface is open or the wall is thinner than the cells can show.
 
 **A thin wall.** The surface is covered with four-sided faces, and each becomes one hex8 through the wall (a wedge where three sides are all that fits). The hex8 of a wall is a solid shell: it bends without locking, and it can carry layers as a plate does. Where two walls meet they share a mitred corner.
 
@@ -126,16 +126,27 @@ Largest mesh of each (Node on a cloud machine, not a phone). The shape of a cell
 |---|---|---|---|---|---|---|---|
 | Turbine blade, cells | 1,937 | 90.4% / 99.4% | 10,650 | 0.081 / 0.994 | 0.3 s | 0.4 s, 24 MB | 0.8 s, 22 MB |
 | Floater w/ internal, cells | 25,251 | 86.6% / 98.8% | 139,122 | 0.037 / 0.997 | 1.2 s | 6.2 s, 367 MB | 6.8 s, 446 MB |
-| Car, solid | 33,807 | 87.9% / 96.3% | 151,563 | 0.133 / 1.000 | 2.4 s | 6.5 s, 102 MB | 37 s, 1,234 MB |
-| Car, thin wall | 12,973 | 96.3% / 97.9% | 75,030 | 0.271 / 0.998 | 5.4 s | 4.2 s, 115 MB | 11 s, 206 MB |
+| Car, solid | 33,826 | 87.9% / 96.4% | 151,764 | 0.313 / 1.000 | 3.0 s | 6.8 s, 103 MB | 43 s, 1,218 MB |
+| Car, thin wall | 12,928 | 96.6% / 98.2% | 74,892 | 0.433 / 0.998 | 6.6 s | 4.7 s, 116 MB | 12 s, 206 MB |
 
 The few cells in the joints between plates, where three or more walls meet, are flatter than this (worst 0.004 in the blade, 0.018 in the floater); they hold little volume.
 
 **Against the plates, on Fine.** The tip of the blade rises 3.385 m, 0.9% more than beam theory and 1.4% more than the plates. Its peak von Mises stress is 2.3% higher than the plates', and nine of its first ten frequencies are within 3.5%; the sixth is 9.7% higher. The floater under its weight and its water moves 0.8% more than the plates, its peak stress is 2.4% lower, and its first ten frequencies are within 1.3%.
 
-**The car has nothing to be compared with.** As a solid block it moves 0.025, 0.025 and 0.026 mm under 100 kN on the three meshes, which says that the mesh is fine enough for the movement; a block of aluminium says nothing of a real car. As a shell of 2 mm steel the movement is 13.1, 12.7 and 14.3 mm and still changes from mesh to mesh, and the same shell in cells half as large bends more. Take it as a test of the mesher.
+**The car has nothing to be compared with.** As a solid block it moves 0.024, 0.025 and 0.026 mm under 100 kN on the three meshes, which says that the mesh is fine enough for the movement; a block of aluminium says nothing of a real car. As a shell of 2 mm steel the movement is 13.1, 12.6 and 14.4 mm and still changes from mesh to mesh, and the same shell in cells half as large bends more. Take it as a test of the mesher.
 
-**Limits.** One size of cell all over, so a gap or a wall narrower than about one and a half cells is closed or left out, and the app says so. The sharp edges of a solid come out bevelled over about a cell. Sharp inner corners have a peak stress that keeps growing with a finer mesh. Heat is not offered on these cells. The vibration modes of the solid car on Fine need more than 1.2 GB, which a phone may refuse; Normal needs 526 MB.
+**Near the edges.** Cells within two cells of a sharp edge or a rounded rim, on Coarse / Normal / Fine. No cell of these four shapes is shaped worse than 0.3 on any mesh.
+
+| Shape | Cells there | Hex8 there, by number | Shape there, mean | Shape there, worst |
+|---|---|---|---|---|
+| Pipe with a branch | 1,228 / 1,758 / 3,457 | 36 / 37 / 36% | 0.76 / 0.73 / 0.70 | 0.41 / 0.39 / 0.34 |
+| Bracket | 1,128 / 2,219 / 3,350 | 94 / 89 / 92% | 0.96 / 0.95 / 0.97 | 0.38 / 0.51 / 0.54 |
+| Arch bridge | 1,458 / 3,566 / 6,466 | 65 / 86 / 88% | 0.87 / 0.94 / 0.95 | 0.40 / 0.30 / 0.35 |
+| Car, solid | 4,327 / 5,659 / 8,042 | 55 / 60 / 61% | 0.80 / 0.82 / 0.82 | 0.33 / 0.40 / 0.31 |
+
+The pipe under 20 kN has its largest von Mises stress at the held rim: 36.0, 38.2 and 47.8 MPa, which keeps growing as it should beside a rigid hold. Two cells away from the hold the largest is 29.6, 30.0 and 30.4 MPa.
+
+**Limits.** One size of cell all over, so a gap or a wall narrower than about one and a half cells is closed or left out, and the app says so. A slanted bar only two cells thick loses up to 5% of its volume at its edges; from four cells across it is below 1%. Sharp inner corners and the edge of a rigid hold have a peak stress that keeps growing with a finer mesh. When the largest stress of a solid shape sits beside a rigid hold or in a badly shaped cell, the result says so, and Details gives the largest stress two cells or more away from there. Heat is not offered on these cells. The vibration modes of the solid car on Fine need more than 1.2 GB, which a phone may refuse; Normal needs 526 MB.
 
 ### ML Plate: a model trained on the solver
 
@@ -258,7 +269,7 @@ So the heat solve is a small part of a coupled answer: the stress solve that fol
 All the heavy arithmetic runs in one WebAssembly module (about 540 KB) built from the Rust code in `source/core-rs/`. It has no outside libraries. It uses the vector instructions of the processor (WebAssembly SIMD: Safari 16.4, Chrome 91, Firefox 89 and later). An older browser gets a second build of the same code without them, from the file `femcore-basic.js` beside the page, which only such a browser loads (`femcore-pick.js`). Both builds give the same numbers to the last bit, the second one slower (`test-plain.js`). The screens stay in JavaScript and call the core through a thin loader (`source/src/femcore.js`), so the app is still one page that works offline.
 
 - **Same answers:** for 2D frames, the floater of beams and the static solve of small plate, shell and solid models, the core does the same arithmetic in the same order as FEM Sketch, so the displacements, stresses and frequencies agree with it to the last digit. Larger models are factored in another order, so their answers differ in the last digits. Checked on every example, option and mesh against the version before: movements by less than 1 part in 10 million of the largest, and frequencies by less than 1 in 10 million. Models that float on soft water and mooring springs, with links beside them a thousand times stiffer than their walls, leave any direct solve fewer digits: their slowest frequencies, the drift at about 0.01 Hz, agree to 1 part in 20,000, and with solid cells in them their movements to 3 parts in 100,000 or better. There the present answers are the closer ones: the springs of the floater of solid cells balance its load to 4 parts in a million, where they did to 21.
-- **The mesher** is a second module of 200 KB, `femmesh.wasm`, built from `source/mesh-rs/`: it reads the STL file, checks that its surface is closed and how thick the shape is, and makes the solid (`hexmesh.rs`) or the faces of the wall (`skinmesh.rs`). It is read only when a shape is meshed, and kept with the app when it is saved for offline use.
+- **The mesher** is a second module of 260 KB, `femmesh.wasm`, built from `source/mesh-rs/`: it reads the STL file, checks that its surface is closed and how thick the shape is, and makes the solid (`hexmesh.rs`) or the faces of the wall (`skinmesh.rs`). It is read only when a shape is meshed, and kept with the app when it is saved for offline use.
 - **2D frames** (`band.rs`): the banded stiffness and mass matrices live in the core, which factors them and runs the mode search.
 - **3D floater** (`frame3d.rs`): the dense factorisation, the eigen solver and the subspace iteration for the modes.
 - **Plates, shells and solids** (`element.rs`, `elem3s.rs`, `model3s.rs`): element stiffness and mass, assembly, the solve and the modes. The solver is picked by size:
