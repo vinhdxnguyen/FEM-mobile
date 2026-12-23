@@ -27,6 +27,19 @@ input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
 input[type=file]:focus-visible+.btn{outline:3px solid var(--accent);outline-offset:2px}
 #seen{display:block;width:100%;max-width:280px;aspect-ratio:1;margin:0 auto 10px;border-radius:10px;background:#808080}
 #view{display:block;width:100%;aspect-ratio:1;border-radius:10px;background:var(--chip);touch-action:none}
+#stand{position:relative}
+#marks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#sizes{display:flex;gap:8px;margin:0 0 10px}
+#sizes div{flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+#sizes dt{color:var(--muted);font-size:13px}
+#sizes dd{margin:0;font-weight:650;font-size:18px;overflow-wrap:anywhere}
+.known{display:flex;align-items:center;gap:8px;margin:4px 0 8px}
+.known select,.known input{height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;padding:0 8px;min-width:0}
+.known input{flex:1 1 80px;width:80px}
+details{margin-bottom:8px}
+summary{min-height:44px;display:list-item;padding:10px 0;cursor:pointer;font-weight:600}
+.turn{display:flex;align-items:center;gap:10px;min-height:44px}
+.turn input{flex:1;accent-color:var(--accent)}
 progress{width:100%;height:10px;accent-color:var(--accent)}
 #log{width:100%;height:180px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px;resize:vertical}
 #bad{color:var(--danger);font-weight:600}
@@ -62,9 +75,20 @@ a{color:var(--accent)}
 
 <section id="three" hidden>
 <h2>3. The shape</h2>
-<canvas id="view" role="img" aria-label="The 3D shape. Drag to turn it."></canvas>
-<p class="dim">Drag to turn it, pinch to make it larger. The sides that the photo does not show are guessed.</p>
-<div class="two"><button class="btn" id="plain">Without colours</button><button class="btn" id="save">Save as STL</button></div>
+<div id="stand"><canvas id="view" role="img" aria-label="The 3D shape. Drag to turn it."></canvas><canvas id="marks" aria-hidden="true"></canvas></div>
+<p class="dim">Drag to turn it, pinch to make it larger.</p>
+<dl id="sizes"><div><dt>Width</dt><dd id="width"></dd></div><div><dt>Height</dt><dd id="height"></dd></div><div><dt>Depth</dt><dd id="depth"></dd></div></dl>
+<label for="long">One length you know</label>
+<div class="known"><select id="which" aria-label="Which length"><option value="width">width</option><option value="height">height</option><option value="depth">depth</option></select><input id="long" type="text" inputmode="decimal" autocomplete="off" placeholder="length"><select id="unit" aria-label="Unit"><option>mm</option><option selected>cm</option><option>m</option></select></div>
+<p class="dim" id="hint" role="status"></p>
+<p class="dim">One photo does not show how deep a thing is, so the depth and the hidden sides are guessed. Check them before you use them.</p>
+<p id="unsure" hidden>It is not clear how this shape stands. Please set it upright below.</p>
+<details><summary>Set it upright by hand</summary>
+<label class="turn">Tilt<input type="range" id="tilt" min="-45" max="90" step="0.5"></label>
+<label class="turn">Lean<input type="range" id="lean" min="-45" max="45" step="0.5"></label>
+<label class="turn">Turn<input type="range" id="turn" min="-90" max="90" step="1"></label>
+<button class="btn" id="auto">Set it upright for me</button></details>
+<div class="two"><button class="btn" id="plain">Without colours</button><button class="btn" id="save">Save as STL (mm)</button></div>
 </section>
 
 <section>
@@ -79,6 +103,7 @@ a{color:var(--accent)}
 </main>
 <script src="net.js"></script>
 <script src="store.js"></script>
-<script src="page.js"></script>
+<script src="size.js?v=2"></script>
+<script src="page.js?v=2"></script>
 </body>
 </html>
