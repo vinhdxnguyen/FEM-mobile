@@ -39,6 +39,7 @@ async function app(opts) {
   t.add = () => { const i = t.doc.getElementById('phFile'); Object.defineProperty(i, 'files', { get: () => [{ name: 'a.jpg', type: 'image/jpeg', slice: (a, b) => 'head ' + a + ' ' + b }], configurable: true }); i.dispatchEvent(new t.win.Event('change', { bubbles: true })); };
   return t;
 }
+const F_in = (t, q) => t.win.FEMSolid.inside(t.win.FEMPhoto.sample(t.st().o, 72), q[0], q[1]);
 (async () => {
   // ---------- A. a photo in the app: the finder, and the choice ----------
   const pic = await picture('bracket'), T = truth.bracket.objects[0], W = 640, H = 480, near320 = maskOf(T, W, H, 320, 4);
@@ -52,7 +53,7 @@ async function app(opts) {
   t.add(); await till(() => hold);
   ok(hold.url === 'full3d/cut.js' && hold.type === 'module' && hold.got.px.length === 4 * 320 * 320, 'the photo goes to the finder at its size');
   ok(t.st().step === 'busy' && /20 MB/.test(t.text('phHint')) && t.shown('phSkip'), 'the first time the download is named and can be skipped', t.text('phHint'));
-  hold.onmessage({ data: { say: 'here' } });
+  hold.onmessage({ data: { say: 'here' } }); ok(!t.shown('phSkip'), 'skipping is not offered while it only looks');
   ok(/^Looking/.test(t.text('phHint')) && t.win.localStorage.getItem('femmobile.finder') === '1', 'then it looks');
   hold.onmessage({ data: { m: near320, share: 0.2 } }); await till(() => t.st().step === 'kind');
   ok(hold.gone, 'the finder is closed afterwards, which gives its memory back');
@@ -83,7 +84,7 @@ async function app(opts) {
   t.seen.went.length = 0; t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo');
   ok(alpha(235, 160) === 0 && alpha(240, 230) === 255 && alpha(5, 5) === 0, 'the hole is open in the cut-out', [alpha(235, 160), alpha(240, 230)]);
   { const R = t.st() ? 0 : d.outline.holes[0].o.pts, r = R ? Math.hypot(R[1][0] - R[0][0], R[1][1] - R[0][1]) / 2 : 0; let open = 0, all = 0; for (let y = -30; y <= 30; y++) for (let x = -30; x <= 30; x++) if (Math.hypot(x, y) < r - 2) { all++; if (alpha(Math.round((R[0][0] + R[1][0]) / 2) + x, Math.round((R[0][1] + R[1][1]) / 2) + y) === 0) open++; } ok(all > 50 && open === all, 'all of it', [open, all]); }
-  ok(!('head' in d) && Object.keys(d).join() === 'px,w,h,made,outline' && d.outline.holes.length === 1, 'nothing else of the file goes along but the outline', Object.keys(d));
+  ok(!('head' in d) && Object.keys(d).join() === 'px,w,h,made,by,outline' && /^the network\. Then corrected/.test(d.by) && d.outline.holes.length === 1, 'nothing else of the file goes along but the outline', Object.keys(d));
   { // away from the hole every dot of the rim is as soft as the finder said, which is between the dots of its answer
     const m = maskOf(T, W, H, 320, 4), at = (x, y) => { const u = Math.max(0, Math.min(318.999, (x + 0.5) * 320 / W - 0.5)), v = Math.max(0, Math.min(318.999, (y + 0.5) * 320 / H - 0.5)), a = Math.floor(u), b = Math.floor(v), f = u - a, g = v - b, o = b * 320 + a; return (m[o] * (1 - f) + m[o + 1] * f) * (1 - g) + (m[o + 320] * (1 - f) + m[o + 321] * f) * g; };
     let worst = 0, softs = 0; for (let y = 300; y < 420; y++) for (let x = 200; x < 500; x++) { const s = at(x, y); worst = Math.max(worst, Math.abs(alpha(x, y) / 255 - s)); if (s > 0.1 && s < 0.9) softs++; } ok(softs > 300 && worst < 0.01, 'and away from the change the rim is the one the finder gave', [softs, worst]); }
@@ -115,12 +116,72 @@ async function app(opts) {
   t.click('#bHalfRm'); await till(() => !t.kept().has('photo')); await wait(20); ok(!t.shown('phHalfRow') && t.shown('phFullRow'), 'the unfinished one can be removed too');
   t.kept().set('about', { width: '100%', height: '80%', depth: '70%' }); t.click('#pl2'); t.click('#plP'); await wait(20); ok(/without a typed length/.test(t.text('phFullTxt')), 'without a typed length no size is claimed', t.text('phFullTxt'));
   ok(t.errors.length === 0, 'no errors in the app', t.errors); t.close();
+  // ---------- C2. a white lid before a white wall: the brush ----------
+  {
+    const cup = require('../photo/whitecup')(createCanvas), img = { data: cup.canvas.getContext('2d').getImageData(0, 0, cup.W, cup.H).data, width: cup.W, height: cup.H }, K = 1024 / cup.H;
+    const share = (Q) => { const M = maskOf(Q, cup.W, cup.H, 320, 0); let n = 0, s = 0; for (let y = 0; y < 320; y++) for (let x = 0; x < 320; x++) if (M[y * 320 + x] === 1) { n++; s += d.px[4 * (Math.floor((y + 0.5) * d.h / 320) * d.w + Math.floor((x + 0.5) * d.w / 320)) + 3] / 255; } return s / n; };
+    const sent = async () => { t.seen.went.length = 0; if (t.st().step === 'correct') t.click('#phNext'); t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo'); };
+    const drag = (Q) => { const v = t.ph().view, cv = t.doc.getElementById('phCv'); [['pointerdown', Q[0]], ...Q.slice(1).map((q) => ['pointermove', q]), ['pointerup', Q[Q.length - 1]]].forEach(([k, q]) => { const e = new t.win.MouseEvent(k, { bubbles: true, cancelable: true, clientX: RECT.left + v.ox + q[0] * v.k, clientY: RECT.top + v.oy + q[1] * v.k }); Object.defineProperty(e, 'pointerId', { value: 1 }); cv.dispatchEvent(e); }); };
+    const size = (v) => { const e = t.doc.getElementById('phReach'); e.value = v; e.dispatchEvent(new t.win.Event('input', { bubbles: true })); e.dispatchEvent(new t.win.Event('change', { bubbles: true })); };
+    t = await app({ image: cup.canvas, finder: (w) => setTimeout(() => w.onmessage({ data: { m: maskOf(cup.whole, cup.W, cup.H, 320, 0), share: 0.2 } }), 5) }); await wait(60); t.click('#plP'); t.add(); await till(() => t.st() && t.st().step === 'kind');
+    ok(t.hidden('phNote') && !t.shown('phRetry'), 'with the finder there is nothing to warn of', t.text('phNote')); await sent();
+    ok(share(cup.lid) > 0.97 && share(cup.straw) > 0.93 && share(cup.base) > 0.97 && share([[20, 20], [300, 20], [300, 600], [20, 600]]) === 0, 'the lid, the straw and the base go into the 3D shape', [share(cup.lid), share(cup.straw), share(cup.base)].map((v) => v.toFixed(3))); t.close();
+    let n = 0; t = await app({ image: cup.canvas, finder: (w) => setTimeout(() => w.onmessage({ data: ++n < 3 ? { bad: 'Out of memory' } : { m: maskOf(cup.whole, cup.W, cup.H, 320, 0), share: 0.2 } }), 5) }); await wait(60); t.click('#plP'); t.add(); await till(() => t.st() && t.st().step === 'kind');
+    ok(n === 2 && /because memory ran out/.test(t.text('phNote')) && t.shown('phRetry'), 'a finder that fails twice is told with its reason', t.text('phNote')); t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo');
+    ok(share(cup.lid) < 0.2 && share(cup.straw) === 0, 'the colours alone lose the lid and the straw', [share(cup.lid), share(cup.straw)]);
+    t.add(); await till(() => t.st() && t.st().step === 'kind' && t.shown('phFix')); ok(n === 3 && t.st().net, 'the next photo asks the finder again'); t.click('#phCancel');
+    n = 0; t.add(); await till(() => n === 2 && t.st() && t.st().step === 'kind'); t.click('#phRetry'); ok(t.st().step === 'busy', 'Try again looks once more'); await till(() => t.st().step === 'kind'); ok(n === 3 && t.st().net && t.hidden('phNote') && !t.shown('phRetry'), 'and the object is found'); t.click('#phCancel');
+    // by hand, from the colours alone
+    n = 0; t.add(); await till(() => n === 2 && t.st() && t.st().step === 'kind'); t.click('#phFix'); ok(t.shown('phPaint') && t.shown('phErase') && !t.shown('phBrush') && /Brush: add/.test(t.text('phHint')), 'the brush is offered with the outline', t.text('phHint'));
+    t.click('#phPaint'); ok(t.shown('phBrush') && !t.shown('phSimpler') && !t.shown('phHole') && t.shown('phStop') && t.doc.getElementById('phPaint').classList.contains('on'), 'with the brush in hand only what goes with it shows');
+    size(8); const r = 8 / t.ph().view.k, was = t.st().o.pts.length, body = t.st().obj; drag([[509, 330], [509, 350], [509, 380]]);
+    ok(t.st().loose.length === 1 && t.st().obj === body && /yellow does not touch/.test(t.text('phNote')), 'a stroke in the air waits, and that is said', t.text('phNote'));
+    drag([[375, 540], [640, 540], [640, 505], [375, 505], [375, 470], [640, 470]]); ok(t.st().loose.length === 1 && t.st().obj !== body, 'the lid is painted in');
+    drag([[509, 380], [509, 440]]); ok(t.st().loose.length === 0 && t.hidden('phNote') === false && !/yellow/.test(t.text('phNote')), 'the straw joins it');
+    const all = t.st().obj; t.click('#phErase'); drag([[509, 306], [509, 400]]); ok(t.st().obj !== all && t.st().brush === 'erase', 'the brush rubs out'); t.click('#phUndo'); ok(t.st().obj === all, 'Undo brings it back');
+    for (let i = 0; i < 3; i++) t.click('#phUndo'); ok(t.st().obj === body && !t.st().loose.length && t.st().o.pts.length === was && t.st().scan.objects.filter((q) => q === body).length === 1, 'Undo leads all the way back', [t.st().hist.length, t.st().o.pts.length, was]);
+    t.click('#phPaint'); drag([[375, 540], [640, 540], [640, 505], [375, 505], [375, 470], [640, 470]]); drag([[509, 480], [509, 330]]); t.click('#phStop'); ok(!t.st().brush && t.shown('phSimpler') && !t.shown('phBrush'), 'Stop painting puts the brush down');
+    const S = t.win.FEMPhoto.sample(t.st().o, 72); await sent();
+    { const A = maskOf(S, cup.W, cup.H, 320, 0); let off = 0, area = 0; for (let y = 0; y < 320; y++) for (let x = 0; x < 320; x++) { const a = d.px[4 * (Math.floor((y + 0.5) * d.h / 320) * d.w + Math.floor((x + 0.5) * d.w / 320)) + 3] / 255; area += A[y * 320 + x]; off += Math.abs(a - A[y * 320 + x]); } ok(off / area < 0.03, 'what the screen shows is what is built', (off / area).toFixed(4)); }
+    ok(share(cup.lid) > 0.9 && share(cup.straw) > 0.75 && /Then corrected by hand/.test(d.by), 'the painted lid and straw go into the 3D shape', [share(cup.lid).toFixed(3), share(cup.straw).toFixed(3), d.by]);
+    // a part painted onto what the finder found
+    ok(/^the colours alone\. .*Out of memory/.test(d.by), 'and the report gets the reason word for word', d.by);
+    n = 5; t.add(); await till(() => t.st() && t.st().step === 'kind' && t.st().net); t.click('#phFix'); t.click('#phPaint'); size(8); drag([[640, 600], [760, 600], [760, 740], [640, 740]]); t.click('#phStop'); await sent();
+    ok(share([[700, 590], [750, 590], [750, 610], [700, 610]]) > 0.97 && share(cup.lid) > 0.97 && share([[690, 650], [718, 650], [718, 690], [690, 690]]) < 0.03, 'a handle can be painted onto what the finder found, with its gap', [share([[700, 590], [750, 590], [750, 610], [700, 610]]), share([[690, 650], [718, 650], [718, 690], [690, 690]])]);
+    ok(t.errors.length === 0, 'no errors with the brush', t.errors); t.close();
+    // the brush beside everything else
+    {
+      const P2 = truth.dshape.objects[0], pd = await picture('dshape'), pt = await picture('two'), pp = await picture('plate'), F2 = (T, im, g) => ({ m: maskOf(T, im.img.width, im.img.height, 320, g), w: 320, h: 320, net: true });
+      t = await app({}); await wait(60); t.click('#plP');
+      t.ph().open(pd.img, pd.pic, F2(P2, pd, 2)); t.click('#phFix'); ok(t.st().holes.length === 1, 'a hole that the finder filled is there'); t.click('#phPaint'); size(4); const b = t.st().obj.box; drag([[b[0] + 2, b[1] + (b[3] - b[1]) / 2], [b[0] - 6, b[1] + (b[3] - b[1]) / 2]]);
+      ok(t.st().obj.touched && t.st().holes.length === 1 && t.st().holes[0].on, 'and a dab of the brush leaves it', t.st().holes.length); const h0 = t.st().hist.length, mid = [(b[0] + b[2]) / 2, b[3] - 8]; drag([[-200, -200], [-150, -200]]); ok(t.st().hist.length === h0 && !t.st().loose.length, 'a stroke beside the picture does nothing');
+      { const v = t.ph().view, cv = t.doc.getElementById('phCv'), ev = (k, q, id) => { const e = new t.win.MouseEvent(k, { bubbles: true, cancelable: true, clientX: RECT.left + v.ox + q[0] * v.k, clientY: RECT.top + v.oy + q[1] * v.k }); Object.defineProperty(e, 'pointerId', { value: id }); cv.dispatchEvent(e); }; ev('pointerdown', [10, 10], 1); ev('pointerdown', [80, 80], 2); ev('pointercancel', [80, 80], 2); ok(t.st().drag && t.st().drag.id === 1, 'a second finger does not end the stroke'); ev('pointercancel', [10, 10], 1); ok(!t.st().drag, 'its own does'); }
+      drag([[30, 30], [40, 30]]); ok(t.st().loose.length === 1, 'a stroke in the air'); t.click('#phErase'); drag([mid, [mid[0] + 10, mid[1]]]); ok(t.st().loose.length === 1, 'erasing elsewhere leaves it waiting'); t.click('#phStop'); ok(!t.st().loose.length && /left out/.test(t.text('phNote')), 'putting the brush down leaves it out, and says so', t.text('phNote')); t.click('#phUndo'); ok(t.st().loose.length === 1 && t.st().brush === 'add', 'Undo shows it again, with the brush');
+      t.click('#phCancel');
+      // holes put in by hand
+      const PL = truth.plate.objects[0], o4 = () => { t.ph().open(pp.img, pp.pic, F2(PL, pp, 2)); t.click('#phFix'); }; o4(); const q = t.st().obj.box, at = (x, y) => [q[0] + x * (q[2] - q[0]), q[1] + y * (q[3] - q[1])], r = (id) => t.click(id);
+      r('#phHole'); drag([at(0.3, 0.5)]); drag([at(0.7, 0.5)]); r('#phHole'); const N = t.st().holes.length; ok(N >= 2 && t.st().holes.filter((h) => h.own).length === 2, 'two holes by hand', N); r('#phSquare'); r('#phPaint'); size(5); drag([at(0.5, 0.02), at(0.5, -0.05)]); ok(t.st().holes.length === N, 'squared up and painted there are still as many holes', [t.st().holes.length, N]);
+      size(16); drag([at(0.24, 0.5), at(0.36, 0.5)]); size(16); drag([at(0.26, 0.45), at(0.34, 0.45)]); drag([at(0.26, 0.55), at(0.34, 0.55)]); ok(t.st().holes.length === N - 1, 'a hole can be painted shut', [t.st().holes.length, N]); r('#phErase'); size(16); drag([at(0.7, 0.5), at(0.7, 1.1)]); ok(t.st().holes.length === N - 2, 'and rubbed open to the edge', [t.st().holes.length, N]); r('#phCancel');
+      // Paint it by hand starts from nothing, also after another object was picked
+      t.ph().open(pt.img, pt.pic); const w1 = t.st().scan.objects[0], w2 = truth.two.objects.map((T) => T.reduce((s, p) => [s[0] + p[0] / T.length, s[1] + p[1] / T.length], [0, 0])); if (t.st().step === 'pick') drag([w2[0]]); r('#phFlat'); r('#phBack'); r('#phBack'); r('#phDraw'); size(20); drag([w2[1], [w2[1][0] + 60, w2[1][1]], [w2[1][0] + 60, w2[1][1] + 50]]);
+      ok(t.st().step === 'correct' && t.st().obj !== w1 && !t.st().obj.root && !t.st().hist.length && F_in(t, w2[1]), 'painting by hand makes an object of its own'); r('#phNext'); ok(t.st().step === 'kind', 'and then the choice comes', t.st().step); r('#phFlat'); r('#phNext'); ok(t.st().step === 'size', 'a flat part goes on to its length'); r('#phCancel'); ok(t.errors.length === 0, 'no errors', t.errors); t.close();
+      // back from the full 3D object: what found the object is remembered, and a painted outline is not offered to be thrown away
+      n = 0; t = await app({ image: cup.canvas, session: { 'femmobile.full.fix': '1' }, bases: new Map([['femmobile-full3d', new Map([['kept', new Map([['photo', Object.assign({}, d, { by: 'the colours alone. The tool that finds the object did not run, because memory ran out. This is it. (Out of memory)' })]])]])]]) }); await till(() => t.st() && t.st().step === 'correct');
+      t.click('#phNext'); ok(/did not run, because memory ran out/.test(t.text('phNote')) && !/Out of memory/.test(t.text('phNote')), 'back from the full 3D object the warning is still there', t.text('phNote')); t.click('#phFix'); t.click('#phPaint'); size(8); drag([[500, 480], [600, 480]]); t.click('#phNext'); ok(t.hidden('phNote') && !t.shown('phRetry'), 'after a correction by hand it is gone', t.text('phNote')); t.seen.went.length = 0; t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo'); ok(/^the colours alone.*Out of memory\) Then corrected by hand\.$/.test(d.by), 'and the report still says what found it', d.by); t.close();
+    }
+    // nothing at all is found: the whole object by hand
+    const blank = createCanvas(600, 800), bg = blank.getContext('2d'); bg.fillStyle = '#e4e4e6'; bg.fillRect(0, 0, 600, 800);
+    t = await app({ image: blank, finder: (w) => setTimeout(() => w.onmessage({ data: { m: new Float32Array(320 * 320), share: 0 } }), 5) }); await wait(60); t.click('#plP'); t.add(); await till(() => t.st() && t.st().step === 'pick');
+    ok(/saw none/.test(t.text('phNote')) && t.shown('phDraw') && !t.shown('phRetry'), 'when the finder sees nothing, that is said and painting is offered', t.text('phNote')); t.click('#phDraw'); size(20); drag([[200, 300], [400, 300], [400, 500], [200, 500], [200, 400], [400, 400]]);
+    ok(t.st().step === 'correct' && t.st().o && t.st().brush === 'add' && t.errors.length === 0, 'the whole object can be painted', t.errors); t.close();
+  }
   // ---------- D. without the finder, without a connection, without a store ----------
   t = await app({ image: pic.image, finder: (w) => setTimeout(() => w.onmessage({ data: { bad: 'no connection' } }), 5) }); await wait(60); t.click('#plP'); t.add(); await till(() => t.st() && t.st().step === 'kind');
-  ok(t.st().step === 'kind' && !t.st().net && /could not be loaded/.test(t.text('phNote')), 'when the finder cannot be loaded, the app looks by itself and says so', t.text('phNote'));
-  t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo'); ok(alpha(240, 230) === 255 && alpha(400, 150) === 0, 'and its outline is the cut-out'); t.close();
+  ok(t.st().step === 'kind' && !t.st().net && /did not run, because it could not be downloaded/.test(t.text('phNote')) && /can miss parts/.test(t.text('phNote')) && t.shown('phRetry') && t.seen.workers.length === 2, 'when the finder does not run, not the second time either, the app looks by itself and says so', t.text('phNote'));
+  t.click('#phFix'); t.click('#phBack'); ok(/did not run/.test(t.text('phNote')), 'and goes on saying so');
+  t.click('#phFull'); await till(() => t.seen.went.length); d = t.kept().get('photo'); ok(alpha(240, 230) === 255 && alpha(400, 150) === 0 && /^the colours alone\. .*no connection/.test(d.by), 'and its outline is the cut-out, with the reason for the report', d.by); t.close();
   t = await app({ image: pic.image, finder: () => {} }); await wait(60); t.click('#plP'); t.add(); await till(() => t.seen.workers.length); t.click('#phSkip'); await till(() => t.st() && t.st().step === 'kind');
-  ok(t.st().step === 'kind' && t.seen.workers[0].gone && t.hidden('phNote'), 'the download can be skipped'); t.add(); await till(() => t.seen.workers.length === 2); t.click('#phCancel'); ok(t.st() === null && t.seen.workers[1].gone, 'Cancel ends the finder too'); t.close();
+  ok(t.st().step === 'kind' && t.seen.workers[0].gone && /went on without/.test(t.text('phNote')) && t.shown('phRetry'), 'the download can be skipped, and what that means is said'); t.add(); await till(() => t.seen.workers.length === 2); t.click('#phCancel'); ok(t.st() === null && t.seen.workers[1].gone, 'Cancel ends the finder too'); t.close();
   t = await app({ offline: true }); await wait(60); t.click('#plP'); t.ph().open(pic.img, pic.pic, { m: near320, w: 320, h: 320 }); t.click('#phFull'); await till(() => t.st().step === 'kind');
   ok(t.seen.went.length === 0 && /needs a connection/.test(t.text('toastP')), 'with no connection it says so and stays', t.text('toastP')); t.close();
   t = await app({ offline: true, saved: true }); await wait(60); t.click('#plP'); t.ph().open(pic.img, pic.pic, { m: near320, w: 320, h: 320 }); t.click('#phFull'); await till(() => t.seen.went.length); ok(t.seen.went.length === 1, 'with the page kept it opens without a connection'); t.close();

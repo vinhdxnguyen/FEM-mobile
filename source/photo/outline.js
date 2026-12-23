@@ -551,7 +551,7 @@ var FEMPhoto = (function () {
       rings.push(fit(hc, Math.max(1.6 * f, 0.012 * hyp(hb[2] - hb[0], hb[3] - hb[1])), f));
     });
     Object.defineProperty(d, 'rings', { value: rings, enumerable: false });
-    Object.defineProperty(d, 'px', { value: pc.px, enumerable: false });
+    Object.defineProperty(d, 'px', { value: pc.px, enumerable: false, writable: true });
     return d;
   }
   function scan(img) {
@@ -947,8 +947,86 @@ var FEMPhoto = (function () {
   }
   /* An object from a rough cut-out of the whole picture: m = mw x mh numbers from 0 (ground) to 1 (object), as a trained network gives them.
      It knows what the object is and only roughly where it ends, so it is laid onto the edges of the photo and traced. Where the search by itself
-     found the same object, the small holes that it saw are taken over. The object is put first in the list. Null where the cut-out holds nothing, or everything. */
-  function cutout(sc, m, mw, mh) {
+     found the same object, the small holes that it saw are taken over. The object is put first in the list. Null where the cut-out holds nothing, or everything.
+     exact: the cut-out is the last word on where the object ends. */
+  /* The step onto the edges moves the rim, it must not take a part away: white on a white wall has no edge to hold it. What the rough cut-out In has and M lost is put back
+     where it is more than a strip along the rim: where a dot's way out of In and its way to M add up to more than 3% of the picture. */
+  function restore(M, In, w, h) {
+    var n = w * h, i, d = apart(M, w, h), t = apart(In.map(function (v) { return v ? 0 : 1; }), w, h), most = 0.03 * Math.max(w, h), S = [], put = new Uint8Array(n), q;
+    function near(i, f) { var x = i % w, y = (i - x) / w; if (x > 0) f(i - 1); if (x < w - 1) f(i + 1); if (y > 0) f(i - w); if (y < h - 1) f(i + w); }
+    for (i = 0; i < n; i++) if (In[i] && !M[i] && d[i] + t[i] > most) { put[i] = 1; S.push(i); }
+    for (q = 0; q < S.length; q++) near(S[q], function (j) { if (In[j] && !M[j] && !put[j] && d[j] + t[j] > 0.5 * most) { put[j] = 1; S.push(j); } });
+    if (S.length) for (var k = 0; k < 2; k++) S.slice().forEach(function (i) { near(i, function (j) { if (In[j] && !M[j] && !put[j]) { put[j] = 1; S.push(j); } }); });   // up to what is there
+    for (i = 0; i < n; i++) if (put[i]) M[i] = 1;
+  }
+  /* how far each dot lies from the nearest one that is on, in dots, close enough for this */
+  function apart(M, w, h) {
+    var D = new Float32Array(w * h), x, y, i, s = Math.SQRT2; for (i = 0; i < w * h; i++) D[i] = M[i] ? 0 : 1e6;
+    function by(j, c) { if (D[j] + c < D[i]) D[i] = D[j] + c; }
+    for (y = 0; y < h; y++) for (x = 0; x < w; x++) { i = y * w + x; if (x) by(i - 1, 1); if (y) { by(i - w, 1); if (x) by(i - w - 1, s); if (x < w - 1) by(i - w + 1, s); } }
+    for (y = h - 1; y >= 0; y--) for (x = w - 1; x >= 0; x--) { i = y * w + x; if (x < w - 1) by(i + 1, 1); if (y < h - 1) { by(i + w, 1); if (x) by(i + w - 1, s); if (x < w - 1) by(i + w + 1, s); } }
+    return D;
+  }
+  /* The dots of an object: those that were found, or, for an outline and its holes, what lies inside them. */
+  function dots(sc, ob, o, holes) {
+    var p = sc.work.p, M = new Uint8Array(p.w * p.h), k; if (!o) { for (k = 0; k < ob.px.length; k++) M[ob.px[k]] = 1; return M; }
+    [o].concat(holes).forEach(function (q) {   // even and odd, row by row
+      var S = sample(q, 72), y, i, j; for (y = 0; y < p.h; y++) {
+        var Y = (y + 0.5) * p.f, C = []; for (i = 0, j = S.length - 1; i < S.length; j = i++) if ((S[i][1] > Y) !== (S[j][1] > Y)) C.push(S[i][0] + (S[j][0] - S[i][0]) * (Y - S[i][1]) / (S[j][1] - S[i][1]));
+        C.sort(function (a, b) { return a - b; }); for (i = 0; i + 1 < C.length; i += 2) for (j = Math.max(0, Math.ceil(C[i] / p.f - 0.5)); j < p.w && (j + 0.5) * p.f < C[i + 1]; j++) M[y * p.w + j] ^= 1;
+      }
+    });
+    return M;
+  }
+  /* Painted with a finger. strokes: [{ path, r }], points in the picture and the reach of the brush there; add them or take them away. ob: the object so far, or null
+     where the paint is all there is. hand: { o, holes, o0, holes0 }, its outline and holes as changed by hand and as they were found, or null.
+     Gives the new object, first in the list, with .loose, the strokes that do not hang together with it yet, or { why: 'apart' } where the last stroke
+     does not, { why: 'same' } where the last stroke changes nothing, or { why: 'nothing' } where nothing of use is left. .touched: the dots of the working picture that hands have changed. */
+  function paint(sc, ob, strokes, add, hand) {
+    var p = sc.work.p, w = p.w, h = p.h, n = w * h, was = ob ? hand ? dots(sc, ob, hand.o, hand.holes) : dots(sc, ob) : new Uint8Array(n), M = new Uint8Array(was), T = new Uint8Array(n), did = false, i, x, y;
+    if (ob && ob.touched) T.set(ob.touched);
+    if (hand) { var A = dots(sc, ob, hand.o0, hand.holes0); for (i = 0; i < n; i++) if (A[i] !== was[i]) T[i] = 1; }
+    var on = strokes.map(function (s) {
+      var R = Math.max(0.75, s.r / p.f), P = s.path.map(function (q) { return [q[0] / p.f - 0.5, q[1] / p.f - 0.5]; }), L = new Uint8Array(n); did = false;
+      P.forEach(function (b, i) {
+        var a = P[Math.max(0, i - 1)], vx = b[0] - a[0], vy = b[1] - a[1], l = vx * vx + vy * vy;
+        for (y = Math.max(0, Math.ceil(Math.min(a[1], b[1]) - R)); y <= Math.min(h - 1, Math.max(a[1], b[1]) + R); y++) for (x = Math.max(0, Math.ceil(Math.min(a[0], b[0]) - R)); x <= Math.min(w - 1, Math.max(a[0], b[0]) + R); x++) {
+          var t = l ? Math.max(0, Math.min(1, ((x - a[0]) * vx + (y - a[1]) * vy) / l)) : 0, ex = x - a[0] - t * vx, ey = y - a[1] - t * vy; if (ex * ex + ey * ey <= R * R) { var j = y * w + x; L[j] = 1; if (M[j] !== (add ? 1 : 0)) { did = true; M[j] = add ? 1 : 0; } }
+        }
+      });
+      return L;
+    });
+    if (!did) return { why: 'same' };
+    /* of what hangs together, the piece with the most of the object as it was, and without one the largest */
+    function own(pc) { var c = 0; for (var j = 0; j < pc.px.length; j++) c += was[pc.px[j]]; return c; }
+    var all = pieces(M, w, h).map(function (pc) { return { pc: pc, own: own(pc) }; }).sort(function (a, b) { return b.own - a.own || b.pc.area - a.pc.area; }), best = all[0] && all[0].pc; if (!best || best.area < 40) return { why: 'nothing' };
+    var S = new Uint8Array(n), far; for (i = 0; i < best.px.length; i++) S[best.px[i]] = 1;
+    far = strokes.filter(function (s, k) { return add && !on[k].some(function (v, i) { return v && S[i]; }); }); if (far.indexOf(strokes[strokes.length - 1]) >= 0) return { why: 'apart' };
+    var d = describe(p, best, 1); if (!d) return { why: 'nothing' }; closer(p, d);
+    for (i = 0; i < n; i++) if (S[i] !== was[i]) T[i] = 1;
+    d.loose = far; Object.defineProperty(d, 'touched', { value: T, enumerable: false });
+    sc.objects = [d].concat(sc.objects.filter(function (q) { return q !== ob; })); sc.objects.forEach(function (q, j) { q.id = j + 1; }); return d;
+  }
+  /* The gaps inside an object, those too small to be shown as holes too: where in the working picture they are. A small one that strokes of a brush left between them is none:
+     it was missed, and the outline goes round it. */
+  function gaps(sc, ob) {
+    var p = sc.work.p, w = p.w, h = p.h, M = dots(sc, ob), S = [], i, x, y, q, out = []; function go(j) { if (!M[j]) { M[j] = 2; S.push(j); } }
+    for (x = 0; x < w; x++) { go(x); go((h - 1) * w + x); } for (y = 0; y < h; y++) { go(y * w); go(y * w + w - 1); }
+    for (q = 0; q < S.length; q++) { x = S[q] % w; y = (S[q] - x) / w; if (x) go(S[q] - 1); if (x < w - 1) go(S[q] + 1); if (y) go(S[q] - w); if (y < h - 1) go(S[q] + w); }
+    for (i = 0; i < w * h; i++) M[i] = M[i] ? 0 : 1;
+    pieces(M, w, h).forEach(function (pc) {
+      var T = ob.touched; if (T && pc.px.some(function (j) { return T[j] || (j % w && T[j - 1]) || (j % w < w - 1 && T[j + 1]) || (j >= w && T[j - w]) || (j < w * (h - 1) && T[j + w]); })) return;
+      out = out.concat(pc.px);
+    });
+    return { w: w, h: h, f: p.f, at: out };
+  }
+  /* legs and handles thinner than the fit allows for would be cut short: then a closer fit is looked for, and the closest one taken */
+  function closer(p, o) {
+    var off = misfit(o.contour, o.outline).max, t = o.tol, k; for (k = 0; k < 5 && off > 1.3 * o.tol; k++) {
+      t = Math.max(0.6 * p.f, t / 1.5); var c = fit(o.contour, t, p.f), d = misfit(o.contour, c).max; if (d < off) { off = d; o.tol = t; o.outline = c; o.err = misfit(o.contour, c).rms; }
+    }
+  }
+  function cutout(sc, m, mw, mh, exact) {
     var wk = sc.work, p = wk && wk.p; if (!p || p.w < 16 || p.h < 16 || !(mw > 1 && mh > 1)) return null;
     var w = p.w, h = p.h, n = w * h, a = new Float32Array(n), x, y, i, k;
     for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
@@ -960,16 +1038,13 @@ var FEMPhoto = (function () {
     var rough = most(M); if (!rough || rough.area < Math.max(40, 0.002 * n) || rough.area > 0.95 * n) return null;
     var In = new Uint8Array(n), twin = null, like = 0; for (i = 0; i < rough.area; i++) In[rough.px[i]] = 1;
     sc.objects.forEach(function (o) { var both = 0; for (k = 0; k < o.px.length; k++) both += In[o.px[k]]; var s = both / (rough.area + o.px.length - both); if (s > like) { like = s; twin = o; } });
-    var b = a; [12, 8, 5].forEach(function (r) { b = onEdges(p, b, r, 6); for (i = 0; i < n; i++) b[i] = M[i] = b[i] > 0.5 ? 1 : 0; });   // from far to near: the first look brings a rim that lies well off back to the edge
+    var b = a; if (!exact) { [12, 8, 5].forEach(function (r) { b = onEdges(p, b, r, 6); for (i = 0; i < n; i++) b[i] = M[i] = b[i] > 0.5 ? 1 : 0; }); restore(M, In, w, h); }   // from far to near: the first look brings a rim that lies well off back to the edge
     var o = describe(p, most(M) || rough, 0); if (!o) return null;
-    /* legs and handles thinner than the fit allows for would be cut short: then a closer fit is looked for, and the closest one taken */
-    var off = misfit(o.contour, o.outline).max, t = o.tol; for (k = 0; k < 5 && off > 1.3 * o.tol; k++) {
-      t = Math.max(0.6 * p.f, t / 1.5); var closer = fit(o.contour, t, p.f), d1 = misfit(o.contour, closer).max; if (d1 < off) { off = d1; o.tol = t; o.outline = closer; o.err = misfit(o.contour, closer).rms; }
-    }
+    closer(p, o);
     /* the same object, found by the search: it sees small holes that the cut-out fills */
     if (like >= 0.86) twin.rings.forEach(function (q) {
       var c = boxOf(sample(q, 48)); c = [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2];
-      if (inside(o.contour, c[0], c[1]) && !o.rings.some(function (g) { return inside(sample(g, 48), c[0], c[1]); })) { o.rings.push(q); o.holes++; }
+      if (inside(o.contour, c[0], c[1]) && !o.rings.some(function (g) { return inside(sample(g, 48), c[0], c[1]); })) { o.rings.push(q); o.holes++; var S = sample(q, 48); o.px = o.px.filter(function (j) { return !inside(S, (j % w + 0.5) * p.f, (Math.floor(j / w) + 0.5) * p.f); }); }
     });
     sc.objects = [o].concat(sc.objects.filter(function (q) { var both = 0; for (k = 0; k < q.px.length; k++) both += In[q.px[k]]; return both < 0.5 * q.px.length; }));   // what lies on the object is a part of it, not another object
     sc.objects.forEach(function (q, j) { q.id = j + 1; });
@@ -1000,6 +1075,6 @@ var FEMPhoto = (function () {
     return o;
   }
 
-  return { VERSION: VERSION, scan: scan, at: at, part: part, cutout: cutout, grow: grow, wider: wider, join: join, hole: hole, fit: fit, square: square, turn: turn, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
+  return { VERSION: VERSION, scan: scan, at: at, part: part, cutout: cutout, paint: paint, gaps: gaps, grow: grow, wider: wider, join: join, hole: hole, fit: fit, square: square, turn: turn, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMPhoto;

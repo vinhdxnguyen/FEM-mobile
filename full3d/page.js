@@ -27,7 +27,7 @@
   }
 
   /* ---------- the report and the busy line ---------- */
-  var lines = [], t0 = performance.now(), busy = false, lock = null;
+  var how = '', lines = [], t0 = performance.now(), busy = false, lock = null;
   function say(text, part) {
     var step = text.trim(); if (busy && !/^ /.test(text)) { $('stage').textContent = step; keep('at', step); if (image) keep('of', String(mark())); if (part === undefined) $('bar').removeAttribute('value'); }
     if (busy && part !== undefined) $('bar').value = part;
@@ -99,7 +99,7 @@
     try { await alone(); } catch (e) { $('bad').textContent = e.message; $('badHelp').textContent = 'Go on there, or close that tab first.'; show('fail', true); return; } finally { starting = false; }
     try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () { /* it is kept as long as the browser likes */ }); } catch (e) { /* as above */ }
     Shape.hide(); if (!from) { lines = []; t0 = performance.now(); } start(from ? 'Going on where it was' : 'Getting the neural network');
-    say('  ' + navigator.userAgent); say('  processor cores ' + (navigator.hardwareConcurrency || '?') + ', several at once ' + (isolated ? 'allowed' : 'not allowed'));
+    say('  ' + navigator.userAgent); say('  processor cores ' + (navigator.hardwareConcurrency || '?') + ', several at once ' + (isolated ? 'allowed' : 'not allowed')); if (how) say('  the object was found by ' + how);
     var data = NET + 'triplane_q8.onnx.data', fresh = 0, stays = true, end = 0, k, M, t = performance.now();
     var net = await S.file(NET + 'triplane_q8.onnx', say), small = await S.file(NET + 'decoder.onnx', say);
     P3D.open(net).weights.forEach(function (w) { if (w.file) end = Math.max(end, w.at + w.size); }); var count = Math.ceil(end / S.PIECE), have = new Set(await S.names());
@@ -162,7 +162,7 @@
     here().then(function (h) { dropper(h.any); });
     if (photo && await elsewhere()) { $('noneText').textContent = 'The full 3D object is being built in another tab of this app. Go on there, or close that tab first.'; show('none', true); return; }
     ['at', 'left', 'hidden'].forEach(function (k) { keep(k, null); });
-    if (photo) { made = photo.made; image = P3D.framed(photo.px, photo.w, photo.h, 512); }
+    if (photo) { made = photo.made; how = photo.by || ''; image = P3D.framed(photo.px, photo.w, photo.h, 512); }
     if (!image) {
       await Shape.again(function () { return true; });
       if (Shape.has()) show('foot', true); if (photo || !Shape.has()) { if (photo) $('noneText').textContent = 'Nothing is left of the object in this cut-out. Go back to Photo and pick the object again.'; else if (OPEN) $('noneText').textContent = 'The full 3D object is no longer on this device. Go back to Photo and make a new one.'; show('none', true); }

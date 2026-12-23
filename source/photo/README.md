@@ -52,7 +52,7 @@ The rim of a hole is set anew once it is found. What shows through a hole mostly
 
 ## The object finder
 
-In the app the object is found by U²-Net in its small form (`u2netp`, 4.6 MB, Apache 2.0). `full3d/cut.js` runs it in a worker and gives the cut-out that `cutout` takes. It knows what the object is and only roughly where it ends; `cutout` finds the edge. `try.html`, opened in a browser on the published site, runs the real network on the drawn pictures of this folder, or with `?pic=` on any picture whose site allows it, and holds the outlines against the true ones.
+In the app the object is found by U²-Net in its small form (`u2netp`, 4.6 MB, Apache 2.0). `full3d/cut.js` runs it in a worker and gives the cut-out that `cutout` takes. It knows what the object is and only roughly where it ends; `cutout` finds the edge, but never gives up a whole part that the network saw. `paint` adds and rubs out with strokes of a brush, and `whitecup.js` draws a cup with a white lid in front of a white wall for the tests of both. `try.html`, opened in a browser on the published site, runs the real network on the drawn pictures of this folder, or with `?pic=` on any picture whose site allows it, and holds the outlines against the true ones.
 
 ## Tests
 

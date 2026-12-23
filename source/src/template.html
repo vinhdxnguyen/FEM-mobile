@@ -150,9 +150,9 @@
   <h3>How to use</h3>
   <ol>
     <li><b>Add photo</b>: take or choose a picture of an object. It stays on this device. <span data-full hidden>The first photo downloads about 20 MB, once, for the tool that finds the object.</span></li>
-    <li>If the wrong object is marked, go <b>Back</b> and tap yours.</li>
+    <li>If the wrong object is marked, go <b>Back</b> and tap yours. If a part is missing, <span data-full hidden>press <b>Correct the outline</b>, then </span>press <b>Brush: add</b> and paint over it with a finger, starting on the object. <b>Brush: erase</b> takes a part away, and Undo takes back a stroke. What is inside the outline is what is built.</li>
     <li data-full hidden>Choose <b>Flat part</b>, with exact sizes and a depth you type, or <b>Full 3D object</b>, where a neural network builds the whole shape. The next steps are those of a flat part.</li>
-    <li><b>Check the outline</b> and its holes. Drag a corner to move it, or the small dot on a side to bend it. Use <b>Add a part</b> and tap a part that is missing. Tap a hole to leave it out, or use <b>Add a hole</b> for one that was missed.</li>
+    <li><b>Check the outline</b> and its holes. Drag a corner to move it, or the small dot on a side to bend it. <b>Add a part</b> takes in a part of one colour with a tap. Tap a hole to leave it out, or use <b>Add a hole</b> for one that was missed.</li>
     <li><b>Give one length</b> you know. It sets the size in both directions.</li>
     <li><b>3D model</b>: type the depth, which a photo cannot show, then turn the model with a finger. Every size can be changed: type the width, height or depth, or tap a side or a hole for its own sizes. The straight parts take up a change, and round corners and holes keep their size, unless Keep proportions is on. The model is solid all through. The app cannot solve it yet.</li>
     <li><b>2D sketch</b>, beside 3D model, puts the outline into the sketch as members instead, without its holes.</li>
@@ -243,9 +243,12 @@
   <div id="phStage"><canvas id="phCv"></canvas></div>
   <div id="phPanel">
     <p id="phHint"></p>
-    <p id="phNote" hidden></p>
+    <p id="phNote" aria-live="polite" hidden></p>
     <div id="phTools" class="orow" hidden>
       <button id="phUndo" class="chip">Undo</button>
+      <button id="phPaint" class="chip">Brush: add</button>
+      <button id="phErase" class="chip">Brush: erase</button>
+      <button id="phStop" class="chip" hidden>Stop painting</button>
       <button id="phSimpler" class="chip">Simpler</button>
       <button id="phMore" class="chip">More detail</button>
       <button id="phSquare" class="chip">Square up</button>
@@ -255,6 +258,11 @@
       <button id="phWider" class="chip" hidden>Take more</button>
       <button id="phLess" class="chip" hidden>Take less</button>
       <button id="phHole" class="chip">Add a hole</button>
+    </div>
+    <div id="phBrush" class="orow" hidden><label for="phReach">Brush size</label><input id="phReach" type="range" min="3" max="36" step="1" value="14"></div>
+    <div id="phHelp" class="orow" hidden>
+      <button id="phRetry" class="btn primary">Try again</button>
+      <button id="phDraw" class="btn">Paint it by hand</button>
     </div>
     <div id="phKind" hidden>
       <button id="phFlat" class="btn"><b>Flat part</b><span>For a bracket or a plate, with exact sizes</span></button>
@@ -297,7 +305,7 @@
     <div id="phNav" class="orow">
       <button id="phRemove" class="btn danger" hidden>Remove</button>
       <button id="phBack" class="btn ghost" hidden>Back</button>
-      <button id="phSkip" class="btn" hidden>Go on without it</button>
+      <button id="phSkip" class="btn" hidden>Skip this tool</button>
       <label id="phOther" class="btn ghost" for="phFile" style="display:inline-flex;align-items:center">Other photo</label>
       <button id="phNext" class="btn primary" hidden>Next</button>
     </div>

@@ -304,7 +304,7 @@ function off(p, S) {
     t.click('#phBack'); t.click('#phAdd');
     ok(t.st().step === 'correct' && t.st().adding, 'back at the outline, adding can be switched on again');
     t.click('#phAdd');
-    ok(!t.st().adding && t.text('phAdd') === 'Add a part' && /Drag a corner/.test(t.text('phHint')), 'Stop adding goes back to correcting');
+    ok(!t.st().adding && t.text('phAdd') === 'Add a part' && /drag a corner/.test(t.text('phHint')), 'Stop adding goes back to correcting');
     ok(t.hidden('phWider') && t.hidden('phLess'), 'a joined outline offers no Take more or Take less');
     t.click('#phBack');
     ok(t.st().step === 'pick', 'Back leads to the choice');

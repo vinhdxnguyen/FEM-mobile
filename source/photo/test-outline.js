@@ -239,6 +239,29 @@ function arcs(o) { return o.sweep.filter((s) => s !== 0).length; }
     const s3 = P.scan(g.getImageData(0, 0, W, H)), t0 = Date.now(), found = P.cutout(s3, rough(Q, W, H, 14), 320, 320); ok(found && rms(found.contour, Q) < 5 && Date.now() - t0 < 1500, 'an object of two colours in a cluttered picture is brought to its edges', found && [rms(found.contour, Q).toFixed(1), Date.now() - t0]);
   }
 
+  // ---- white before white: the finder's word, and a finger's ----
+  {
+    const cup = require('./whitecup')(createCanvas), W = cup.W, H = cup.H, img = cup.canvas.getContext('2d').getImageData(0, 0, W, H);
+    const has = (o, Q) => { const S = P.sample(o.outline, 72); let n = 0, k = 0; for (let y = 2; y < H; y += 4) for (let x = 2; x < W; x += 4) if (within(Q, x, y)) { n++; if (within(S, x, y)) k++; } return k / n; };
+    const within = (Q, x, y) => { let s = false; for (let i = 0, j = Q.length - 1; i < Q.length; j = i++) if ((Q[i][1] > y) !== (Q[j][1] > y) && x < (Q[j][0] - Q[i][0]) * (y - Q[i][1]) / (Q[j][1] - Q[i][1]) + Q[i][0]) s = !s; return s; };
+    const sc = P.scan(img), o = P.cutout(sc, rough(cup.whole, W, H, 3), 320, 320);
+    ok(o && has(o, cup.lid) > 0.95 && has(o, cup.straw) > 0.75 && has(o, cup.base) > 0.95, 'a white lid and straw before a white wall stay in the outline', o && [has(o, cup.lid).toFixed(2), has(o, cup.straw).toFixed(2), has(o, cup.base).toFixed(2)]);
+    const s2 = P.scan(img), only = P.at(s2, 500, 700); ok(only && has(only, cup.body) > 0.9 && has(only, cup.lid) < 0.2 && has(only, cup.straw) === 0, 'the search by colour leaves the lid and the straw out', only && [has(only, cup.lid), has(only, cup.straw)]);
+    const zig = (x0, x1, y0, y1, d) => { const Q = []; for (let y = y0, k = 0; y <= y1; y += d, k++) Q.push(k % 2 ? [x1, y] : [x0, y], k % 2 ? [x0, y] : [x1, y]); return Q; };
+    const lid = { path: zig(370, 642, 450, 560, 20), r: 18 }, straw = { path: [[509, 322], [509, 400]], r: 21 }, base = { path: zig(412, 602, 900, 984, 20), r: 20 }, n = s2.objects.length;
+    const far = P.paint(s2, only, [straw], true, null); ok(far.why === 'apart' && s2.objects.length === n, 'a stroke that does not touch the object waits');
+    const a = P.paint(s2, only, [straw, lid], true, null); ok(!a.why && a.loose.length === 1 && has(a, cup.lid) > 0.9, 'the lid is painted in, the straw still hangs in the air', a.why || [a.loose.length, has(a, cup.lid).toFixed(2)]);
+    const b = P.paint(s2, a, [straw, { path: [[509, 390], [509, 440]], r: 21 }], true, null), d = P.paint(s2, b, [base], true, null);
+    ok(!b.why && !b.loose.length && has(b, cup.straw) > 0.9 && has(d, cup.base) > 0.93 && has(d, cup.whole) > 0.95, 'then the straw joins, and the base', [has(b, cup.straw).toFixed(2), has(d, cup.base).toFixed(2), has(d, cup.whole).toFixed(2)]);
+    ok(s2.objects[0] === d && s2.objects.length === n && s2.objects.every((q, i) => q.id === i + 1), 'it stays one object, the first'); const T = d.touched.reduce((s, v) => s + v, 0); ok(T > 1000 && T < d.px.length, 'what was painted is known', [T, d.px.length]);
+    const e = P.paint(s2, d, [{ path: [[509, 300], [509, 412]], r: 40 }], false, null); ok(!e.why && has(e, cup.straw) < 0.3 && has(e, cup.lid) > 0.9, 'the brush rubs out too', has(e, cup.straw));
+    ok(P.paint(s2, e, [{ path: zig(300, 700, 280, 1040, 40), r: 60 }], false, null).why === 'nothing' && s2.objects[0] === e, 'but never the whole object');
+    const z = P.paint(P.scan(img), null, [{ path: zig(380, 630, 460, 980, 30), r: 26 }], true, null); ok(!z.why && has(z, cup.body) > 0.9, 'an object can be painted from nothing'); ok(P.paint(P.scan(img), null, [{ path: [[500, 500]], r: 3 }], true, null).why === 'nothing', 'a dot is no object');
+    const gap = P.scan(img), g1 = P.at(gap, 500, 700), loop = P.paint(gap, g1, [{ path: [[650, 620], [704, 620], [704, 684], [650, 684]], r: 28 }], true, null); ok(!loop.why && loop.touched.some((v, i) => !v && i > 0) && P.gaps(gap, loop).at.length === 0 && !loop.rings.length, 'a slit left between strokes is filled, as the outline shows', [loop.why, P.gaps(gap, loop).at.length, loop.rings && loop.rings.length]);
+    const hand = { o: { pts: cup.body.map((p) => p.slice()), sweep: cup.body.map(() => 0) }, holes: [{ pts: [[450, 700], [550, 700]], sweep: [Math.PI, Math.PI] }], o0: only.outline, holes0: [] }, q = P.paint(P.scan(img), only, [lid], true, hand);
+    ok(!q.why && q.rings.length === 1 && has(q, cup.body) > 0.95, 'corners and holes set by hand stay when the brush follows', q.why || q.rings.length);
+  }
+
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();

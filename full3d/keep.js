@@ -1,5 +1,5 @@
 /* Full 3D object: what the app keeps of it on this device, in a store of its own, so that a try on the test pages never touches it.
-   'photo': the picture with its object cut out, on its way from Photo in the app to this folder, { px (RGBA), w, h, outline }. It goes when the shape is
+   'photo': the picture with its object cut out, on its way from Photo in the app to this folder, { px (RGBA), w, h, by, outline }, by: what found the object. It goes when the shape is
             there.
    'run':   a calculation that was cut short, as photo3d/light/work.js writes it.
    'shape': the finished shape with every change made to it, as photo3d/shape.js writes it.
