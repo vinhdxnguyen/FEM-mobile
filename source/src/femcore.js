@@ -47,6 +47,8 @@ var FEMW = (function () {
   W.done = function () { for (var i = 0; i < live.length; i++) x.wfree(live[i][0], live[i][1]); live.length = 0; };
   /* Result slot as a fresh Float64Array (copied out, so it survives later calls). */
   W.out = function (slot) { var n = x.out_len(slot); if (!n) return new Float64Array(0); return new Float64Array(x.memory.buffer, x.out_ptr(slot), n).slice(); };
+  /* The same slot where the core holds it, not copied: to be read at once, before the next call to the core. */
+  W.view = function (slot) { return new Float64Array(x.memory.buffer, x.out_ptr(slot), x.out_len(slot)); };
   W.clear = function () { x.out_clear(); };
   return W;
 })();

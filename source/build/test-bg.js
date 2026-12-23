@@ -11,6 +11,7 @@ async function until(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 < (
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const toast = (t) => { const e = t.doc.getElementById('toastS'); return e.hidden ? '' : e.textContent; };
 function same(a, b) { if (!a || !b || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false; return true; }
+function single(a, b) { return !!a && !!b && a.BYTES_PER_ELEMENT === 4 && b.BYTES_PER_ELEMENT === 8 && same(a, Float32Array.from(b)); }   // the screen holds the shapes of modes in single precision
 function openS(hash, mode, extra) { let st = null; const t = HS.open(Object.assign({ hash: hash || '#plate', before: (w) => { st = FW.install(w, { mode }); } }, extra || {})); return { t, st }; }
 const all = [];
 /* the longest time the page's thread went without getting a turn while `during` was pending */
@@ -64,7 +65,7 @@ const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor',
         ok(api.busy() && /^Working out the vibration modes\.\.\./.test(toast(t)), nm + 'Modes says it is working', toast(t));
         ok(await until(() => !!t.ui().modes && !api.busy()), nm + 'modes come from the worker'); jobs++;
         const ma = t.ui().modes, want = ma.worked, mb = w.FEMSX.runModes(t.ex(), t.cfg(), want), lb = mb.modes.filter((q) => !q.rigid).slice(0, ma.list.length);   // a body on springs is asked for six more than it shows
-        ok(ma.list.length === lb.length && ma.list.every((q, i) => q.f === lb[i].f && q.lam === lb[i].lam && q.peak === lb[i].peak && q.mgen === lb[i].mgen && same(q.shape, lb[i].shape)), nm + 'frequencies and shapes are the same', ma.list.length + ' ' + lb.length);
+        ok(ma.list.length === lb.length && ma.list.every((q, i) => q.f === lb[i].f && q.lam === lb[i].lam && q.peak === lb[i].peak && q.mgen === lb[i].mgen && single(q.shape, lb[i].shape)), nm + 'frequencies and shapes are the same', ma.list.length + ' ' + lb.length);
         ok(ma.mass === mb.mass && ma.converged === mb.converged && ma.n === mb.n && JSON.stringify(ma.refs) === JSON.stringify(mb.refs), nm + 'mass and reference values are the same');
       }
     }
@@ -146,7 +147,7 @@ const IDS = ['plate', 'panel', 'roof', 'tank', 'box', 'blade', 'tower', 'rotor',
       const fix3 = p.fix.slice(); let mo = null;
       const pauseM = await longestPause(async () => { mo = await job({ kind: 'modesS', model: { kind: 'shell', X: p.m.X, conn: p.m.conn, emat: p.m.emat }, mat: p.m.mat, fix: fix3, want: 10 }, [fix3.buffer]); });
       const mref = F.modes(p.m, p.fix, 10), nt = mo.r && mo.r.nt;
-      ok(!mo.err && mo.r.res.ok && mo.r.res.shapes.length === 10 * nt && mo.r.res.modes.every((q, j) => q.f === mref.modes[j].f && same(mo.r.res.shapes.subarray(j * nt, (j + 1) * nt), mref.modes[j].shape)), nm + 'modes: same frequencies and shapes', mo.err && JSON.stringify(mo.err));
+      ok(!mo.err && mo.r.res.ok && mo.r.res.shapes.length === 10 * nt && mo.r.res.modes.every((q, j) => q.f === mref.modes[j].f && single(mo.r.res.shapes.subarray(j * nt, (j + 1) * nt), mref.modes[j].shape)), nm + 'modes: same frequencies and shapes', mo.err && JSON.stringify(mo.err));
       ok(mo.prog.length >= 2 && mo.prog.every((q) => q.round > 0) && pauseM < 100, nm + 'modes: a note for every round, and the page stays free', mo.prog.length + ' rounds, longest pause ' + pauseM + ' ms');
       ok(mref.modes[0].shape.buffer === mref.shapes.buffer, nm + 'modes: the shapes are views on one block, not copies');
     }

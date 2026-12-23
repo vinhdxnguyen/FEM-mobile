@@ -331,9 +331,12 @@ var FLOATIN = (function () {
     });
     return { groups: g, plates: plates, beams: beams, total: plates + beams };
   }
+  /* the steel of the whole drawing, worked out once: it is the same at every mesh size. For reading only. */
+  var drawn = null;
+  function drawnSteel() { return drawn || (drawn = steel(build().features)); }
 
   return { STEEL: STEEL, HULL: HULL, THICK: THICK, LEVELS: LEVELS, SECTIONS: SECTIONS, PROPS: PROPS, props: props, DEEP: DEEP, SPACING: SPACING,
     longU: longU, sideV: sideV, stations: stations, partials: partials, longFrom: longFrom, longTo: longTo, hubCorner: hubCorner,
-    outerAngles: outerAngles, centreAngles: centreAngles, placeAngles: placeAngles, build: build, steel: steel, measureOf: measureOf, turned: turned };
+    outerAngles: outerAngles, centreAngles: centreAngles, placeAngles: placeAngles, build: build, steel: steel, drawnSteel: drawnSteel, measureOf: measureOf, turned: turned };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FLOATIN;

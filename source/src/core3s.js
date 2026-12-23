@@ -361,10 +361,11 @@ var FEMS = (function () {
   /* Everything about one line part: its length and axes, and its stiffness K over the unknowns of its two nodes in the model's axes.
      Beams and links also keep kl (the 12 by 12 in their own axes) and B (own end values = B times the nodes' values).
      A beam or a rod with a density also gives M, its mass in the layout of K; springs and links weigh nothing.
-     ref: what linkRef gives for this model, when the caller has it already. use: arrays to work in (ROOM), for a caller that copies K
-     and M away before it asks for the next part; without it each part has its own. */
+     ref: what linkRef gives for this model, when the caller has it already. use: arrays to work in (ROOM), for a caller that is done with
+     K, M, B and kl before it asks for the next part; without it each part has its own. noK: leave K out, for a caller that reads only
+     B and kl (R is always the part's own). */
   var ROOM = { K: new Float64Array(144), M: new Float64Array(144), B: new Float64Array(144), kl: new Float64Array(144), ml: new Float64Array(144) }, NONE = {}, AT0 = [0, 0, 0], UPZ = [0, 0, 1];
-  function linePart(model, l, ref, noMass, use) {
+  function linePart(model, l, ref, noMass, use, noK) {
     var why = lineFault(model, l); if (why) throw new Error('line part: ' + why);
     var D = dims(model), nd = D.nd, nx = 2 * nd, X = model.X, beam = l.kind === 'beam' || l.kind === 'link', K = beam ? null : new Float64Array(nx * nx), i, j;
     use = use || NONE;
@@ -390,7 +391,7 @@ var FEMS = (function () {
       if (l.rho > 0 && !noMass) out.M = B3.btab(out.B, B3.mLocal(L, Number(l.rho), l.sec, kb.py, kb.pz, use.ml), use.M);
     } else { var kk = l.k === undefined ? LINK * (ref || linkRef(model)) : Number(l.k); kl = B3.kLocal(L, 1, 1, { A: kk * L, Iy: kk * L * L * L / 12, Iz: kk * L * L * L / 12, J: kk * L * L * L / 3, Asy: 0, Asz: 0 }, use.kl).k; out.k = kk; }
     out.kl = kl;
-    out.K = B3.btab(out.B, kl, use.K);
+    if (!noK) out.K = B3.btab(out.B, kl, use.K);
     return out;
   }
   /* What every line part carries for nodal values U. N is the pull along the part (push when negative), ext how much longer it got
@@ -399,7 +400,7 @@ var FEMS = (function () {
   function lineForces(model, U) {
     var nd = dims(model).nd, out = [], ref = nLines(model) ? linkRef(model) : 1;
     for (var e = 0; e < nLines(model); e++) {
-      var q = linePart(model, model.lines[e], ref, true), i, j, s;
+      var q = linePart(model, model.lines[e], ref, true, ROOM, true), i, j, s;
       if (!q.kl) {
         var ext = 0;
         if (q.ax) for (i = 0; i < 3; i++) ext += q.ax[i] * (U[nd * q.b + i] - U[nd * q.a + i]);
@@ -421,11 +422,15 @@ var FEMS = (function () {
      gives no firm hold against turning. A joint ties the beam's end node to several nodes of the wall with stiff links, so that
      they move as one rigid piece, as the flange or the end plate of a real joint does. */
   /* Add a node at p = [x, y, z] that belongs to no element yet. Gives its number. */
-  function addNode(model, p) {
-    var n = model.X.length / 3, X = new Float64Array(3 * n + 3);
-    X.set(model.X); X[3 * n] = p[0]; X[3 * n + 1] = p[1]; X[3 * n + 2] = p[2];
+  function addNode(model, p) { return addNodes(model, [p])[0]; }
+  /* Add a node at each of these points in one go, so the coordinates are copied once. Gives their numbers, in the same order. */
+  function addNodes(model, pts) {
+    if (!pts.length) return [];
+    var n = model.X.length / 3, X = new Float64Array(3 * (n + pts.length));
+    X.set(model.X);
+    var out = pts.map(function (p, i) { var o = 3 * (n + i); X[o] = p[0]; X[o + 1] = p[1]; X[o + 2] = p[2]; return n + i; });
     model.X = X;
-    return n;
+    return out;
   }
   /* The nodes of the mesh within r of the point p (nodes that only line parts use are left out), nearest first. */
   function nodesNear(model, p, r) {
@@ -470,17 +475,21 @@ var FEMS = (function () {
       var n = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], s = Math.hypot(n[0], n[1], n[2]) || 1;
       for (k = 0; k < 4; k++) { var m = c[row * e + k], sg = nrm[3 * m] * n[0] + nrm[3 * m + 1] * n[1] + nrm[3 * m + 2] * n[2] < 0 ? -1 : 1; nrm[3 * m] += sg * n[0] / s; nrm[3 * m + 1] += sg * n[1] / s; nrm[3 * m + 2] += sg * n[2] / s; if (te > thick[m]) thick[m] = te; }
     }
+    var bricks = []; for (k = 0; k < nn; k++) if (solid[k]) bricks.push(k);
     for (var i = 0; i < nodes.length; i++) {
       var A = nodes[i], nl = Math.hypot(nrm[3 * A], nrm[3 * A + 1], nrm[3 * A + 2]), best = [-1, -1], bd = [Infinity, Infinity], under = [], foot = 0.525 * thick[A];
       if (!(nl > 0)) throw new Error('seam: node ' + A + ' is not on a shell');
-      for (var B = 0; B < nn; B++) {
-        if (!solid[B] || B === A) continue;
-        var r = [X[3 * B] - X[3 * A], X[3 * B + 1] - X[3 * A + 1], X[3 * B + 2] - X[3 * A + 2]], L = Math.hypot(r[0], r[1], r[2]);
+      var ax = X[3 * A], ay = X[3 * A + 1], az = X[3 * A + 2], n0 = nrm[3 * A], n1 = nrm[3 * A + 1], n2 = nrm[3 * A + 2], far = [Infinity, Infinity];   // far: a square of the distance past which a node on that side cannot count any more
+      for (var h = 0; h < bricks.length; h++) {
+        var B = bricks[h]; if (B === A) continue;
+        var r0 = X[3 * B] - ax, r1 = X[3 * B + 1] - ay, r2 = X[3 * B + 2] - az, dn = r0 * n0 + r1 * n1 + r2 * n2, dd = r0 * r0 + r1 * r1 + r2 * r2;
+        if (dd > far[dn > 0 ? 0 : 1] || dn * dn < 0.8 * dd * nl * nl) continue;   // clearly too far, or clearly off the normal: both with room to spare, so the test below decides every close case
+        var L = Math.hypot(r0, r1, r2);
         if (!(L > 0) || (opt.reach && L > opt.reach)) continue;
-        var cs = (r[0] * nrm[3 * A] + r[1] * nrm[3 * A + 1] + r[2] * nrm[3 * A + 2]) / (L * nl), side = cs > 0 ? 0 : 1;
+        var cs = dn / (L * nl), side = cs > 0 ? 0 : 1;
         if (!(Math.abs(cs) > 0.9)) continue;
         if (L <= foot) under.push(B);
-        if (L < bd[side]) { bd[side] = L; best[side] = B; }
+        if (L < bd[side]) { bd[side] = L; best[side] = B; far[side] = 1.000001 * Math.max(L, foot) * Math.max(L, foot); }
       }
       // the nearest on each side, unless it is far beyond the other side's: then that side has no brick next to the shell
       var near = Math.min(bd[0], bd[1]), ring = under.slice(); best.forEach(function (v, sd) { if (v >= 0 && !(bd[sd] <= foot) && bd[sd] <= 2.5 * near) ring.push(v); });
@@ -490,9 +499,9 @@ var FEMS = (function () {
     return out;
   }
   /* What a joint passes on for nodal values U: the force and the moment about its centre that its links put on the ring together,
-     in the model's axes, and the largest force in a single link. */
-  function jointForces(model, U, jt) {
-    var all = lineForces(model, U), X = model.X, f = [0, 0, 0], m = [0, 0, 0], most = 0, c = jt.centre, i, d;
+     in the model's axes, and the largest force in a single link. lf: what lineForces gives for this same U, when the caller has it already. */
+  function jointForces(model, U, jt, lf) {
+    var all = lf || lineForces(model, U), X = model.X, f = [0, 0, 0], m = [0, 0, 0], most = 0, c = jt.centre, i, d;
     for (i = 0; i < jt.lines.length; i++) {
       var q = all[jt.lines[i]], l = model.lines[jt.lines[i]], R = q.R, fb = [0, 0, 0], mb = [0, 0, 0];
       // the link's own end forces at b (entries 6 to 11) act on the link; the ring gets the opposite. Turn them to the model's axes.
@@ -629,9 +638,11 @@ var FEMS = (function () {
   }
   /* The stress in the wall of every beam and rod for nodal values U, at the points of the surface: id is 'vm' (von Mises),
      'xx' (along the part) or 'tau' (shear in the wall), in Pa. Points of links, springs, masses and legs get NaN: they have no wall.
-     Also gives the largest von Mises value of any beam or rod and the part it is in. */
-  function skinStress(model, sk, U, id, S6) {
-    var B3 = beams(), lf = lineForces(model, U), out = new Float32Array(sk.nv).fill(NaN), per = new Int32Array(sk.nv).fill(-1), top = 0, topAt = -1, q, k;
+     Also gives the largest von Mises value of any beam or rod and the part it is in.
+     lf: what lineForces gives for this same U, when the caller has it already. */
+  function skinStress(model, sk, U, id, S6, lf) {
+    lf = lf || lineForces(model, U);
+    var B3 = beams(), out = new Float32Array(sk.nv).fill(NaN), per = new Int32Array(sk.nv).fill(-1), top = 0, topAt = -1, q, k;
     for (q = 0; q < sk.ql.length; q++) if (sk.kind[q] === 0) for (k = 0; k < 4; k++) per[sk.quad[4 * q + k]] = sk.ql[q];
     for (var v = 0; v < sk.nv; v++) {
       var i = per[v]; if (i < 0) continue;
@@ -850,16 +861,19 @@ var FEMS = (function () {
     st.it++;
     return r === 1;
   }
-  function modesEnd(st) {
+  /* single: the shapes come in single precision, for a screen that only draws them. They are read where the core holds them, with no
+     copy in double precision on the way; every other number is the same. */
+  function modesEnd(st, single) {
     W.x.m3s_modes_end(st.h);
-    var mu = W.out(0), sh = W.out(1), s = W.out(2), nd = st.D.nd, nt = st.D.nn * nd, out = [], i, j;
+    var mu = W.out(0), s = W.out(2), sh = single ? null : W.out(1), nd = st.D.nd, nt = st.D.nn * nd, out = [], i, j;
     W.x.m3s_free(st.h); st.h = -1; st.it = s[0]; st.conv = s[1] === 1; st.sig = s[4];   // the shift may have moved during the rounds
+    var held = single ? W.view(1) : sh; if (single) sh = new Float32Array(held.length);
     for (j = 0; j < st.want; j++) {
-      var lam = mu[j] - st.sig, shp = sh.subarray(j * nt, (j + 1) * nt), mx = 0;   // a view on the one block of shapes: no second copy
+      var lam = mu[j] - st.sig, shp = held.subarray(j * nt, (j + 1) * nt), to = sh.subarray(j * nt, (j + 1) * nt), mx = 0;   // views on the one block of shapes: no second copy
       for (i = 0; i < st.D.nn; i++) mx = Math.max(mx, Math.hypot(shp[nd * i], shp[nd * i + 1], shp[nd * i + 2]));
-      if (mx > 0) for (i = 0; i < nt; i++) shp[i] /= mx;
+      if (mx > 0) for (i = 0; i < nt; i++) to[i] = shp[i] / mx; else if (single) to.set(shp);
       /* the vectors have unit modal mass: with the largest movement set to 1 the modal mass becomes 1 / mx^2 */
-      out.push({ f: sqrt(Math.max(0, lam)) / (2 * Math.PI), lam: lam, shape: shp, rigid: lam < 1e-4 * st.sig, mgen: mx > 0 ? 1 / (mx * mx) : 0, peak: mx });   // peak: the largest movement at unit modal mass, in 1/sqrt(kg)
+      out.push({ f: sqrt(Math.max(0, lam)) / (2 * Math.PI), lam: lam, shape: to, rigid: lam < 1e-4 * st.sig, mgen: mx > 0 ? 1 / (mx * mx) : 0, peak: mx });   // peak: the largest movement at unit modal mass, in 1/sqrt(kg)
     }
     return { ok: true, modes: out, shapes: sh, mass: st.total, iterations: st.it, converged: st.conv, n: st.n, work: st.work, shift: st.sig };
   }
@@ -867,12 +881,12 @@ var FEMS = (function () {
     var st = modesBegin(model, fix, want, opt), r;
     if (!st.ok) return st;
     do { r = modesRound(st); if (r === 'illcond') return fail('illcond'); } while (!r);
-    return modesEnd(st);
+    return modesEnd(st, !!(opt && opt.single));
   }
 
   return { KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
     shellAreas: shellAreas,
-    dims: dims, lamEmat: lamEmat, layerStress: layerStress, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, lamEmat: lamEmat, layerStress: layerStress, signature: signature, LINK: LINK, linePart: linePart, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, addNodes: addNodes, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

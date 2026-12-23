@@ -55,7 +55,7 @@ var FEMBG = (function () {
         var r = FEMHeat.stream(modelS(d), d.hc, d.opt, pass);
         return { r: r, tr: r.ok ? [r.lo.buffer, r.hi.buffer, r.T.buffer] : [] };
       },
-      /* their vibration modes: the shapes come back as one block */
+      /* their vibration modes: the shapes come back as one block, in single precision */
       modesS: function (d) {
         var m = modelS(d), t0 = Date.now(), st = FEMS.modesBegin(m, d.fix, d.want, d.opt || undefined), r;
         if (!st.ok) return { r: { res: st } };
@@ -64,7 +64,7 @@ var FEMBG = (function () {
           if (r === 'illcond') return { r: { res: { ok: false, error: 'illcond', msg: FEMS.MSG.illcond } } };
           pass({ round: st.it });
         } while (!r);
-        r = FEMS.modesEnd(st); r.ms = Date.now() - t0;
+        r = FEMS.modesEnd(st, true); r.ms = Date.now() - t0;
         var nt = r.modes.length ? r.modes[0].shape.length : 0;
         r.modes.forEach(function (q) { q.shape = null; });   // the page makes its views on the block again
         return { r: { res: r, nt: nt }, tr: [r.shapes.buffer] };

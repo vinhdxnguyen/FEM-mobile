@@ -521,7 +521,7 @@ var FEMSX = (function (F, H) {
         if (!ps || (cfg.sup.Base || 'free') !== 'fix' || !alike(cfg)) return out;
         var m = cfg.mats[0], sc = sec(cfg), G = m.E / (2 * (1 + m.nu)), P = ps[0], u = ps[1];
         out.push({ label: 'Movement of the tower top', fe: res.U[top * 6] * u[0] + res.U[top * 6 + 1] * u[1], ref: P * T.H * T.H * T.H / (3 * m.E * sc.Iy) + P * T.H / (G * sc.Asz), unit: 'mm' });
-        var jf = F.jointForces(model, res.U, jt);
+        var jf = F.jointForces(model, res.U, jt, res.parts && res.parts.lines);
         out.push({ label: 'Bending moment through the joint', fe: Math.hypot(jf.m[0], jf.m[1]), ref: P * (T.H - T.split), unit: 'kNm' });
         if (abs(u[0]) > 0.999) out.push({ label: 'Stress along the wall, 6 m up on the side pushed toward', fe: abs(pick.shell(0, side, 'sy', 0)), ref: P * (T.H - model.X[3 * side + 2]) * r / sc.Iy, unit: 'MPa' });
         return out;
@@ -953,16 +953,20 @@ var FEMSX = (function (F, H) {
   /* The floater as parts beside the mesh. With a `skin` (floaterSkin) the columns and the pontoons are the plates of that skin, and each
      node of the frame holds the ring of the wall around it; without one they are beams. The struts are beams either way. */
   function floaterParts(model, level, kLink, fl, skin, keep) {
-    var ids = fl.nodes.map(function (q) { return F.addNode(model, [q.x, q.y, q.z]); }), at = {}, runs = {}, share = {}, lenP = 0;
+    var ids = F.addNodes(model, fl.nodes.map(function (q) { return [q.x, q.y, q.z]; })), at = {}, runs = {}, share = {}, lenP = 0;
     fl.nodes.forEach(function (q, i) { at[q.key] = ids[i]; });
     if (!model.lines) model.lines = [];
     /* An end set off from its node of the frame. A strut ends on the wall of its column, just under the deck: in a hull of plates or cells
        that end is tied to the nodes of the wall it covers (`weld`), as a tube welded on is; in a hull of beams a stiff arm reaches it from
        the column's middle (`weld` null). Neither is drawn: the arm's stick would show through the deck. A pontoon's arm is drawn. */
-    var welds = [], follow = [];
+    var welds = [], follow = [], ends = [];
+    function isOff(off) { return !!off && !!(off[0] || off[1] || off[2]); }
+    fl.elems.forEach(function (e) { [[e.a, e.ra], [e.b, e.rb]].forEach(function (h) { var q = fl.nodes[h[0]], off = h[1]; if (isOff(off)) ends.push([q.x + off[0], q.y + off[1], q.z + off[2]]); }); });
+    ends = F.addNodes(model, ends);   // the ends set off, in the order they are asked for below
+    var nEnd = 0;
     function end(n, off, weld) {
-      if (!off || !(off[0] || off[1] || off[2])) return ids[n];
-      var q = fl.nodes[n], m = F.addNode(model, [q.x + off[0], q.y + off[1], q.z + off[2]]);
+      if (!isOff(off)) return ids[n];
+      var m = ends[nEnd++];
       if (weld) { var jt = F.joint(model, m, weld, { k: kLink }); jt.lines.forEach(function (i) { model.lines[i].inside = true; }); welds.push(jt); return m; }
       var ln = { kind: 'link', a: ids[n], b: m, k: kLink }; if (weld === null) ln.inside = true;
       model.lines.push(ln); return m;
@@ -996,7 +1000,7 @@ var FEMSX = (function (F, H) {
       });
       /* where the wall of a pontoon is one piece with its columns, its first node and its last hold no ring: the plates carry the joints themselves */
       [0, 1, 2].forEach(function (k) { runs['Pontoon ' + (k + 1)].forEach(function (n, j, run) { if (!skin.joined || (j && j < run.length - 1)) joints.push(F.joint(model, n, skin.rings['p' + k + ':' + j], { k: kLink })); }); });
-      var ties = (skin.ties || []).map(function (q) { return F.joint(model, F.addNode(model, q.at), q.nodes, { k: kLink }); });   // the welds of a hull of cells
+      var tied = skin.ties || [], mids = F.addNodes(model, tied.map(function (q) { return q.at; })), ties = tied.map(function (q, i) { return F.joint(model, mids[i], q.nodes, { k: kLink }); });   // the welds of a hull of cells
       joints.concat(ties).forEach(function (jt) { jt.lines.forEach(function (q) { model.lines[q].inside = true; }); });   // bulkheads and welds, hidden by the wall
     }
     /* The springs sit on the middle of a column, inside its wall, so they are not drawn there (`inside`): the screen draws a sign for each
@@ -1517,11 +1521,12 @@ var FEMSX = (function (F, H) {
     if (ex.kind === 'shell') { var sg = c >= 0 ? 1 : -1; return { f: Math.abs(c) > 1e-9 ? p.v * Math.abs(c) : 0, u: [sg * n[0], sg * n[1], sg * n[2]], c: c }; }
     return { f: -c > 1e-9 ? -p.v * c : 0, u: [-n[0], -n[1], -n[2]], c: c };
   }
-  /* Adds the nodal forces of a placed load to F (consistent forces: half of q·L to each end of an edge, the face integrated at 2x2 points). Returns the total force, or null. */
-  function pickForce(ex, p, Fv) {
+  /* Adds the nodal forces of a placed load to F (consistent forces: half of q·L to each end of an edge, the face integrated at 2x2 points). Returns the total force, or null.
+     G: an array of zeros as long as F to work in, for a caller with many loads; it is all zeros again afterwards. */
+  function pickForce(ex, p, Fv, G) {
     var model = ex.model, nd = ex.kind === 'shell' ? 6 : 3, ent = pickEnt(ex, p), k;
     if (!ent || !(p.v > 0) || (p.d === 'w' && (p.t !== 'f' || !Array.isArray(p.wd)))) return null;
-    var u = pickDir(ex, p, ent), tot = [0, 0, 0], G = new Float64Array(Fv.length);
+    var u = pickDir(ex, p, ent), tot = [0, 0, 0]; G = G || new Float64Array(Fv.length);
     if (p.d === 'w') {
       var w = windOn(ex, p, ent), tr = [w.f * w.u[0], w.f * w.u[1], w.f * w.u[2]];
       if (w.f > 0) { if (ex.kind === 'shell') F.shellArea(model, [ent.el], tr, G); else F.solidFace(model, [ent.el], 't', tr, G); }
@@ -1530,7 +1535,9 @@ var FEMSX = (function (F, H) {
     else if (p.t === 'e') for (k = 0; k < 3; k++) { var h = p.v * ent.len * u[k] / 2; G[ent.a * nd + k] += h; G[ent.b * nd + k] += h; }
     else if (ex.kind === 'shell') { if (p.d === 'n') F.shellPressure(model, [ent.el], p.v * (p.s === -1 ? -1 : 1), G); else F.shellArea(model, [ent.el], [p.v * u[0], p.v * u[1], p.v * u[2]], G); }
     else { if (p.d === 'n') F.solidFace(model, [ent.el], 'p', p.v, G); else F.solidFace(model, [ent.el], 't', [p.v * u[0], p.v * u[1], p.v * u[2]], G); }
-    for (var i = 0; i < G.length; i++) if (G[i]) { Fv[i] += G[i]; if (i % nd < 3) tot[i % nd] += G[i]; }
+    pickNodes(ent).sort(function (a, b) { return a - b; }).forEach(function (n) {   // only its own nodes carry anything; one named twice is zero the second time
+      for (var i = n * nd; i < n * nd + nd; i++) if (G[i]) { Fv[i] += G[i]; if (i % nd < 3) tot[i % nd] += G[i]; G[i] = 0; }
+    });
     return tot;
   }
   /* the nodes of a picked node, edge or face, and how a support placed there holds them */
@@ -1572,7 +1579,7 @@ var FEMSX = (function (F, H) {
         else if (l.k === 'f') F.solidFace(model, r.faces, 't', [l.d[0] * l.v / r.size, l.d[1] * l.v / r.size, l.d[2] * l.v / r.size], Fv);
       }
     });
-    if (Array.isArray(cfg.pts)) cfg.pts.forEach(function (p) { pickForce(ex, p, Fv); });
+    if (Array.isArray(cfg.pts) && cfg.pts.length) { var G = new Float64Array(Fv.length); cfg.pts.forEach(function (p) { pickForce(ex, p, Fv, G); }); }
     if (cfg.g && !noWeight) F.weight(model, GRAV, Fv);
     if (cfg.g && ex.afloat) ex.afloat(Fv, cfg);   // a body in the water: its weight comes with the push of the water on the hull
     /* a node of a frame that stands apart from the hull hands what is put on it, and its hold, to its ring, and is itself held still */
@@ -1847,7 +1854,7 @@ var FEMSX = (function (F, H) {
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt; res.maxVmE = topE;   // and the stiffness of the material it is in
     if (topAt >= 0 && ex.kind === 'shell') res.maxVmSharp = ex.blocks.concat(ex.solidBlocks || []).some(function (b) { return b.sharp && Array.prototype.indexOf.call(b.sharp === true ? b.nodes : b.sharp, topAt) >= 0; });   // at or next to a sharp corner of the mesh: on a node of an element that runs out to one
     res.field = fields(ex, cfg, res);
-    if (F.hasParts(ex.model)) res.parts = { lines: F.lineForces(ex.model, res.U), points: F.pointForces(ex.model, res.U), joint: ex.joint ? F.jointForces(ex.model, res.U, ex.joint) : null };
+    if (F.hasParts(ex.model)) { var lf = F.lineForces(ex.model, res.U); res.parts = { lines: lf, points: F.pointForces(ex.model, res.U), joint: ex.joint ? F.jointForces(ex.model, res.U, ex.joint, lf) : null }; }
     var pick = {
       shell: function (bi, node, what, side) { var b = ex.blocks[bi], s = shellStress(rec.blocks[bi], blockIndex(b, node), cfg.mats[b.mat].t, side); return what === 'sx' ? s[0] : what === 'sy' ? s[1] : s[2]; },
       solid: function (node, comp) { return rec.nodal[node * 6 + comp]; },
@@ -1867,8 +1874,9 @@ var FEMSX = (function (F, H) {
     res.U = U; res.R = R;
     return finish(ex, cfg, { nd: base.nd, fix: base.fix, F: base.F, total: base.load, gross: base.gross, plain: true }, res, null);
   }
-  function runModes(ex, cfg, want) {
-    var bc = conditions(ex, cfg), t0 = Date.now(), res = F.modes(ex.model, bc.fix, want || 10);
+  /* single: the shapes in single precision, for the screen (see modesEnd in core3s.js) */
+  function runModes(ex, cfg, want, single) {
+    var bc = conditions(ex, cfg), t0 = Date.now(), res = F.modes(ex.model, bc.fix, want || 10, { single: single });
     if (!res.ok) return res;
     res.ms = Date.now() - t0; res.nd = bc.nd;
     res.refs = ex.modeChecks ? ex.modeChecks(cfg) : null;
@@ -2023,11 +2031,12 @@ var FEMSX = (function (F, H) {
       done(null, res, x);
     }, prog);
   }
-  /* The same in steps, for a screen that wants to stay alive: begin, then round() until it returns true, then end(). */
+  /* The same in steps, for a screen that wants to stay alive: begin, then round() until it returns true, then end(), which gives the
+     shapes in single precision as modesBg does. */
   function modesSteps(ex, cfg, want) {
     var bc = conditions(ex, cfg), st = F.modesBegin(ex.model, bc.fix, want || 10);
     if (!st.ok) return st;
-    return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
+    return { ok: true, st: st, round: function () { return F.modesRound(st); }, end: function () { var r = F.modesEnd(st, true); r.nd = bc.nd; r.refs = ex.modeChecks ? ex.modeChecks(cfg) : null; return r; } };
   }
 
   return { heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,

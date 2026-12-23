@@ -64,8 +64,9 @@
     else { var c = curField(); lo = c.lo; hi = c.hi; if (SK && FEMS.nSolids(EX.model)) { var sf = skinSolid(r, f.id); if (sf.lo < lo) lo = sf.lo; if (sf.hi > hi) hi = sf.hi; } }
     return isFinite(lo) ? [lo, hi] : [0, 0];
   }
-  /* von Mises stress in the walls of the beams and rods of this result, at the points of their surface (worked out once) */
-  function skinVm(r) { return r.skinVm || (r.skinVm = FEMS.skinStress(EX.model, SK, r.U, 'vm', r.solid6)); }
+  /* von Mises stress in the walls of the beams and rods of this result, at the points of their surface (worked out once). What the parts carry is
+     taken from the result, but not for a light state of a run in time, which holds the parts of the resting result beside its own U. */
+  function skinVm(r) { return r.skinVm || (r.skinVm = FEMS.skinStress(EX.model, SK, r.U, 'vm', r.solid6, r.light || !r.parts ? null : r.parts.lines)); }
   /* a stress component or principal stress on the faces of the solid cells drawn with the parts (worked out once for each) */
   function skinSolid(r, id) { var c = r.skinS || (r.skinS = {}); return c[id] || (c[id] = FEMS.skinSolid(EX.model, SK, r.U, id, r.solid6)); }
   /* the colour scale: the range set by hand for this result, or its full range, and the unit */
@@ -328,15 +329,19 @@
       for (k = 0; k < m; k++) PIC.line(QX, QY, QZ, k, (k + 1) % m, zeps);
     }
   }
-  /* The nodal forces of each load by itself, for the arrows. */
+  /* The nodal forces of each load by itself, for the arrows: on says which nodes carry any, n names them in rising order and F holds
+     their forces, three each. */
   function refreshLoads() {
     LV = [];
     CFG.loads.forEach(function (l) {
       var r = EX.byName[l.r]; if (!r || !l.v) return;
-      var q = { l: l, r: r, F: null, mag: null, top: 0 };
+      var q = { l: l, r: r, on: null, n: null, F: null };
       if (l.k !== 'q') {
-        q.F = FEMSX.conditions(EX, { sup: {}, loads: [l], g: 0, mats: CFG.mats }).F; q.mag = new Float32Array(nn);
-        for (var i = 0; i < nn; i++) { q.mag[i] = Math.hypot(q.F[i * ND], q.F[i * ND + 1], q.F[i * ND + 2]); if (q.mag[i] > q.top) q.top = q.mag[i]; }
+        var F = FEMSX.conditions(EX, { sup: {}, loads: [l], g: 0, mats: CFG.mats }).F, mag = new Float32Array(nn), top = 0, n = 0, i;
+        for (i = 0; i < nn; i++) { mag[i] = Math.hypot(F[i * ND], F[i * ND + 1], F[i * ND + 2]); if (mag[i] > top) top = mag[i]; }
+        q.on = new Uint8Array(nn); for (i = 0; i < nn; i++) if (mag[i] > 1e-9 * top) { q.on[i] = 1; n++; }
+        q.n = new Int32Array(n); q.F = new Float64Array(3 * n); n = 0;
+        for (i = 0; i < nn; i++) if (q.on[i]) { q.n[n] = i; q.F[3 * n] = F[i * ND]; q.F[3 * n + 1] = F[i * ND + 1]; q.F[3 * n + 2] = F[i * ND + 2]; n++; }
       }
       LV.push(q);
     });
@@ -595,7 +600,7 @@
         if (len > 0.18) { arrow(x, y, x + sd[0] / len * 46, y + sd[1] / len * 46, col, true); tag(loadText(l), '', x + sd[0] / len * 56, y + sd[1] / len * 56 - 12, col); } else tag(loadText(l) + ' about ' + AX[r.axis || 0], '', x, y, col);
         return;
       }
-      function loaded(p) { return q.mag[p] > 1e-9 * q.top; }
+      function loaded(p) { return q.on[p] === 1; }
       var a = anchor(r, loaded); if (a < 0) return;
       var picks = [a];
       if (l.k !== 'f') {   // a spread load: a few arrows, well apart
@@ -609,7 +614,7 @@
       }
       var zlo = Infinity; if (l.k === 'h') r.nodes.forEach(function (p) { zlo = Math.min(zlo, W0[3 * p + 2]); });
       picks.forEach(function (p, ix) {
-        var F = q.F, sd = onScreen(B, [F[p * ND], F[p * ND + 1], F[p * ND + 2]]), fl = Math.hypot(sd[0], sd[1], sd[2]), x = sx(p), y = sy(p), l2 = Math.hypot(sd[0], sd[1]) / fl;
+        var o = 3 * q.n.indexOf(p), sd = onScreen(B, [q.F[o], q.F[o + 1], q.F[o + 2]]), fl = Math.hypot(sd[0], sd[1], sd[2]), x = sx(p), y = sy(p), l2 = Math.hypot(sd[0], sd[1]) / fl;
         var len = l.k === 'f' ? 46 : 28; if (l.k === 'h') len = 10 + 26 * clamp((l.top - W0[3 * p + 2]) / Math.max(1e-9, l.top - zlo), 0, 1);
         var txt = ix === 0 && ui.mode !== 'support' ? loadText(l) : '';
         if (l2 < 0.2) {   // towards the eye or away from it
@@ -1022,7 +1027,7 @@
   function askFor(want) { asked = want || S.nm; return asked + FEMS.freeMotions(EX.model, FEMSX.conditions(EX, CFG, true).fix); }
   function modesNow(want) {
     var r;
-    try { r = FEMMeter.run('modes', function () { return FEMSX.runModes(EX, CFG, askFor(want)); }); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
+    try { r = FEMMeter.run('modes', function () { return FEMSX.runModes(EX, CFG, askFor(want), true); }); } catch (err) { if (window.console) console.error(err); toast('The calculation stopped on an unexpected error.', 'warn', 6000); return false; }
     if (!r.ok) { toast(r.msg, 'warn', 6000); return false; }
     return modesDone(r);
   }

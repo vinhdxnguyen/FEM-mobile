@@ -182,32 +182,63 @@ var FLOATMESH = (function (I, B3) {
   function zipTris(P, Q, xy) {
     var m = P.length, n = Q.length, loop = P.concat(Q.slice().reverse()), A = 0, k, i, j;
     for (k = 0; k < loop.length; k++) { var a = xy(loop[k]), b = xy(loop[(k + 1) % loop.length]); A += a[0] * b[1] - a[1] * b[0]; }
-    var sg = A >= 0 ? 1 : -1, pp = P.map(xy), qq = Q.map(xy);
+    var sg = A >= 0 ? 1 : -1, pp = P.map(xy), qq = Q.map(xy), N = m * n;
     function score(ids, pts) {   // an element given by its nodes, or a step that adds nothing (a corner where the chains meet)
       var u = [], up = [];
       ids.forEach(function (id, q) { if (u.indexOf(id) < 0) { u.push(id); up.push(pts[q]); } });
-      if (u.length < 3) return { q: Infinity, el: null };
-      return { q: quality(up, sg), el: u };
+      if (u.length < 3) return { q: Infinity, k: 0 };
+      return { q: quality(up, sg), k: u.length };
     }
-    var best = [], from = [];
-    for (i = 0; i < m; i++) { best.push([]); from.push([]); for (j = 0; j < n; j++) { best[i].push(null); from[i].push(null); } }
-    best[0][0] = { min: Infinity, tri: 0, sum: 0 };
-    function better(x, y) { if (!y) return true; var a = Math.round(x.min * 20), b = Math.round(y.min * 20); if (a !== b) return a > b; if (x.tri !== y.tri) return x.tri < y.tri; return x.sum > y.sum; }
+    /* Each side is measured once, from the chain's own nodes or across (i of P to j of Q), and so is the angle of a corner that a triangle and
+       the quad share: the sums are those of quality, on the same numbers. */
+    var lp = new Float64Array(m), lq = new Float64Array(n), lx = new Float64Array(N).fill(-1);
+    for (i = 0; i + 1 < m; i++) lp[i] = Math.hypot(pp[i + 1][0] - pp[i][0], pp[i + 1][1] - pp[i][1]);
+    for (j = 0; j + 1 < n; j++) lq[j] = Math.hypot(qq[j + 1][0] - qq[j][0], qq[j + 1][1] - qq[j][1]);
+    function across(i, j) { var t = i * n + j; if (lx[t] < 0) lx[t] = Math.hypot(pp[i][0] - qq[j][0], pp[i][1] - qq[j][1]); return lx[t]; }
+    function turns(p, o, q) { return sg * area2(p, o, q) > 0; }
+    function corner(p, o, q, hp, hq) { return Math.acos(Math.max(-1, Math.min(1, ((p[0] - o[0]) * (q[0] - o[0]) + (p[1] - o[1]) * (q[1] - o[1])) / (hp * hq)))) / D2R; }
+    /* the best way to each step so far: got, its worst quality, its triangles and the sum of its qualities, and the move that led there (1 along P, 2 along Q, 3 both) */
+    var got = new Uint8Array(N), wMin = new Float64Array(N), wTri = new Int32Array(N), wSum = new Float64Array(N), way = new Uint8Array(N);
+    got[0] = 1; wMin[0] = Infinity;
+    function take(c, t, mv, q, k) {   // from step c to step t with an element of k nodes (0: none) and quality q
+      if (!(q > 0)) return;
+      var min = Math.min(wMin[c], q), tri = wTri[c] + (k === 3 ? 1 : 0), sum = wSum[c] + (k ? q : 0);
+      if (got[t]) { var a = Math.round(min * 20), b = Math.round(wMin[t] * 20); if (a !== b ? a < b : tri !== wTri[t] ? tri > wTri[t] : !(sum > wSum[t])) return; }
+      got[t] = 1; wMin[t] = min; wTri[t] = tri; wSum[t] = sum; way[t] = mv;
+    }
     for (i = 0; i < m; i++) for (j = 0; j < n; j++) {
-      var cur = best[i][j]; if (!cur || cur.min <= 0) continue;
-      var moves = [];
-      if (i + 1 < m) moves.push([i + 1, j, score([P[i], P[i + 1], Q[j]], [pp[i], pp[i + 1], qq[j]])]);
-      if (j + 1 < n) moves.push([i, j + 1, score([P[i], Q[j + 1], Q[j]], [pp[i], qq[j + 1], qq[j]])]);
-      if (i + 1 < m && j + 1 < n) moves.push([i + 1, j + 1, score([P[i], P[i + 1], Q[j + 1], Q[j]], [pp[i], pp[i + 1], qq[j + 1], qq[j]])]);
-      moves.forEach(function (mv) {
-        var sc = mv[2]; if (!(sc.q > 0)) return;
-        var nx = { min: Math.min(cur.min, sc.q), tri: cur.tri + (sc.el && sc.el.length === 3 ? 1 : 0), sum: cur.sum + (sc.el ? sc.q : 0) };
-        if (better(nx, best[mv[0]][mv[1]])) { best[mv[0]][mv[1]] = nx; from[mv[0]][mv[1]] = [i, j, sc.el]; }
-      });
+      var c = i * n + j, up = i + 1 < m, on = j + 1 < n, sc; if (!got[c]) continue;
+      var na = P[i], nb = up ? P[i + 1] : -1, nd = Q[j], ne = on ? Q[j + 1] : -2, pa = pp[i], pb = pp[i + 1], pd = qq[j], pe = qq[j + 1];   // the four corners in turn: a, b along P, then e, d along Q
+      if (na === nd || na === nb || na === ne || nb === nd || nb === ne || nd === ne) {   // the chains meet here
+        if (up) { sc = score([na, nb, nd], [pa, pb, pd]); take(c, c + n, 1, sc.q, sc.k); }
+        if (on) { sc = score([na, ne, nd], [pa, pe, pd]); take(c, c + 1, 2, sc.q, sc.k); }
+        if (up && on) { sc = score([na, nb, ne, nd], [pa, pb, pe, pd]); take(c, c + n + 1, 3, sc.q, sc.k); }
+        continue;
+      }
+      var ad = across(i, j), atA = -1, atD = -1, g1, g2, mn;   // atA: the angle at a from d to b, atD: at d from e to a
+      if (up && turns(pd, pa, pb) && turns(pa, pb, pd) && turns(pb, pd, pa)) {
+        atA = corner(pd, pa, pb, ad, lp[i]); g1 = corner(pa, pb, pd, lp[i], across(i + 1, j)); g2 = corner(pb, pd, pa, across(i + 1, j), ad);
+        mn = Math.min(180, atA, g1, g2); take(c, c + n, 1, 0.6 * mn / 60, 3);
+      }
+      if (on && turns(pd, pa, pe) && turns(pa, pe, pd) && turns(pe, pd, pa)) {
+        g1 = corner(pd, pa, pe, ad, across(i, j + 1)); g2 = corner(pa, pe, pd, across(i, j + 1), lq[j]); atD = corner(pe, pd, pa, lq[j], ad);
+        mn = Math.min(180, g1, g2, atD); take(c, c + 1, 2, 0.6 * mn / 60, 3);
+      }
+      if (up && on && turns(pd, pa, pb) && turns(pa, pb, pe) && turns(pb, pe, pd) && turns(pe, pd, pa)) {
+        if (atA < 0) atA = corner(pd, pa, pb, ad, lp[i]);
+        if (atD < 0) atD = corner(pe, pd, pa, lq[j], ad);
+        g1 = corner(pa, pb, pe, lp[i], across(i + 1, j + 1)); g2 = corner(pb, pe, pd, across(i + 1, j + 1), lq[j]);
+        take(c, c + n + 1, 3, Math.min(Math.min(180, atA, g1, g2, atD), 180 - Math.max(0, atA, g1, g2, atD)) / 90, 4);
+      }
     }
-    if (!best[m - 1][n - 1]) throw new Error('mesh: a strip could not be filled');
-    var els = [], at = [m - 1, n - 1];
-    while (at[0] || at[1]) { var f = from[at[0]][at[1]]; if (f[2]) els.push(f[2]); at = [f[0], f[1]]; }
+    if (!got[N - 1]) throw new Error('mesh: a strip could not be filled');
+    var els = [];
+    i = m - 1; j = n - 1;
+    while (i || j) {   // back along the moves, each giving its element
+      var mv = way[i * n + j]; if (mv & 1) i--; if (mv & 2) j--;
+      var el = (mv === 1 ? [P[i], P[i + 1], Q[j]] : mv === 2 ? [P[i], Q[j + 1], Q[j]] : [P[i], P[i + 1], Q[j + 1], Q[j]]).filter(function (id, q, all) { return all.indexOf(id) === q; });
+      if (el.length > 2) els.push(el);
+    }
     return els.reverse();
   }
   /* a strip, cut into pieces at links (pairs of indices into P and Q that must be element sides) */
@@ -579,7 +610,7 @@ var FLOATMESH = (function (I, B3) {
      plate thickness and each kind of beam gets the density that makes its mass the drawing's: within 0.15 % of steel's at Fine and
      0.75 % at Coarse. Stiffness is left as it is. rho0 keeps steel's own. */
   function fullSteel(m) {
-    var exact = I.steel(I.build().features).groups, copies = { center_column: 1, column: 3, pontoon: 3, strut: 3 }, X = m.X, ne = m.conn.length / 4;
+    var exact = I.drawnSteel().groups, copies = { center_column: 1, column: 3, pontoon: 3, strut: 3 }, X = m.X, ne = m.conn.length / 4;
     var want = function (tag) { var g = tag.replace(/^(column|pontoon|strut)\d\./, '$1.'); return exact[g].kg / copies[g.split('.')[0]]; };
     var P = function (i) { return [X[3 * i], X[3 * i + 1], X[3 * i + 2]]; }, area3 = function (a, b, c) { return 0.5 * Math.hypot.apply(null, cross(sub(b, a), sub(c, a))); };
     var has = m.mat.map(function () { return 0; }), wants = m.mat.map(function () { return 0; }), seen = {};

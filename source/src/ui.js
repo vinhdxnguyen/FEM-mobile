@@ -1049,7 +1049,15 @@ var FEMCount = (function () {
     ctx.globalAlpha = 1; ctx.lineWidth = 2.5;
     S.supports.concat(S.ploads).forEach(function (q) { if (!by.sup[q.id] && !by.pl[q.id]) return; var p = w2s([q.x, q.y]); ctx.beginPath(); ctx.arc(p[0], p[1], 14, 0, 2 * PI); ctx.stroke(); });
   }
+  /* A finger can move more often than the screen shows a new picture, so its moves ask for one repaint a frame. Any other draw() in the
+     meantime (the finger lifts, the size changes) shows the newest state at once and takes the place of the one that waits. */
+  var drawDue = 0;
+  function drawSoon() {
+    if (!window.requestAnimationFrame) draw();
+    else if (!drawDue) drawDue = window.requestAnimationFrame(function () { drawDue = 0; draw(); });
+  }
   function draw() {
+    if (drawDue) { window.cancelAnimationFrame(drawDue); drawDue = 0; }
     if (!ctx || cw < 2 || ch < 2) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.setLineDash([]);
     ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, cw, ch);
@@ -1150,7 +1158,7 @@ var FEMCount = (function () {
       if (gest.type === 'pan') { view.ox += p[0] - gest.last[0]; view.oy += p[1] - gest.last[1]; }
       gest.last = p;
     }
-    draw();
+    drawSoon();
   }
   function onUp(e) {
     if (!ptrs.has(e.pointerId)) return;

@@ -204,7 +204,7 @@ var FLOATINEX = (function (FM, I) {
   function lines(level) {
     return level === 2 ? 'At Fine every stiffener has its own line, as in the 0.8 m mesh the design was checked with. ' : 'At ' + (level ? 'Normal' : 'Coarse') + ' two or three stiffeners side by side share one line, which carries the steel and stiffness of all of them; Fine gives each its own. ';
   }
-  function steelText() { return Math.round(I.steel(I.build().features).total / 1e3).toLocaleString('en-US'); }
+  function steelText() { return Math.round(I.drawnSteel().total / 1e3).toLocaleString('en-US'); }
 
   function build(level, opt, H) {
     var GEO = H.B3.GEO, h = hull(level, H), ballast = h.ballastAt(20);
