@@ -1429,7 +1429,7 @@ var FEMCount = (function () {
     each('#menuTabs button', function (b) { var on = b.getAttribute('data-tab') === tab; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); });
     each('#menu [data-pane]', function (d) { d.hidden = d.getAttribute('data-pane') !== tab; });
     $('menu').scrollTop = 0;
-    if (tab === 'ref') FEMRef.read(); else if (!tab) FEMRef.closed();
+    if (tab === 'ref') FEMRef.read(); else if (!tab) { FEMRef.closed(); each('[aria-controls="menu"]', function (b) { b.setAttribute('aria-expanded', 'false'); }); }
   }
   function closeSheets() { $('backdrop').hidden = true; $('menu').hidden = true; menuTab(''); $('params2').hidden = true; $('details').hidden = true; $('bClear').textContent = 'Clear the whole sketch'; runModes(); }
   var ringPts = FEM.circlePts([0, 0], 1.5, 64, -PI / 2); ringPts[0] = [0, -1.5]; ringPts[32] = [0, 1.5];
@@ -1502,6 +1502,11 @@ var FEMCount = (function () {
     each('#menuTabs button', function (b) { b.addEventListener('click', function () { menuTab(b.getAttribute('data-tab')); }); });
     each('#bParams, #oResult [data-par], #oModes [data-par]', function (b) { b.addEventListener('click', function () { syncAll(); syncEx(); openSheet('params2'); }); });   // in the rows of Draw, Solve and Modes
     $('backdrop').addEventListener('click', closeSheets);
+    /* The top bar stays in sight above the open menu. A tap on it then only closes the menu, like a tap beside it: a second tap on the menu button, or one on a button next to it, which does nothing else. */
+    $('top').addEventListener('click', function (e) {
+      if (!$('menu').hidden) { e.stopPropagation(); $('backdrop').click(); return; }
+      each('[aria-controls="menu"]', function (b) { if (b.contains(e.target)) b.setAttribute('aria-expanded', 'true'); });
+    }, true);
     each('[data-close]', function (b) { b.addEventListener('click', closeSheets); });
     function setSnap(v) { cfg.gridSnap = v; save(); syncAll(); }
     $('tSnap').addEventListener('click', function () { setSnap(!cfg.gridSnap); toast(cfg.gridSnap ? 'New shapes snap to the ' + trim(cfg.grid, 2) + ' m grid.' : 'Grid snap is off.'); });

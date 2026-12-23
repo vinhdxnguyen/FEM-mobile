@@ -24,7 +24,7 @@
     <button id="bUndo" class="ib" aria-label="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
     <button id="bRedo" class="ib" aria-label="Redo" disabled><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     <button id="bFit" class="ib" aria-label="Fit drawing to screen"><svg viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>
-    <button id="bMenu" class="ib" aria-label="How to use, examples and reference"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    <button id="bMenu" class="ib" aria-label="How to use, examples and reference" aria-controls="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </header>
   <main id="stage">
     <canvas id="cv"></canvas>
@@ -108,7 +108,6 @@
     <button id="bModes"><svg viewBox="0 0 24 24"><path d="M2 12c2.5-9 5-9 7.5 0s5 9 7.5 0 3.5-6 5-2"/></svg><span>Modes</span></button>
   </nav>
 </div>
-<div id="backdrop" hidden></div>
 <div id="menu" class="sheet" hidden>
   <div class="head"><h2>FEM Sketch</h2><button class="btn" data-close>Done</button></div>
   <div class="seg" id="menuTabs" role="group" aria-label="What the menu shows"><button data-tab="how" aria-pressed="false">How to use</button><button data-tab="ex" aria-pressed="false">Add examples</button><button data-tab="ref" aria-pressed="false">Reference</button></div>
@@ -152,6 +151,7 @@
   <div id="refList"></div>
   </div>
 </div>
+<div id="backdrop" hidden></div><!-- after the menu, so that the styles can start it under the top bar while the menu is open -->
 <div id="params2" class="sheet" hidden>
   <div class="head"><h2>Parameters</h2><button class="btn" data-close>Done</button></div>
   <div id="ex2"></div>

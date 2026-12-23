@@ -1,11 +1,12 @@
 :root{--bg:#f6f7f9;--panel:#fff;--text:#111827;--muted:#6b7280;--line:#e3e6eb;--accent:#2563eb;--accent-soft:rgba(37,99,235,.12);--chip:#f1f3f6;--danger:#dc2626;--on-accent:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#0e1116;--panel:#171b22;--text:#e6e8ec;--muted:#9aa3b2;--line:#2a303b;--accent:#5b8dff;--accent-soft:rgba(91,141,255,.18);--chip:#222834;--danger:#f87171;--on-accent:#0b1220}}
+:root{--bar:calc(51px + env(safe-area-inset-top,0px))}   /* the height of the top bar, where the menu hangs from */
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--bg);color:var(--text);font:15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 #app{position:fixed;top:0;left:0;right:0;bottom:0;display:flex;flex-direction:column;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-#top{flex:0 0 auto;display:flex;align-items:center;gap:2px;padding:4px 6px;padding-top:calc(4px + env(safe-area-inset-top,0px));padding-left:calc(14px + env(safe-area-inset-left,0px));padding-right:calc(6px + env(safe-area-inset-right,0px));background:var(--panel);border-bottom:1px solid var(--line)}
+#top{flex:0 0 auto;height:var(--bar);display:flex;align-items:center;gap:2px;padding:4px 6px;padding-top:calc(4px + env(safe-area-inset-top,0px));padding-left:calc(14px + env(safe-area-inset-left,0px));padding-right:calc(6px + env(safe-area-inset-right,0px));background:var(--panel);border-bottom:1px solid var(--line)}
 .brand{font-weight:650;font-size:16px}
 .grow{flex:1 1 auto}
 .ib{width:42px;height:42px;border:0;border-radius:10px;background:transparent;display:inline-flex;align-items:center;justify-content:center;padding:0}
@@ -72,6 +73,11 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 #tools #bModes{color:var(--accent);font-weight:600}
 #backdrop{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.4);z-index:20}
 .sheet{position:fixed;left:0;right:0;bottom:0;margin:0 auto;max-width:560px;max-height:88%;overflow:auto;-webkit-overflow-scrolling:touch;background:var(--panel);border-radius:16px 16px 0 0;z-index:21;padding:14px 16px calc(20px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 30px rgba(0,0,0,.25)}
+/* The menu drops down from the top bar, right below its button; every other sheet rises from the bottom. The bar stays in sight: the cloth behind the menu starts under it,
+   and what is left free below the menu is there for a tap beside it and for the bar of the phone. A message of a 3D screen goes behind the open menu, as on the sketch. */
+#menu{top:var(--bar);right:env(safe-area-inset-right,0px);bottom:auto;margin:0 0 0 auto;max-height:calc(100% - var(--bar) - 44px - env(safe-area-inset-bottom,0px));padding-bottom:16px;border-radius:0 0 16px 16px;box-shadow:0 18px 24px -12px rgba(0,0,0,.35)}
+#menu:not([hidden])~#backdrop{top:var(--bar)}
+#menu:not([hidden])~#toast3,#menu:not([hidden])~#toastS{z-index:19}
 .sheet .head{display:flex;align-items:center;margin-bottom:4px}
 .sheet h2{font-size:18px;margin:0;flex:1 1 auto}
 .sheet h3{font-size:12.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:18px 0 8px}
@@ -101,7 +107,7 @@ tr.cur td{color:var(--accent);font-weight:650}
 @media (prefers-color-scheme:dark){.sheet p.warn{color:#fbbf24}}
 #err{position:fixed;left:8px;right:8px;top:8px;z-index:50;background:#7f1d1d;color:#fff;padding:10px 12px;border-radius:10px;font-size:13px}
 
-@media (orientation:landscape) and (max-height:500px){.optsbar{height:22px}#app>#opts,#app>#opts3,#app>#optsS{padding-top:2px}#top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}.ib{height:36px}#opts{padding-top:4px;padding-bottom:4px}.hint{display:none}#tools{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
+@media (orientation:landscape) and (max-height:500px){:root{--bar:calc(41px + env(safe-area-inset-top,0px))}#menu{max-height:calc(100% - var(--bar) - 8px - env(safe-area-inset-bottom,0px))}.optsbar{height:22px}#app>#opts,#app>#opts3,#app>#optsS{padding-top:2px}#top{padding-top:calc(2px + env(safe-area-inset-top,0px));padding-bottom:2px}.ib{height:36px}#opts{padding-top:4px;padding-bottom:4px}.hint{display:none}#tools{padding-top:3px;padding-bottom:calc(3px + env(safe-area-inset-bottom,0px))}#tools button{min-height:40px;flex-direction:row;gap:6px;font-size:13px}}
 table.modes td{white-space:nowrap;padding-left:3px;padding-right:3px}table.modes th{padding:7px 3px;vertical-align:bottom}
 @media (max-width:400px){table.m3 th:nth-child(3),table.m3 td:nth-child(3){display:none}}
 .rfield{height:40px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--text);font-size:16px;padding:0 8px;max-width:100%}

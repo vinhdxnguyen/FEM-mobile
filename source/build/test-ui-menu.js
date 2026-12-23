@@ -1,4 +1,4 @@
-// The menu at the top right of every screen. It opens on three buttons, How to use, Add examples and Reference. A tap on one shows that part and hides the others,
+// The menu at the top right of every screen. It drops down right below the top bar, which stays in sight, and a second tap on its button closes it. It opens on three buttons, How to use, Add examples and Reference. A tap on one shows that part and hides the others,
 // and closing the menu folds all away again. How to use has the steps of the screen it was opened from and the status box with its switch.
 // Add examples has only the examples, under their headings, with ML Plate in a section of its own, Machine learning (ML/DL).
 // What is in Reference, and the ways to it from the examples, is in test-ui-reference.js.
@@ -69,7 +69,35 @@ async function until(f, n) { for (let i = 0; i < (n || 800); i++) { if (f()) ret
   ok(!t.win.FEMSketch3D.ui.on && !t.ui().on && t.win.FEMSketch.state().prims.length > 0 && t.hidden('menu') && t.hidden('menuEx') && lit() === '', 'a sketch picked there goes to the 2D sketch, and the menu closes folded');
   ok(t.errors.length === 0, 'no errors', t.errors.join('\n')); t.close();
 
-  // ---------- 6. the page saved to the home screen has the same menu ----------
+  // ---------- 6. its place, right below the top bar, and the bar while it is open ----------
+  t = H.open({ calm: true }); await t.wait(60);
+  const css = t.doc.querySelector('style').textContent.replace(/\/\*[^]*?\*\//g, ''), rule = (q) => { const m = css.split('}').filter((r) => r.split('{')[0].trim() === q)[0]; return m ? m.split('{')[1] : ''; };
+  const wide = () => t.doc.getElementById('bMenu').getAttribute('aria-expanded') + ',' + t.doc.getElementById('b3Menu').getAttribute('aria-expanded') + ',' + t.doc.getElementById('bSMenu').getAttribute('aria-expanded');
+  ok(/height:var\(--bar\)/.test(rule('#top')) && /(^|;)top:var\(--bar\)/.test(rule('#menu')) && /bottom:auto/.test(rule('#menu')), 'the menu hangs from the lower edge of the top bar', rule('#menu'));
+  ok(/max-height:calc\(100% - var\(--bar\) - \d+px - env\(safe-area-inset-bottom,0px\)\)/.test(rule('#menu')) && /overflow:auto/.test(rule('.sheet')), 'a long part scrolls inside it and ends above the bar of the phone');
+  ok(rule('#menu:not([hidden])~#backdrop') === 'top:var(--bar)' && t.doc.querySelector('#menu ~ #backdrop'), 'the cloth behind it starts under the top bar, which stays in sight');
+  ok(/bottom:0/.test(rule('.sheet')) && ['params2', 'details', 'model3', 'details3', 'modelS', 'detailsS'].every((id) => t.doc.getElementById(id).classList.contains('sheet') && !/top:|bottom:/.test(rule('#' + id))), 'Parameters and Details stay at the bottom');
+  const twice = (btn, i, name) => {
+    const want = ['false', 'false', 'false']; want[i] = 'true';
+    t.click(btn); ok(!t.hidden('menu') && !t.hidden('backdrop') && t.hidden('menuEx') && wide() === want.join(), name + ': the button opens the menu and says so', wide());
+    t.click(btn); ok(t.hidden('menu') && t.hidden('backdrop') && wide() === 'false,false,false', name + ': a second tap closes it', wide());
+    t.click(btn); t.click('#menuTabs [data-tab="ref"]'); t.click(btn + ' svg'); ok(t.hidden('menu') && t.hidden('menuRef') && t.hidden('backdrop'), name + ': and folds away the part that was open');
+    t.click(btn); ok(!t.hidden('menu') && t.hidden('menuRef'), name + ': a third opens it on its three buttons'); t.click('#menu [data-close]'); ok(t.hidden('menu') && wide() === 'false,false,false', name + ': Done closes it as before');
+    t.click(btn); t.click('#backdrop'); ok(t.hidden('menu') && wide() === 'false,false,false', name + ': and so does a tap beside it');
+  };
+  const n2 = () => t.win.FEMSketch.state().prims.length;
+  t.click('#bMenu'); t.click('#menuEx [data-ex="portal"]'); await t.wait(20); twice('#bMenu', 0, '2D sketch');
+  { const n = n2(); ok(n > 0 && !el('bUndo').disabled, 'an example is on the sketch'); t.click('#bMenu'); t.click('#bUndo'); ok(t.hidden('menu') && n2() === n, 'with the menu open, a tap on Undo closes the menu and undoes nothing', n2()); t.click('#bUndo'); ok(n2() !== n, 'the next one undoes', n2()); }
+  t.click('#bMenu'); t.click('#menuEx [data-exo="plate"]'); await t.wait(40); twice('#bSMenu', 2, 'plates, shells and solids');
+  t.click('#bSMenu'); t.click('#bSBack'); ok(t.hidden('menu') && t.hidden('backdrop') && t.ui().on, 'a tap on the way back to the sketch only closes the menu'); t.click('#bSBack'); ok(!t.ui().on, 'the next one goes back');
+  t.click('#bMenu'); t.click('#menuEx #b3Ex'); await t.wait(60); t.click('#model3 [data-x3]'); twice('#b3Menu', 1, 'floater of beams');
+  t.click('#b3Menu'); t.click('#b3Back'); ok(t.hidden('menu') && t.win.FEMSketch3D.ui.on, 'the same on the floater');
+  t.click('#b3Params'); ok(!t.hidden('model3') && t.hidden('menu') && wide() === 'false,false,false', 'Parameters opens by itself'); el('model3').querySelector('[data-ref="tim"]').click(); ok(t.hidden('model3') && !t.hidden('menuRef') && wide() === 'false,true,false', 'a theory there opens in the menu', wide());
+  t.click('#refBack'); ok(!t.hidden('model3') && t.hidden('menu') && !t.hidden('backdrop') && wide() === 'false,false,false', 'and leads back to Parameters', wide());
+  el('model3').querySelector('[data-ref="tim"]').click(); t.click('#b3Menu'); ok(t.hidden('model3') && t.hidden('menu') && t.hidden('backdrop') && !el('refBack'), 'from there the menu button closes it all');
+  ok(t.errors.length === 0, 'no errors', t.errors.join('\n')); t.close();
+
+  // ---------- 7. the page saved to the home screen has the same menu ----------
   const path = require('path');
   t = H.open({ calm: true, file: path.join(__dirname, 'dist', 'pwa', 'index.html') }); await t.wait(60);
   t.click('#bMenu'); ok(folded(), 'the saved app opens its menu on the three buttons');
