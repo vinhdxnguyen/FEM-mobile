@@ -11,7 +11,7 @@
 
   var PHONE = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);   // there the graphics chip's way has a known fault, so the processor comes first
   var LAB = (/[?&]bits=([\d.,]+)/.exec(location.search) || ['', ''])[1].split(',').filter(Boolean).map(Number);
-  var THINGS = (/[?&]things=([a-z,]+)/.exec(location.search) || ['', ''])[1].split(',').filter(Boolean), thing = null;   // drawn things of known size to try it on, with no photo at all
+  var THINGS = (/[?&]things=([a-z,@\/\d.-]+)/.exec(location.search) || ['', ''])[1].split(',').filter(Boolean), thing = null;   // drawn things of known size to try it on, with no photo at all
 
   /* Several processor threads need two headers that only the helper beside this page can add, so the very first visit loads the page once more. */
   var isolated = globalThis.crossOriginIsolated === true;
@@ -119,19 +119,20 @@
       var threads = isolated && kept('photo3dl-one') !== '1' ? Math.min(4, navigator.hardwareConcurrency || 1) : 1, runs = LAB.length ? LAB : [0];
       var work = function (bits, threads) {
         return new Promise(function (ok, no) {
-          var w = new Worker('work.js?v=4', { type: 'module' }); function over(f, v) { w.terminate(); f(v); }
+          var w = new Worker('work.js?v=5', { type: 'module' }); function over(f, v) { w.terminate(); f(v); }
           w.onmessage = function (e) { var d = e.data; if (d.M) { say('Highest memory of the calculation: ' + P3D.mb(d.memory) + ' MB, threads ' + threads); over(ok, d.M); } else if (d.bad) over(no, new Error(d.bad)); else say(d.say, d.part); };
           w.onerror = function (e) { over(no, new Error('The worker stopped: ' + (e.message || 'no reason given'))); };
           w.postMessage({ lib: PLAIN, net: net, small: small, data: data, end: end, image: image, id: mark(), most: MOST, many: bits === 88 ? 1 : MANY, R: GRID, threads: threads, bits: bits, from: from });
         });
       };
       for (k = 0; k < runs.length; k++) {
-        try { M = await work(runs[k], threads); if (LAB.length) { measured(M, runs[k]); if (thing && thing.round) rounded(M); } }
+        try { M = await work(runs[k], threads); if (LAB.length) { if (thing && /[?&]shown/.test(location.search)) shown.push({ name: thing.name, M: { V: M.V, T: M.T } }); measured(M, runs[k]); if (thing && thing.round) rounded(M); } }
         catch (e) { if (threads === 1 || runs[k]) throw e; say('  stopped with ' + threads + ' threads: ' + e.message + '. Going on with one'); if (/thread|worker|memory|time|initial|abort|RangeError/i.test(e.message)) keep('photo3dl-one', '1'); else if (/no solid object|download/i.test(e.message)) throw e; from = await S.get('run'); if (from && from.id !== mark()) from = undefined; M = await work(runs[k], 1); }
       }
     }
     say('DONE. ' + (from ? 'The rest of the way took ' : 'From the start of the network to the shape: ') + P3D.sec(performance.now() - t)); await S.del('run'); keep('photo3dl-tries', null); stop(); Shape.hold(M, null, THINGS.length > 0); await offer(); $('three').scrollIntoView({ behavior: 'smooth' });
   }
+  var shown = [];
   function measured(M, bits) {   // the three sizes as parts of the longest, beside the true ones
     var l = Z.level(M), b = Z.box(Z.turned(M.V, Z.matrix(l))); function parts(v) { var m = Math.max.apply(null, v); return v.map(function (x) { return (100 * x / m).toFixed(0); }).join(' '); }
     say('  RESULT ' + bits + ' bits' + (thing ? ' ' + thing.name : '') + ': tilt ' + l.tilt.toFixed(1) + (thing ? ' (true ' + thing.tilt.toFixed(1) + ')' : '') + ', width height depth ' + parts([b.width, b.height, b.depth]) + (thing ? ' (true ' + parts(thing.size) + ')' : '') + ', triangles ' + M.T.length / 3);
@@ -142,8 +143,9 @@
     say('  RESULT round ' + thing.name + ': width for its height ' + (100 * a / b - 100).toFixed(1) + '% off, outline ' + (100 * off).toFixed(1) + '% off, wall ' + (100 * c.wall / c.wide).toFixed(1) + '% (true ' + (100 * o.wall / 2 / Math.max(o.R(-o.H), o.R(0), o.R(o.H))).toFixed(1) + '%), ends ' + c.ends + ', handle ' + (c.grip ? 'yes' : 'no') + ', not round ' + c.off.toFixed(3) + ', oval ' + c.oval.toFixed(2) + ', ' + ms.toFixed(0) + ' ms');
   }
   async function compare() {
-    await import('./lab.js?v=4'); lines = []; t0 = performance.now(); if (!LAB.length) LAB = [88, 8];
+    await import('./lab.js?v=5'); lines = []; t0 = performance.now(); if (!LAB.length) LAB = [88, 8];
     for (var i = 0; i < THINGS.length; i++) { thing = P3DThings(THINGS[i]); await photo(null, thing.picture); await build(false); }
+    if (shown.length) say('  RESULT shown: ' + P3DShown(shown) + ' bytes');
     say('COMPARED');
   }
 

@@ -48,8 +48,8 @@ globalThis.P3DLab = function (bits, id, say) {
 };
 
 /* Things of known size, drawn as a camera would see them: name, picture, true tilt in degrees and true [width, height, depth]. */
-globalThis.P3DThings = function (name) {
-  'use strict';
+globalThis.P3DThings = function (name) {   // 'car', or seen from elsewhere: 'car@-90/18' (turned -90, 18 degrees above), 'car@-90/18/2' (and from a distance of 2)
+  'use strict'; var asked = name, view = name.split('@')[1]; name = name.split('@')[0]; view = view && view.split('/').map(Number);
   function box(p, c, h, r) { var a = Math.abs(p[0] - c[0]) - h[0] + r, b = Math.abs(p[1] - c[1]) - h[1] + r, d = Math.abs(p[2] - c[2]) - h[2] + r; return Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(d, 0)) + Math.min(Math.max(a, b, d), 0) - r; }
   function round(p, c, k, R, h) { var q = [p[0] - c[0], p[1] - c[1], p[2] - c[2]], a = Math.hypot(q[(k + 1) % 3], q[(k + 2) % 3]) - R, b = Math.abs(q[k]) - h; return Math.hypot(Math.max(a, 0), Math.max(b, 0)) + Math.min(Math.max(a, b), 0); }
   var two = [-1, 1], all = {
@@ -63,15 +63,29 @@ globalThis.P3DThings = function (name) {
   var spins = { mug: { R: function () { return 0.3; }, H: 0.36, wall: 0.04 }, glass: { R: function (z) { return 0.28 + 0.12 * z; }, H: 0.5, wall: 0.03 }, vase: { R: function (z) { return 0.25 + 0.07 * Math.sin(6 * z); }, H: 0.55, wall: 0.04 }, bottle: { R: function (z) { return z < 0.15 ? 0.22 : z < 0.38 ? 0.22 - 0.14 * (z - 0.15) / 0.23 : 0.08; }, H: 0.65, wall: 0 } };
   [['glass', [2.2, 1.2, 1.2], [70, 150, 130]], ['vase', [2.4, -1, 1.1], [190, 120, 60]], ['bottle', [2.6, 0.9, 1], [60, 120, 70]]].forEach(function (q) { var o = spins[q[0]], w = 0; for (var z = -o.H; z <= o.H; z += 0.01) w = Math.max(w, 2 * o.R(z)); all[q[0]] = [q[1], [w, 2 * o.H, w], [q[2]], turned(o.R, o.H, o.wall)]; });
   var o = all[name]; if (!o) throw new Error('There is no ' + name + ' to try.');
-  var n = 400, c = document.createElement('canvas'), g, im, cam = o[0], far = Math.hypot(cam[0], cam[1], cam[2]), f = cam.map(function (v) { return -v / far; }), l = Math.hypot(f[0], f[1]), r = [f[1] / l, -f[0] / l, 0], u = [r[1] * f[2], -r[0] * f[2], r[0] * f[1] - r[1] * f[0]], s = Math.tan(19 * Math.PI / 180), x, y, k;
+  var n = 400, c = document.createElement('canvas'), g, im, cam = o[0], far = Math.hypot(cam[0], cam[1], cam[2]), rad = Math.PI / 180; if (view) { far = view[2] || 3.4; cam = [far * Math.cos(view[1] * rad) * Math.cos(view[0] * rad), far * Math.cos(view[1] * rad) * Math.sin(view[0] * rad), far * Math.sin(view[1] * rad)]; }
+  var f = cam.map(function (v) { return -v / far; }), l = Math.hypot(f[0], f[1]), r = [f[1] / l, -f[0] / l, 0], u = [r[1] * f[2], -r[0] * f[2], r[0] * f[1] - r[1] * f[0]], s = view ? 1.17 / Math.sqrt(far * far - 1.17 * 0.5) : Math.tan(19 * rad), x, y, k, mask = new Uint8Array(n * n);
   c.width = c.height = n; g = c.getContext('2d'); im = g.createImageData(n, n); function near(p) { return Math.min.apply(null, o[3](p)); }
   for (y = 0; y < n; y++) for (x = 0; x < n; x++) {
     var a = (2 * (x + 0.5) / n - 1) * s, b = (1 - 2 * (y + 0.5) / n) * s, d = [0, 1, 2].map(function (k) { return f[k] + a * r[k] + b * u[k]; }), m = Math.hypot(d[0], d[1], d[2]), t = far - 1.3, p = null, v = 1, i = 4 * (y * n + x), col = [205, 210, 205].map(function (q) { return q * (1 - 0.15 * y / n); });
     for (k = 0; k < 90 && t < far + 1.4; k++) { p = [cam[0] + t * d[0] / m, cam[1] + t * d[1] / m, cam[2] + t * d[2] / m]; v = near(p); if (v < 0.002) break; t += 0.95 * v; }
     if (v < 0.004) {
-      var N = [0, 1, 2].map(function (k) { var q = p.slice(), w = p.slice(); q[k] += 2e-3; w[k] -= 2e-3; return near(q) - near(w); }), h = Math.hypot(N[0], N[1], N[2]) || 1, L = 0.38 + 0.62 * Math.max(0, (0.5 * N[0] - 0.4 * N[1] + 0.8 * N[2]) / h / 1.025), parts = o[3](p); col = o[2][parts.indexOf(Math.min.apply(null, parts))].map(function (q) { return q * L; });
+      var N = [0, 1, 2].map(function (k) { var q = p.slice(), w = p.slice(); q[k] += 2e-3; w[k] -= 2e-3; return near(q) - near(w); }), h = Math.hypot(N[0], N[1], N[2]) || 1, L = 0.38 + 0.62 * Math.max(0, (0.5 * N[0] - 0.4 * N[1] + 0.8 * N[2]) / h / 1.025), parts = o[3](p); col = o[2][parts.indexOf(Math.min.apply(null, parts))].map(function (q) { return q * L; }); mask[y * n + x] = 1;
     }
     im.data[i] = col[0]; im.data[i + 1] = col[1]; im.data[i + 2] = col[2]; im.data[i + 3] = 255;
   }
-  g.putImageData(im, 0, 0); return { name: name, picture: c, size: o[1], tilt: Math.asin(cam[2] / far) * 180 / Math.PI, round: spins[name] };
+  g.putImageData(im, 0, 0); return { name: asked, picture: c, mask: mask, cam: { at: cam, s: s, n: n }, size: o[1], tilt: Math.asin(cam[2] / far) / rad, round: spins[name] };
+};
+
+/* The shapes of a comparison as one picture whose dots are the numbers themselves, three bytes a dot, so that a saved picture brings them into other trials. */
+globalThis.P3DShown = function (list) {
+  'use strict';
+  var parts = [], n = 0, W = 1800; list.forEach(function (o) {
+    var name = new TextEncoder().encode(o.name), v = o.M.V.length, t = o.M.T.length, b = new Uint8Array(16 + name.length + 2 * v + 3 * t), d = new DataView(b.buffer), i, p = 16 + name.length, sum = 0; d.setUint32(0, 0x50334453); d.setUint32(4, v); d.setUint32(8, t); d.setUint16(14, name.length); b.set(name, 16);
+    for (i = 0; i < v; i++, p += 2) d.setUint16(p, Math.round((o.M.V[i] + 1.5) / 3 * 65535)); for (i = 0; i < t; i++) { b[p++] = o.M.T[i] >> 16; b[p++] = o.M.T[i] >> 8 & 255; b[p++] = o.M.T[i] & 255; }
+    for (i = 16; i < b.length; i++) sum = (sum + b[i]) % 65521; d.setUint16(12, sum); parts.push(b); n += b.length;
+  });
+  var all = new Uint8Array(n), at = 0; parts.forEach(function (b) { all.set(b, at); at += b.length; }); var c = document.createElement('canvas'), h = c.height = Math.ceil(n / 3 / W); c.width = W; var g = c.getContext('2d'), im = g.createImageData(W, h);
+  for (var i = 0; i < W * h; i++) { for (var k = 0; k < 3; k++) im.data[4 * i + k] = all[3 * i + k] || 0; im.data[4 * i + 3] = 255; } g.putImageData(im, 0, 0);
+  c.style.cssText = 'position:fixed;left:0;top:0;z-index:99;width:' + W / devicePixelRatio + 'px;height:' + h / devicePixelRatio + 'px;image-rendering:pixelated'; c.id = 'shown'; document.body.appendChild(c); return n;
 };

@@ -10,7 +10,7 @@ onmessage = async function (e) {
   var o = e.data;
   try {
     var ort = await import(o.lib), lab = null; ort.env.logLevel = 'error'; ort.env.wasm.numThreads = o.threads; if (o.threads > 1) ort.env.wasm.initTimeout = 20000;   // threads that never start must not hold the page up
-    if (o.bits) { await import('./lab.js?v=4'); lab = P3DLab(o.bits, o.id, say); }
+    if (o.bits) { await import('./lab.js?v=5'); lab = P3DLab(o.bits, o.id, say); }
     var M = await P3D.make({
       ort: ort, how: ['wasm'], net: o.net, small: o.small, read: P3DStore.reader(o.data, o.end, say), image: o.image, most: o.most, many: o.many, R: o.R, say: say, memory: memory, from: o.from,
       keep: lab ? null : function (s) { return P3DStore.put('run', { id: o.id, next: s.next, have: s.have, image: o.image }); },
