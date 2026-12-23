@@ -80,12 +80,43 @@ pub fn join(soup: &[f64], tol: f64) -> (Vec<V3>, Vec<[u32; 3]>, Report) {
     (v, out, r)
 }
 
-/// The sharp sides of a surface: where two triangles meet at more than `angle` (radians), and rims. Gives their two corners each.
-pub fn sharp(v: &[V3], t: &[[u32; 3]], angle: f64) -> Vec<[u32; 2]> {
-    let mut side: HashMap<(u32, u32), (V3, u32, bool)> = HashMap::new(); let c = angle.cos();
-    let nr = |q: &[u32; 3]| unit(cross(sub(v[q[1] as usize], v[q[0] as usize]), sub(v[q[2] as usize], v[q[0] as usize])));
-    for q in t { let n = nr(q); if len(n) == 0.0 { continue; } for k in 0..3 { let (a, b) = (q[k], q[(k + 1) % 3]); let e = side.entry((a.min(b), a.max(b))).or_insert((n, 0, false)); e.1 += 1; if e.1 > 1 && dot(e.0, n) < c { e.2 = true; } if e.1 > 2 { e.2 = true; } } }
-    let mut out: Vec<[u32; 2]> = side.iter().filter(|(_, e)| e.1 == 1 || e.2).map(|(k, _)| [k.0, k.1]).collect(); crate::sort::up(&mut out); out
+/// Where a surface bends: the sides whose two triangles turn against each other by more than 0.05 radians, and those that have not two triangles.
+/// Gives for each its corners, its own turn, and how far the surface turns the same way in all within `far` of it, seen square to the side (infinite for a rim).
+pub fn bends(v: &[V3], t: &[[u32; 3]], far: f64) -> Vec<([u32; 2], f64, f64)> {
+    struct Side { a: u32, b: u32, n: V3, count: u32, turn: f64, out: bool }
+    let mut at: HashMap<(u32, u32), usize> = HashMap::new(); let mut l: Vec<Side> = Vec::new(); let p = |i: u32| v[i as usize];
+    for q in t {
+        let n = cross(sub(p(q[1]), p(q[0])), sub(p(q[2]), p(q[0]))); if !(len(n) > 0.0) { continue; } let n = unit(n);
+        for k in 0..3 { let (a, b, c) = (q[k], q[(k + 1) % 3], q[(k + 2) % 3]);
+            let e = *at.entry((a.min(b), a.max(b))).or_insert_with(|| { l.push(Side { a: a.min(b), b: a.max(b), n, count: 0, turn: 0.0, out: false }); l.len() - 1 }); let e = &mut l[e]; e.count += 1;
+            if e.count == 2 { e.turn = len(cross(e.n, n)).atan2(dot(e.n, n)); e.out = dot(e.n, sub(p(c), p(a))) < 0.0; } }
+    }
+    drop(at); l.retain(|e| e.count != 2 || e.turn > 0.05);
+    let tree = Tree::new(l.len(), |i| { let (a, b) = (p(l[i].a), p(l[i].b)); let (mut lo, mut hi) = (a, a); for k in 0..3 { lo[k] = a[k].min(b[k]); hi[k] = a[k].max(b[k]); } (lo, hi) });
+    l.iter().enumerate().map(|(i, e)| {
+        if e.count != 2 { return ([e.a, e.b], 0.0, f64::INFINITY); }
+        // every side that the plane square to this one in its middle runs through, near by and turning the same way
+        let (a, b) = (p(e.a), p(e.b)); let m = mul(add(a, b), 0.5); let d = unit(sub(b, a)); let mut all = e.turn;
+        tree.within([m[0] - far, m[1] - far, m[2] - far], [m[0] + far, m[1] + far, m[2] + far], |j| {
+            let f = &l[j as usize]; if j as usize == i || f.count != 2 || f.out != e.out { return; } let (q, r) = (p(f.a), p(f.b)); let (x, y) = (dot(sub(q, m), d), dot(sub(r, m), d));
+            if (x > 0.0) == (y > 0.0) { return; } if dist(along(q, sub(r, q), x / (x - y)), m) < far { all += f.turn * dot(unit(sub(r, q)), d).abs(); }
+        });
+        ([e.a, e.b], e.turn, all)
+    }).collect()
+}
+/// The edges of the shape that a mesh with cells of `h` has to keep, as the two corners of each: rims, sides where two triangles meet at 75 degrees or more, and
+/// flatter ones (from 34 degrees) that stand alone. A side stands alone when the surface about it hardly goes on turning the same way within a cell and a half: a
+/// round face drawn with few triangles turns by steps that follow each other, however large its triangles are beside the cells, and is no row of edges.
+/// Edges in all shorter than a cell and a half are roughness, and are left out; so are those shorter than six cells that end in the open, as where a rounding drawn with few triangles
+/// looks like an edge for part of its way.
+pub fn edges(v: &[V3], t: &[[u32; 3]], h: f64) -> Vec<[u32; 2]> {
+    let far = 1.5 * h; let mut out: Vec<[u32; 2]> = bends(v, t, far).into_iter().filter(|q| q.2.is_infinite() || q.1 >= 1.3 || (q.1 >= 0.6 && q.2 < 1.4 * q.1)).map(|q| q.0).collect();
+    // what hangs together, by its length
+    let mut up: HashMap<u32, u32> = HashMap::new(); fn top(up: &mut HashMap<u32, u32>, mut i: u32) -> u32 { loop { let q = *up.entry(i).or_insert(i); if q == i { return i; } let r = up[&q]; up.insert(i, r); i = r; } }
+    for q in &out { let (a, b) = (top(&mut up, q[0]), top(&mut up, q[1])); up.insert(a, b); }
+    let mut long: HashMap<u32, f64> = HashMap::new(); for q in &out { let r = top(&mut up, q[0]); *long.entry(r).or_default() += dist(v[q[0] as usize], v[q[1] as usize]); }
+    let mut meet: HashMap<u32, u32> = HashMap::new(); for q in &out { for i in q { *meet.entry(*i).or_default() += 1; } } let mut open: std::collections::HashSet<u32> = Default::default(); for (&i, &n) in &meet { if n == 1 { open.insert(top(&mut up, i)); } }
+    out.retain(|q| { let r = top(&mut up, q[0]); long[&r] >= if open.contains(&r) { 6.0 * h } else { far } }); crate::sort::up(&mut out); out
 }
 
 #[cfg(test)]
@@ -106,6 +137,6 @@ mod tests {
         let mut text = String::from("solid cube\n"); let mut bin = vec![0u8; 80]; bin.extend(12u32.to_le_bytes());
         for q in s.chunks(9) { text += "facet normal 0 0 0\nouter loop\n"; for p in q.chunks(3) { text += &format!("vertex {} {} {}\n", p[0], p[1], p[2]); } text += "endloop\nendfacet\n"; bin.extend([0u8; 12]); for v in q { bin.extend((*v as f32).to_le_bytes()); } bin.extend([0u8; 2]); }
         let (a, b) = (read(text.as_bytes()).unwrap(), read(&bin).unwrap()); assert_eq!(a, b); assert_eq!(a.len(), 108); assert!(read(b"not a shape").is_none());
-        let (v, t, _) = join(&soup(0.0, 1.0, false), 1e-6); assert_eq!(sharp(&v, &t, 0.7).len(), 12);
+        let (v, t, _) = join(&soup(0.0, 1.0, false), 1e-6); assert_eq!((edges(&v, &t, 0.1).len(), edges(&v, &t, 1.4).len()), (12, 12));
     }
 }

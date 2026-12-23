@@ -1459,7 +1459,7 @@
     if (ui.result && !hot) {
       var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
       var su = resUnit('s'), sk = FEMRange.factor('s', su);
-      $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + fmtR(ui.result.maxVm, 's');
+      $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + fmtR(ui.result.maxVm, 's') + peakAt(ui.result);
       $('resSField').value = sf.id; $('resSField').disabled = !!ui.result.light;
       $('faceS').hidden = !(SHELL && sf.signed);
       each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
@@ -1684,6 +1684,14 @@
     changed(2); syncInfo(); again(way);
   }
   function where(n) { var X = EX.model.X; if (!(n >= 0)) return 'no single point'; return 'x ' + f3(X[3 * n]) + ', y ' + f3(X[3 * n + 1]) + ', z ' + f3(X[3 * n + 2]) + ' m'; }
+  /* A largest stress that is not one to judge by, in a few words beside the number and in full in the details. */
+  function peakAt(r) { var p = r.peak; return !p ? '' : p.good < 0.3 ? ' in a sharp cell' : p.hold ? ' beside a rigid hold' : ''; }
+  function peakText(r) {
+    var p = r.peak; if (!p || !peakAt(r)) return '';
+    return '<p>' + (p.good < 0.3 ? 'That point belongs to a badly shaped cell (' + p.good.toFixed(2) + ', where 1 has all its corners square), so the stress there may not be real. ' : '') +
+      (p.hold ? 'That point is at or beside a rigid hold. A real support gives a little and this one does not, so the stress at its edge grows as the mesh gets finer and has no final value. ' : '') +
+      (p.offAt >= 0 ? 'Away from there the largest is <b>' + fmtR(p.off, 's') + '</b>, at ' + where(p.offAt) + ': take that as the one to judge by.' : '') + '</p>';
+  }
   var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
     '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
   /* What the beams, rods, springs, links and masses of the model carry in this result. */
@@ -1718,7 +1726,7 @@
     h += '<p>Largest movement</p><div class="big">' + fmtR(r.maxU, 'u') + '</div><p>at ' + where(r.maxUAt) + '. The picture shows it ×' + trim(ui.scale, 2) + ' larger than life.</p>';
     /* a model of beams or of solid cells alone has no plate to speak of: its largest stress is the beams' or the cells' */
     var noPlate = SHELL && !EX.model.conn.length, sv0 = noPlate && !(r.maxVmAt >= 0) ? skinVm(r) : null;
-    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(sv0 ? sv0.top : r.maxVm, 's') + '</div><p>' + (sv0 ? 'in the wall of a beam, where the picture is reddest' : 'at ' + where(r.maxVmAt) + (noPlate ? ', in the solid cells' : SHELL ? EX.model.lam ? ', the largest of the two faces of a plate and, in the blades, of the three layers shown' : ', the worse of the two faces of the plate' : '')) + '. Tap a point of the picture to read its values.</p>' + (r.maxVmSharp ? '<p>That point is at or right next to a corner of the mesh where a plate runs out to a sharp point, as where the side of a pontoon touches the round wall of its column. The stress there has no finite answer: it grows as the mesh gets finer, so take the stress a little way off that point as the one to judge by.</p>' : '');
+    h += '<p>Largest stress (von Mises)</p><div class="big">' + fmtR(sv0 ? sv0.top : r.maxVm, 's') + '</div><p>' + (sv0 ? 'in the wall of a beam, where the picture is reddest' : 'at ' + where(r.maxVmAt) + (noPlate ? ', in the solid cells' : SHELL ? EX.model.lam ? ', the largest of the two faces of a plate and, in the blades, of the three layers shown' : ', the worse of the two faces of the plate' : '')) + '. Tap a point of the picture to read its values.</p>' + peakText(r) + (r.maxVmSharp ? '<p>That point is at or right next to a corner of the mesh where a plate runs out to a sharp point, as where the side of a pontoon touches the round wall of its column. The stress there has no finite answer: it grows as the mesh gets finer, so take the stress a little way off that point as the one to judge by.</p>' : '');
     if (!noPlate) {
     h += '<h3>Stress components</h3><table><tr><th>' + su + '</th><th>Lowest</th><th>Highest</th></tr>';
     FS.forEach(function (f) {

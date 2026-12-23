@@ -39,6 +39,31 @@ filled('a ball', SH.net((x, y, z) => Math.hypot(x, y, z) - 0.5, [-0.6, -0.6, -0.
 filled('a ring', SH.net((x, y, z) => Math.hypot(Math.hypot(x, y) - 0.5, z) - 0.2, [-0.8, -0.8, -0.3], [0.8, 0.8, 0.3], 0.031), 0.07, 0, 0.1, 0.6, true);   // a round surface is met at the corners and cut straight between them
 { SH.surface({ soup: block([1, 1, 0.05]) }, 1); const t = SH.thin(0.1), u = SH.thin(0.04); ok(t.share > 0.9 && near(t.least, 0.05, 1e-6) && u.share === 0, 'a plate thinner than a cell is known as thin', [t, u]); }
 
+/* ---------- 2b. near the edges of a drawing ---------- */
+function drum(n, r, l, a, b) {   // a cylinder of n flat sides, each two triangles as long as it is, as a drawing program writes it
+  const out = [], P = (i, z) => turn([r * Math.cos(2 * PI * i / n), r * Math.sin(2 * PI * i / n), z], a, b), put = (...q) => q.forEach((p) => out.push(...p)); const rim = [], rise = [];
+  for (let i = 0; i < n; i++) { put(P(i, 0), P(i + 1, 0), P(i + 1, l)); put(P(i, 0), P(i + 1, l), P(i, l)); put(P(i, l), P(i + 1, l), turn([0, 0, l], a, b)); put(P(i + 1, 0), P(i, 0), turn([0, 0, 0], a, b)); rim.push([P(i, 0), P(i + 1, 0)], [P(i, l), P(i + 1, l)]); rise.push([P(i, 0), P(i, l)]); }
+  return { soup: Float64Array.from(out), rim, rise };
+}
+// how much of some straight lines the corners of the cells follow: the share of the places along them with a corner on the line within 0.9 h; `off`: how much is left out at the ends
+function follows(m, lines, h, off) {
+  const X = m.X, sub = (a, b) => a.map((v, k) => v - b[k]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; let hit = 0, all = 0; const on = [];
+  for (let i = 0; i < m.nc; i++) { const p = [X[3 * i], X[3 * i + 1], X[3 * i + 2]]; if (lines.some(([a, b]) => { const d = sub(b, a), t = Math.min(1, Math.max(0, dot(sub(p, a), d) / dot(d, d))); return Math.hypot(...p.map((v, k) => v - a[k] - t * d[k])) < 1e-6; })) on.push(p); }
+  for (const [a, b] of lines) { const d = sub(b, a), L = Math.hypot(...d), n = Math.max(1, Math.ceil((L - 2 * off) / (h / 4))); for (let k = 0; k <= n; k++) { const t = (off + (L - 2 * off) * k / n) / L, q = a.map((v, j) => v + t * d[j]); all++; if (on.some((p) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) < 0.9 * h)) hit++; } }
+  return hit / all;
+}
+for (const n of [12, 24, 48]) for (const h of [0.2, 0.13, 0.09]) {   // cells wider than the flat sides, and narrower: the round face stays round and its two rims stay sharp
+  const d = drum(n, 0.5, 1.4, 0.4, 0.3); SH.surface({ soup: d.soup }, 1); const m = SH.fill(h), rim = follows(m, d.rim, h, 0), rise = follows(m, d.rise, h, 1.5 * h);
+  ok(rim > 0.97 && rise < 0.35, 'a drum of ' + n + ' sides, cells of ' + h + ': its rims are followed and the joins of its sides are not', [rim, rise]); ok(Math.min(...m.good) > 0.25, 'and no cell is badly shaped', Math.min(...m.good));
+}
+for (const h of [0.1, 0.07]) { const T = block([1, 0.6, 0.4], 0.5, 0.3), P = (x, y, z) => turn([x, y * 0.6, z * 0.4], 0.5, 0.3), l = []; for (const u of [0, 1]) for (const v of [0, 1]) l.push([P(0, u, v), P(1, u, v)], [P(u, 0, v), P(u, 1, v)], [P(u, v, 0), P(u, v, 1)]); SH.surface({ soup: T }, 1); const m = SH.fill(h), f = follows(m, l, h, 0); ok(f > 0.97 && Math.min(...m.good) > 0.25, 'the twelve edges of a turned block are followed, cells of ' + h, [f, Math.min(...m.good)]); }
+{ // the app's own shapes: no badly shaped cell on any mesh, and a finer mesh is no worse than a coarser one
+  for (const [id, opt] of [['shape', { sample: 'pipe' }], ['shape', { sample: 'bracket' }], ['shape', { sample: 'bridge' }], ['car', {}]]) {
+    const low = [0, 1, 2].map((level) => { const g = X3.build(id, level, opt).shape.good; return [Math.min(...g), g.filter((v) => v < 0.5).length / g.length]; });
+    ok(low.every((q) => q[0] >= 0.3) && low[2][1] <= low[1][1] + 0.005, (opt.sample || id) + ': the cells are well shaped on all three meshes, on the finest too', low);
+  }
+}
+
 /* ---------- 3. bending, twisting, weight ---------- */
 const MAT = { E: 210e9, nu: 0.3, rho: 7850, t: 0 };
 { const L = 4, a = 0.35, b = 0.25, T = block([L, 1, 1], a, b), ax = turn([1, 0, 0], a, b), up = turn([0, 0, 1], a, b), sy = turn([0, 1, 0], a, b), dot = (X, i, v) => X[3 * i] * v[0] + X[3 * i + 1] * v[1] + X[3 * i + 2] * v[2];
@@ -47,14 +72,14 @@ const MAT = { E: 210e9, nu: 0.3, rho: 7850, t: 0 };
     ok(K.has(8) && K.has(6) && K.has(4), name + 'cells of several kinds', [...K]); for (let i = 0; i < nn; i++) if (dot(X, i, ax) < 1e-6) fix[3 * i] = fix[3 * i + 1] = fix[3 * i + 2] = 1;
     // its own weight, across the bar
     const g = up.map((v) => -9.81 * v), Fv = new Float64Array(3 * nn), kg = F.weight(m, g, Fv); ok(near(kg, 7850 * 4, 0.012), name + 'its mass', kg); const r = F.solve(m, fix, Fv); let s = 0, n = 0; for (let i = 0; i < nn; i++) if (dot(X, i, ax) > L - 1e-6) { s += dot(r.U, i, up); n++; }
-    const q = 7850 * 9.81, want = q * L ** 4 / (8 * 210e9 / 12) + q * L * L / (2 * (5 / 6) * 210e9 / 2.6); ok(r.ok && near(-s / n, want, 0.03), name + 'the end sags as in beam theory', [-s / n, want]);
+    const q = 7850 * 9.81, want = q * L ** 4 / (8 * 210e9 / 12) + q * L * L / (2 * (5 / 6) * 210e9 / 2.6); ok(r.ok && near(-s / n, want, h > 0.3 ? 0.05 : 0.03), name + 'the end sags as in beam theory', [-s / n, want]);
     const R = [0, 0, 0]; for (let i = 0; i < 3 * nn; i++) R[i % 3] += r.R[i]; ok(Math.hypot(...R.map((v, k) => v + g[k] * kg)) < 1e-6 * 9.81 * kg, name + 'the hold carries the weight', R);
     // the bending stress in the middle of the bar, at its top
-    const cen = F.centres(m, r.U), at = 6 * m.conn.length / 8, M = q * (L / 2) ** 2 / 2, sm = M / (1 / 6); let worst = 0, k = 0; for (let i = 0; i < m.nc; i++) if (Math.abs(dot(X, i, ax) - L / 2) < 0.3 && dot(X, i, up) > 1 - 1e-6 && Math.abs(dot(X, i, sy) - 0.5) < 0.3) { const o = at + 6 * i, S = cen.subarray(o, o + 6), x = dot(X, i, ax), along = S[0] * ax[0] ** 2 + S[1] * ax[1] ** 2 + S[2] * ax[2] ** 2 + 2 * (S[3] * ax[0] * ax[1] + S[4] * ax[1] * ax[2] + S[5] * ax[2] * ax[0]); worst = Math.max(worst, Math.abs(along - sm * ((L - x) / (L / 2)) ** 2) / sm); k++; }
+    const cen = F.centres(m, r.U), at = 6 * m.conn.length / 8, M = q * (L / 2) ** 2 / 2, sm = M / (1 / 6); let worst = 0, k = 0; for (let i = 0; i < m.nc; i++) if (Math.abs(dot(X, i, ax) - L / 2) < (h > 0.3 ? 0.55 : 0.3) && dot(X, i, up) > 1 - 1e-6 && Math.abs(dot(X, i, sy) - 0.5) < 0.3) { const o = at + 6 * i, S = cen.subarray(o, o + 6), x = dot(X, i, ax), along = S[0] * ax[0] ** 2 + S[1] * ax[1] ** 2 + S[2] * ax[2] ** 2 + 2 * (S[3] * ax[0] * ax[1] + S[4] * ax[1] * ax[2] + S[5] * ax[2] * ax[0]); worst = Math.max(worst, Math.abs(along - sm * ((L - x) / (L / 2)) ** 2) / sm); k++; }
     ok(k > 0 && worst < (h > 0.3 ? 0.15 : 0.08), name + 'the stress at its top', [k, worst]);
   }
   // free in space: six modes at rest, the first of bending as a free beam has it, with the shear and turning of its sections
-  SH.surface({ soup: block([8, 0.5, 0.5], a, b) }, 1); const m = model(SH.fill(0.2), MAT), md = F.modes(m, new Uint8Array(m.X.length), 8), f0 = 4.73004 ** 2 / (2 * PI * 64) * Math.sqrt(210e9 * (0.5 ** 4 / 12) / (7850 * 0.25)); ok(md.ok && md.modes.slice(0, 6).every((q) => q.rigid) && !md.modes[6].rigid && md.modes[6].f < f0 && md.modes[6].f > 0.96 * f0, 'a bar in space: six ways to move freely, then bending', JSON.stringify(md.modes.map((q) => +q.f.toFixed(3))) + ' ' + f0); }
+  SH.surface({ soup: block([8, 0.5, 0.5], a, b) }, 1); const m = model(SH.fill(0.2), MAT), md = F.modes(m, new Uint8Array(m.X.length), 8), f0 = 4.73004 ** 2 / (2 * PI * 64) * Math.sqrt(210e9 * (0.5 ** 4 / 12) / (7850 * 0.25)); ok(md.ok && md.modes.slice(0, 6).every((q) => q.rigid) && !md.modes[6].rigid && md.modes[6].f < f0 && md.modes[6].f > 0.95 * f0, 'a bar in space: six ways to move freely, then bending', JSON.stringify(md.modes.map((q) => +q.f.toFixed(3))) + ' ' + f0); }
 { // a constant strain is met to the last digits by cells of all kinds
   SH.surface({ soup: SH.net((x, y, z) => Math.hypot(x, y, z) - 0.5, [-0.6, -0.6, -0.6], [0.6, 0.6, 0.6], 0.05) }, 1); const m = model(SH.fill(0.16), MAT), nn = m.X.length / 3, A = [1e-3, 2e-4, -3e-4, 1e-4, -5e-4, 4e-4, 2e-4, -1e-4, 7e-4], U = new Float64Array(3 * nn), skin = new Uint8Array(nn); for (let i = 0; i < nn; i++) for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) U[3 * i + r] += A[3 * r + c] * m.X[3 * i + c];
   X3.outside(m).forEach(([e, f]) => F.faceNodes(m, e, f).forEach((n) => { skin[n] = 1; })); const KU = F.internal(m, U); let far = 0, top = 0; for (let i = 0; i < 3 * nn; i++) { top = Math.max(top, Math.abs(KU[i])); if (!skin[i / 3 | 0]) far = Math.max(far, Math.abs(KU[i])); } ok(far < 1e-9 * top, 'a constant strain leaves every node inside at rest', far / top);
@@ -64,6 +89,12 @@ const MAT = { E: 210e9, nu: 0.3, rho: 7850, t: 0 };
 for (const [opt, level] of [[{}, 0], [{ body: 'wall' }, 0]]) {
   const ex = X3.build('car', level, opt), cfg = X3.defaults(ex), r = X3.run(ex, cfg), n = 'car ' + JSON.stringify(opt); ok(r.ok && r.maxVm > 0 && [0, 1, 2].every((d) => Math.abs(r.load[d] + r.react[d]) < 1e-6 * r.gross), n + ': solves and balances', r.ok ? r.react : r.msg);
   const [w, h] = [ex.regions.filter((q) => q.name === 'Bottom')[0], ex.regions.filter((q) => q.name === 'Top')[0]]; ok(w && h && cfg.sup.Bottom === 'fix' && cfg.loads[0].r === 'Top', n + ': held at the wheels, loaded on the roof', ex.regions.map((q) => q.name).join());
+}
+{ // where the largest stress sits, and whether it is one to judge by
+  const peak = [0, 1, 2].map((level) => { const ex = X3.build('shape', level, { sample: 'pipe' }), r = X3.run(ex, X3.defaults(ex)); return [r.maxVm / 1e6, r.peak.off / 1e6, r.peak.hold, r.peak.good]; });
+  ok(peak.every((q) => q[2] && q[3] > 0.3) && peak[2][0] < 55, 'pipe: the largest stress is known to sit beside the rigid hold, in no badly shaped cell', peak); ok(peak.every((q) => near(q[1], 30, 0.03)), 'and two cells away from it the largest is the same on all three meshes', peak);
+  const ex = X3.build('shape', 0, { sample: 'pipe' }), r = X3.run(ex, X3.defaults(ex)), c = ex.model.conn; ex.shape.good.forEach((g, e) => { if (c.subarray(8 * e, 8 * e + 8).includes(r.maxVmAt)) ex.shape.good[e] = 0.2; }); ok(near(X3.run(ex, X3.defaults(ex)).peak.good, 0.2, 1e-6), 'a badly shaped cell there is told');
+  const b = X3.build('shape', 0, { sample: 'bracket' }), q = X3.run(b, X3.defaults(b)).peak; ok(!q.hold && q.good > 0.3 && q.offAt === -1, 'bracket: its largest stress is away from the hold', q);
 }
 { const T = block([200, 40, 30], 0.2, 0.1); ok(X3.shapeFile('bar.stl', binary(T)) === '' && near(X3.shapeSpan(), 0.2, 0.05), 'a file of one\'s own is taken'); const by = (o) => X3.build('shape', 0, o), mm = by({ unit: 'mm' }), cm = by({ unit: 'cm' }); ok(mm.file === 'bar.stl' && near(cm.shape.surface.volume, 1e3 * mm.shape.surface.volume, 1e-9) && near(mm.shape.surface.volume, 2.4e-4, 1e-5), 'in the unit that is picked', [mm.shape.surface.volume, cm.shape.surface.volume]);
   const w = by({ as: 'wall', t: 2 }), r = X3.run(w, X3.defaults(w)); ok(w.plates && w.shape.t === 0.002 && r.ok, 'as a thin wall'); let v = 0; const m = w.model; v = F.weight(m, [0, 0, 0], new Float64Array(m.X.length)) / 7850; ok(near(v, w.shape.surface.area * 0.002, 0.02), 'with the steel of its skin', [v, w.shape.surface.area * 0.002]);

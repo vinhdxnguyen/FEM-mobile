@@ -2014,6 +2014,23 @@ var FEMSX = (function (F, H) {
     res.ms = Date.now() - t0;
     return finish(ex, cfg, bc, res, null);
   }
+  /* Whether the largest stress of a shape can be trusted: { hold: it lies within a cell and a half of nodes held in every direction, where the stress grows as the cells
+     get smaller; good: the shape of the worst cell it belongs to; off, offAt: the largest two cells or more away from such a hold and in no badly shaped cell }. */
+  function peakPlace(ex, res, vm) {
+    var m = ex.model, X = m.X, h = ex.shape.size, good = ex.shape.good, nc = m.nc || X.length / 3, q = new Float32Array(nc).fill(1), i, k, e, held = {}, any = false;
+    for (e = 0; e < good.length; e++) for (k = 0; k < 8; k++) { i = m.conn[8 * e + k]; if (good[e] < q[i]) q[i] = good[e]; }
+    function key(a, b, c) { return a + ',' + b + ',' + c; }
+    for (i = 0; i < nc; i++) if (res.fix[res.nd * i] && res.fix[res.nd * i + 1] && res.fix[res.nd * i + 2]) { var c = [0, 1, 2].map(function (d) { return Math.floor(X[3 * i + d] / (2 * h)); }); any = true; (held[key(c[0], c[1], c[2])] = held[key(c[0], c[1], c[2])] || []).push(i); }
+    function near(n, far) {   // boxes of two cells: what is nearer than that lies in the box or beside it
+      if (!any) return false; var x = X[3 * n], y = X[3 * n + 1], z = X[3 * n + 2], a = Math.floor(x / (2 * h)), b = Math.floor(y / (2 * h)), c = Math.floor(z / (2 * h)), u, v, w, l, j;
+      for (u = a - 1; u <= a + 1; u++) for (v = b - 1; v <= b + 1; v++) for (w = c - 1; w <= c + 1; w++) if ((l = held[key(u, v, w)])) for (j = 0; j < l.length; j++) if (Math.hypot(X[3 * l[j]] - x, X[3 * l[j] + 1] - y, X[3 * l[j] + 2] - z) <= far) return true;
+      return false;
+    }
+    var o = { hold: near(res.maxVmAt, 1.5 * h), good: q[res.maxVmAt], off: 0, offAt: -1 };
+    if (o.hold || o.good < BAD) for (i = 0; i < nc; i++) if (vm[i] > o.off && q[i] >= BAD && !near(i, 2 * h)) { o.off = vm[i]; o.offAt = i; }
+    return o;
+  }
+  var BAD = 0.3;   // a cell shaped worse than this can show a stress that is not there
   /* Everything that follows the solve: totals, stresses at the nodes, colours and the checks. bc: the conditions with every load in F. */
   function finish(ex, cfg, bc, res, cen) {
     res.nd = bc.nd; res.fix = bc.fix; res.F = bc.F; res.load = bc.total; res.gross = bc.gross;
@@ -2060,6 +2077,7 @@ var FEMSX = (function (F, H) {
     }
     res.vm = vm; res.maxVm = top; res.maxVmAt = topAt; res.maxVmE = topE;   // and the stiffness of the material it is in
     if (topAt >= 0 && ex.kind === 'shell') res.maxVmSharp = ex.blocks.concat(ex.solidBlocks || []).some(function (b) { return b.sharp && Array.prototype.indexOf.call(b.sharp === true ? b.nodes : b.sharp, topAt) >= 0; });   // at or next to a sharp corner of the mesh: on a node of an element that runs out to one
+    if (topAt >= 0 && ex.shape && ex.shape.good && ex.kind === 'solid') res.peak = peakPlace(ex, res, nv);
     res.field = fields(ex, cfg, res);
     if (F.hasParts(ex.model)) { var lf = F.lineForces(ex.model, res.U); res.parts = { lines: lf, points: F.pointForces(ex.model, res.U), joint: ex.joint ? F.jointForces(ex.model, res.U, ex.joint, lf) : null }; }
     var pick = {
@@ -2248,6 +2266,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { NOHEAT: NOHEAT, mesher: function (id, done) { var it = LIST.filter(function (x) { return x.id === id; })[0]; if (it && it.mesher && !SH.ready()) { SH.load(done); return true; } return false; }, shapeFile: shapeFile, shapeSpan: function () { var s = openedAt(0.001); return Math.max(s.hi[0] - s.lo[0], s.hi[1] - s.lo[1], s.hi[2] - s.lo[2]); }, heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, peakPlace: peakPlace, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

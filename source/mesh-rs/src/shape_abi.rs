@@ -32,9 +32,9 @@ thread_local! { static SOUP: RefCell<Vec<f64>> = RefCell::new(Vec::new()); stati
 /// Fill the shape. 0, or 1 for too many cells, 2 for nothing inside. Slot 0 the nodes (those of the cells' corners first, then the middles of sides), slot 1 the rows of eight
 /// corners, slot 2 the middles, twelve a cell (its first corner where a side has none), slot 3 how well each cell is shaped, slot 4 [corners' nodes, cells, bricks, wedges, pyramids,
 /// tetrahedra, volume of the bricks, volume of all, pieces left out, peeled off, mended, cells that reach across a gap].
-#[no_mangle] pub extern "C" fn shape_fill(size: f64, angle: f64, most: usize) -> i32 {
+#[no_mangle] pub extern "C" fn shape_fill(size: f64, most: usize) -> i32 {
     clear_out(); SHAPE.with(|q| { let q = q.borrow(); let s = match q.as_ref() { Some(s) => s, None => return 2 };
-        let mut m = match hexmesh::fill(s, &hexmesh::Want { size, angle, most }) { Ok(m) => m, Err(hexmesh::Fault::TooMany(_)) => return 1, Err(hexmesh::Fault::Nothing) => return 2 };
+        let mut m = match hexmesh::fill(s, &hexmesh::Want { size, most }) { Ok(m) => m, Err(hexmesh::Fault::TooMany(_)) => return 1, Err(hexmesh::Fault::Nothing) => return 2 };
         let nc = m.x.len(); let (mut c, mut vh, mut va) = ([0usize; 9], 0.0, 0.0); let mut good = Vec::with_capacity(m.rows.len()); let mut bridged = 0;
         for r in &m.rows { let k = cells::kind(r); let p = cells::place(&m.x, r); let v = cells::volume(&p, k); c[k] += 1; va += v; if k == cells::HEX { vh += v; } good.push(cells::shape(&p, k));
             let l = cells::seats(k); let mut o = [0.0; 3]; for &q in l { o = add(o, m.x[r[q] as usize]); } let o = mul(o, 1.0 / l.len() as f64); if s.near(o, 0.15 * size).is_none() && s.near(o, 1.5 * size).is_some() && s.winds(o, 1e-6 * size) <= 0 { bridged += 1; } }
@@ -46,10 +46,10 @@ thread_local! { static SOUP: RefCell<Vec<f64>> = RefCell::new(Vec::new()); stati
 
 /// The surface of the shape as faces of four corners, and of three where it must be, for walls thinner than the cells. 0, 1 or 2 as `shape_fill`. Slot 0 the nodes, slot 1 the
 /// faces, four nodes each as seen from outside (the last twice for three corners), slot 2 how square each is.
-#[no_mangle] pub extern "C" fn shape_skin(size: f64, angle: f64, most: usize) -> i32 {
+#[no_mangle] pub extern "C" fn shape_skin(size: f64, most: usize) -> i32 {
     clear_out(); SHAPE.with(|q| { let q = q.borrow(); let s = match q.as_ref() { Some(s) => s, None => return 2 };
-        let m = match hexmesh::fill(s, &hexmesh::Want { size, angle, most }) { Ok(m) => m, Err(hexmesh::Fault::TooMany(_)) => return 1, Err(hexmesh::Fault::Nothing) => return 2 };
-        let cs = hexmesh::Creases::new(s, angle); let k = skinmesh::sheet(s, &cs, &m, size); drop(m);
+        let m = match hexmesh::fill(s, &hexmesh::Want { size, most }) { Ok(m) => m, Err(hexmesh::Fault::TooMany(_)) => return 1, Err(hexmesh::Fault::Nothing) => return 2 };
+        let cs = hexmesh::Creases::new(s, size); let k = skinmesh::sheet(s, &cs, &m, size); drop(m);
         put(2, skinmesh::shapes(&k)); put(0, k.x.iter().flat_map(|p| *p).collect()); put(1, k.q.iter().flat_map(|r| r.map(|v| v as f64)).collect()); 0
     })
 }

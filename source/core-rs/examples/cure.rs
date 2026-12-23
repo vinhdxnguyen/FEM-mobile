@@ -33,7 +33,7 @@ fn solve(m: &Solid, l: f64, mode: u8, a: f64, b: f64) -> (f64, usize, f64) {
     (s / n, 3 * nn, t.elapsed().as_secs_f64())
 }
 fn main() {
-    let a: Vec<String> = std::env::args().collect(); let k = a[1].as_str(); let (l, round) = match k { "round" => (4.0, true), "slim" => (10.0, false), _ => (4.0, false) }; let soup = beam(l, round); let mesh = |s: &[f64], h: f64| { let (v, t, r) = stl::join(s, 1e-6); assert!(r.open == 0); let s = Surface::new(v, t); fill(&s, &Want { size: h, angle: 0.6, most: 4_000_000 }).unwrap() };
+    let a: Vec<String> = std::env::args().collect(); let k = a[1].as_str(); let (l, round) = match k { "round" => (4.0, true), "slim" => (10.0, false), _ => (4.0, false) }; let soup = beam(l, round); let mesh = |s: &[f64], h: f64| { let (v, t, r) = stl::join(s, 1e-6); assert!(r.open == 0); let s = Surface::new(v, t); fill(&s, &Want { size: h, most: 4_000_000 }).unwrap() };
     let (i, ar) = if round { (PI / 64.0, PI / 4.0) } else { (1.0 / 12.0, 1.0) }; let g = 1e6 / 2.6; let beam_theory = ar * l.powi(4) / (8.0 * 1e6 * i) + ar * l * l / 2.0 / (g * ar * if round { 0.886 } else { 0.851 });
     let straight = solve(&mesh(&soup, if l > 5.0 { 0.25 } else { 0.125 }), l, 4, 0.0, 0.0).0; println!("beam theory {:.6}, straight fine mesh with all sides curved {:.6}", beam_theory, straight);
     for h in &a[2..] { let h: f64 = h.parse().unwrap(); let (p, q) = (0.5, 0.35); let s: Vec<f64> = soup.chunks(3).flat_map(|v| turn([v[0], v[1], v[2]], p, q)).collect(); let m = mesh(&s, h); let mut n = [0; 9]; let mut low = f64::INFINITY; for r in &m.rows { n[kind(r)] += 1; low = low.min(shape(&place(&m.x, r), kind(r))); }
