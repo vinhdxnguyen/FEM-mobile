@@ -21,6 +21,9 @@ pub const SOLID_PROFILE: usize = 4_000_000;
 /// of the time and of the memory. Under it the profile solver answers within a few hundredths of a second, and gives small
 /// models the numbers they always had, to the last bit.
 pub const PROFILE_WORK: f64 = 2e7;
+/// A mixed model of solid cells whose sparse factor takes more operations or room than this goes to the multigrid solver.
+pub const MIXED_WORK: f64 = 3e9;
+pub const MIXED_MEM: f64 = 120e6;
 /// A static solve needs every element matrix twice: to build K, and for the forces that go with the answer (residual and reactions).
 /// Up to this many bytes the matrices of the first pass are kept for the second instead of being worked out again.
 pub const KEEP_MEM: usize = 16_000_000;
@@ -35,12 +38,12 @@ pub struct Model3s {
     pub ext: Vec<Ext>,
 }
 
-/// A part joined to one or two nodes of the mesh, given by its stiffness in the model's own axes:
+/// A part joined to one or two nodes of the mesh, or to up to eight that only move (a beam on walls of bricks, each end on two or four nodes), given by its stiffness in the model's own axes:
 /// `k` is square over the unknowns of its nodes (nodes x unknowns per node), node after node.
 /// `m` is its mass in the same layout, or empty when it has none.
 pub struct Ext { pub nodes: Vec<u32>, pub k: Table, pub m: Table }
-/// Unknowns of a part at most: two nodes with six each.
-const PART: usize = 12;
+/// Unknowns of a part at most: two nodes with six each, or twenty with three.
+const PART: usize = 60;
 /// A symmetric table of a part, kept as one half: row after row from the diagonal on. A hull with a beam along every stiffener has
 /// tens of thousands of these, and whole they would take twice the room.
 pub struct Table { n: usize, v: Box<[f64]> }
@@ -80,8 +83,8 @@ pub struct Opts { pub cap: f64, pub method: i32, pub mem: f64, pub rtol: f64 }
 
 /// Rows of the trial shapes taken together in the small products of a round.
 const SLICE: usize = 48;
-/// Numbers in one half of a 24 x 24 element matrix.
-const HALF: usize = 300;
+/// Unknowns of the largest cell: a brick with a node in the middle of each side.
+const WIDE: usize = 60;
 /// What `solve_mg` hands back: the answer, the forces K U that go with it, and what it took.
 struct Mg { u: Vec<f64>, fi: Vec<f64>, warp: f64, its: usize, bytes: f64 }
 /// Memory the levels of the multigrid may take, as a share of the model's own matrix (they take about half of it).
@@ -134,9 +137,10 @@ impl Model3s {
     /// The unknowns keep their numbers either way: unknown i sits in block i / bd at place i % bd.
     pub fn bd(&self) -> usize { if self.kind == 2 { 3 } else { self.nd() } }
     pub fn bn(&self) -> usize { if self.kind == 2 { 2 * self.nn() } else { self.nn() } }
-    /// The blocks an element joins, in the order of the rows of its `compact` matrix. Returns how many (4 or 8, 24 unknowns in all).
-    fn elem_blocks(&self, e: usize, out: &mut [u32; 8]) -> usize {
+    /// The blocks an element joins, in the order of the rows of its `compact` matrix. Returns how many (4 or 8, 24 unknowns in all; a cell of a mixed model 4 to 20 of three).
+    fn elem_blocks(&self, e: usize, out: &mut [u32; 20]) -> usize {
         let nen = self.nen(); let r = &self.conn[e * nen..e * nen + nen];
+        if self.kind == 3 { return crate::cells::nodes(r, out).0; }
         if self.kind != 2 { out[..nen].copy_from_slice(r); return nen; }
         if self.mat(e).t > 0.0 { for i in 0..4 { out[2 * i] = 2 * r[i]; out[2 * i + 1] = 2 * r[i] + 1; } } else { for i in 0..8 { out[i] = 2 * r[i]; } }
         8
@@ -146,17 +150,27 @@ impl Model3s {
     /// The graph of the blocks: the node graph, or for a joined model the graph of its split nodes.
     pub fn block_graph(&self) -> Graph {
         if self.kind != 2 { return self.graph(); }
-        let mut c: Vec<u32> = Vec::with_capacity((self.ne() + self.ext.len()) * 8); let mut r = [0u32; 8];
-        for e in 0..self.ne() { self.elem_blocks(e, &mut r); c.extend_from_slice(&r); }
+        let mut c: Vec<u32> = Vec::with_capacity((self.ne() + self.ext.len()) * 8); let mut r = [0u32; 20];
+        for e in 0..self.ne() { self.elem_blocks(e, &mut r); c.extend_from_slice(&r[..8]); }
         for x in &self.ext { let p = self.ext_blocks(x); for i in 0..8 { c.push(p[i % p.len()]); } }
         neighbours(self.bn(), 8, &c)
     }
     /// The 24 x 24 stiffness of an element over its own unknowns, by the short way. Returns the warp.
-    fn elem_compact(&self, e: usize, k: &mut [f64; 576]) -> f64 { let mut xe = [0.0; 24]; self.elem_x(e, &mut xe); let (ok, warp) = self.elem.compact(&xe[..3 * self.nen()], self.mat(e), self.kd, k); if !ok { self.bad.set(true); } warp }
+    fn elem_compact(&self, e: usize, k: &mut [f64]) -> f64 { if self.kind == 3 { self.cell_k(e, k); return 0.0; } let mut xe = [0.0; 24]; self.elem_x(e, &mut xe); let (ok, warp) = self.elem.compact(&xe[..3 * self.nen()], self.mat(e), self.kd, k); if !ok { self.bad.set(true); } warp }
+    /// The corners of a cell of a mixed model, row of eight, with the kind of the cell and which of its sides have a node in the middle.
+    pub fn cell(&self, e: usize) -> ([crate::geom::V3; 8], usize, u16) { let r = &self.conn[e * 20..e * 20 + 20]; let mut p = [[0.0; 3]; 8]; for i in 0..8 { let n = r[i] as usize; p[i] = [self.x[3 * n], self.x[3 * n + 1], self.x[3 * n + 2]]; } let k = crate::cells::kind(r); (p, k, crate::cells::curved(r)) }
+    pub fn cell_k(&self, e: usize, k: &mut [f64]) {
+        let (p, kd, c) = self.cell(e); let m = self.mat(e);
+        if m.wall && c == 0 && kd >= crate::cells::WEDGE {   // a cell of a thin wall: a wedge names its third corner twice, and what the two get goes to the one
+            let mut xe = [0.0; 24]; for i in 0..8 { xe[3 * i..3 * i + 3].copy_from_slice(&p[i]); } if !(crate::element::wall_into(&xe, m, k)) { self.bad.set(true); } if kd == crate::cells::WEDGE { crate::cells::fold(k); } return;
+        }
+        let mut v = Vec::new(); if crate::cells::stiff(&p, kd, m.e, m.nu, c, crate::cells::own(kd, c), &mut v) == 0 { self.bad.set(true); } else { k[..v.len()].copy_from_slice(&v); }
+    }
     /// The mass over nodes, with its rows in the given order of the nodes.
     pub fn mass_sym(&self, g: &Graph, order: Vec<u32>) -> MassSym {
         let turns: Option<Vec<u8>> = if self.kind == 2 { let mut t = vec![0u8; self.nn()]; for e in 0..self.ne() { if self.mat(e).t > 0.0 { for i in 0..4 { t[self.conn[e * 8 + i] as usize] = 1; } } } Some(t) } else { None };
         let mut m = MassSym::new(g, self.nd(), order, turns.as_deref()); let place = m.places(); let nen = self.nen(); let mut xe = [0.0; 24]; let mut mm = [0.0; 64];
+        if self.kind == 3 { let mut r = [0u32; 20]; let mut t = Vec::new(); for e in 0..self.ne() { let n = self.elem_blocks(e, &mut r); let (p, k, c) = self.cell(e); crate::cells::masses(&p, k, c, &mut t); m.add(&r[..n], &t, self.mat(e).rho, 0.0, &[0.0; 3], &place); } return m; }
         for e in 0..self.ne() { self.elem_x(e, &mut xe); let (n, mt, mr, nz) = self.elem.mass(&xe[..3 * nen], self.mat(e), &mut mm); m.add(&self.conn[e * nen..e * nen + n], &mm[..n * n], mt, mr, &nz, &place); }
         m
     }
@@ -164,13 +178,13 @@ impl Model3s {
     /// shift is asked for once the stiffness is in, from the sum of its free diagonal (of the elements and the parts with mass; of the parts without).
     /// `keep` gathers the element matrices, one half each. Returns the warp and the shift used.
     pub fn assemble_factor(&self, sc: &mut SparseChol, fix: &[u8], mass: Option<&MassSym>, shift: &dyn Fn(f64, f64) -> f64, mut keep: Option<&mut Vec<f64>>) -> (f64, f64) {
-        let b = self.bd(); let of = sc.owners(); let mut k = [0.0f64; 576]; let mut r = [0u32; 8]; let (mut warp, mut tk, mut light) = (0f64, 0.0, 0.0);
+        let b = self.bd(); let of = sc.owners(); let mut k = vec![0.0f64; WIDE * WIDE]; let mut r = [0u32; 20]; let (mut warp, mut tk, mut light) = (0f64, 0.0, 0.0);
         sc.begin();
         for e in 0..self.ne() {
             let w = self.elem_compact(e, &mut k); if w > warp { warp = w; }
             let n = self.elem_blocks(e, &mut r); sc.add(&r[..n], &k, fix, &of);
-            if mass.is_some() { for a in 0..24 { if fix[r[a / b] as usize * b + a % b] == 0 { tk += k[a * 25]; } } }
-            if let Some(v) = keep.as_mut() { for a in 0..24 { v.extend_from_slice(&k[a * 24 + a..a * 24 + 24]); } }
+            let ned = n * b; if mass.is_some() { for a in 0..ned { if fix[r[a / b] as usize * b + a % b] == 0 { tk += k[a * (ned + 1)]; } } }
+            if let Some(v) = keep.as_mut() { for a in 0..ned { v.extend_from_slice(&k[a * ned + a..a * ned + ned]); } }
         }
         let mut whole = [0.0f64; PART * PART];
         for x in &self.ext {
@@ -195,7 +209,7 @@ impl Model3s {
         (warp, sig)
     }
     /// K U of the parts that are not elements, added to f; with `only`, in the held unknowns alone.
-    /// A part between two nodes gives forces for how they move against each other. A stiff link is thousands of times stiffer than what
+    /// A part between nodes gives forces for how they move against each other (two of them, or the four to eight that carry a beam on thin walls). A stiff link is thousands of times stiffer than what
     /// it joins, and on a body that drifts on soft springs both its ends move far more than the link gives: the two large products would
     /// cancel and take the digits of the small force with them. So the movement of the first node comes off both, exactly, and goes in
     /// apart, against the sums of the table's columns for the two nodes, which are next to nothing.
@@ -203,14 +217,14 @@ impl Model3s {
         let nd = self.nd(); let mut ue: Vec<f64> = Vec::new(); let mut whole = [0.0f64; PART * PART];
         for x in &self.ext {
             if let Some(fx) = only { if x.nodes.iter().all(|&n| fx[n as usize * nd..n as usize * nd + nd].iter().all(|&v| v == 0)) { continue; } }
-            let nx = x.nodes.len() * nd; let pair = x.nodes.len() == 2; let mut c = [0.0f64; 3]; let k = x.k.whole(&mut whole);
+            let nx = x.nodes.len() * nd; let pair = x.nodes.len() >= 2; let mut c = [0.0f64; 3]; let k = x.k.whole(&mut whole);
             ue.clear(); for &n in &x.nodes { ue.extend_from_slice(&u[n as usize * nd..n as usize * nd + nd]); }
-            if pair { for d in 0..3 { c[d] = ue[d]; ue[d] = 0.0; ue[nd + d] -= c[d]; } }
+            if pair { for d in 0..3 { c[d] = ue[d]; ue[d] = 0.0; for q in 1..x.nodes.len() { ue[q * nd + d] -= c[d]; } } }
             for a in 0..nx {
                 let qa = x.nodes[a / nd] as usize * nd + a % nd;
                 if let Some(fx) = only { if fx[qa] == 0 { continue; } }
                 let row = &k[a * nx..a * nx + nx]; let mut s = 0.0; for (k, v) in row.iter().zip(&ue) { s += k * v; }
-                if pair { for d in 0..3 { s += (row[d] + row[nd + d]) * c[d]; } }
+                if pair { for d in 0..3 { let mut t = row[d]; for q in 1..x.nodes.len() { t += row[q * nd + d]; } s += t * c[d]; } }
                 f[qa] += s;
             }
         }
@@ -265,12 +279,12 @@ impl Model3s {
     /// K (+ shift M) over the blocks with the held unknowns replaced by identity rows, upper triangle only, in another numbering of the
     /// blocks: `order[new] = old`, `place[old] = new`; `fix` goes by the new numbers. `keep` gathers the element matrices, one half each.
     pub fn assemble_sym(&self, g: &Graph, fix: &[u8], order: &[u32], place: &[u32], shift: Option<(&MassSym, f64)>, mut keep: Option<&mut Vec<f64>>) -> (SymBlocks<f64>, f64) {
-        let mut k = [0.0f64; 576]; let mut r = [0u32; 8]; let mut a = SymBlocks::from_graph(g, self.bn(), self.bd(), order, place); let mut warp = 0f64;
+        let mut k = vec![0.0f64; WIDE * WIDE]; let mut r = [0u32; 20]; let mut a = SymBlocks::from_graph(g, self.bn(), self.bd(), order, place); let mut warp = 0f64;
         for e in 0..self.ne() {
             let w = self.elem_compact(e, &mut k); if w > warp { warp = w; }
             let n = self.elem_blocks(e, &mut r); for v in r[..n].iter_mut() { *v = place[*v as usize]; }
             a.add(&r[..n], &k);
-            if let Some(v) = keep.as_mut() { for a in 0..24 { v.extend_from_slice(&k[a * 24 + a..a * 24 + 24]); } }
+            if let Some(v) = keep.as_mut() { let ned = n * self.bd(); for a in 0..ned { v.extend_from_slice(&k[a * ned + a..a * ned + ned]); } }
         }
         let mut whole = [0.0f64; PART * PART];
         for x in &self.ext { let p: Vec<u32> = self.ext_blocks(x).iter().map(|&v| place[v as usize]).collect(); a.add(&p, x.k.whole(&mut whole)); }
@@ -342,6 +356,14 @@ impl Model3s {
         let (nen, nd) = (self.nen(), self.nd()); let ned = nen * nd;
         let mut ue = vec![0.0; ned]; let mut idx = vec![0usize; ned]; let mut k = vec![0.0; ned * ned];
         for i in 0..u.len() { if fix[i] != 0 { f[i] = 0.0; } }
+        if self.kind == 3 {
+            let mut r = [0u32; 20];
+            for e in 0..self.ne() {
+                let ned = 3 * self.elem_blocks(e, &mut r); let (mut any, mut held) = (false, false); for a in 0..ned { idx[a] = r[a / 3] as usize * 3 + a % 3; ue[a] = u[idx[a]]; any |= ue[a] != 0.0; held |= fix[idx[a]] != 0; } if !any || !held { continue; }
+                self.elem_compact(e, &mut k); for a in 0..ned { if fix[idx[a]] != 0 { let mut s = 0.0; for b in 0..ned { s += k[a * ned + b] * ue[b]; } f[idx[a]] += s; } }
+            }
+            self.ext_forces(u, f, Some(fix)); return;
+        }
         for e in 0..self.ne() {
             let (mut any, mut heldhere) = (false, false);
             for a in 0..nen { for b in 0..nd { let q = self.conn[e * nen + a] as usize * nd + b; idx[a * nd + b] = q; ue[a * nd + b] = u[q]; if u[q] != 0.0 { any = true; } if fix[q] != 0 { heldhere = true; } } }
@@ -356,6 +378,7 @@ impl Model3s {
     /// The same, with the element matrices kept from the assembly when there are any (the same numbers, not worked out twice).
     pub fn internal_with(&self, u: &[f64], kept: Option<&[f64]>) -> Vec<f64> {
         let (nen, nd) = (self.nen(), self.nd()); let ned = nen * nd;
+        if self.kind == 3 { let mut f = vec![0.0; u.len()]; let mut k = vec![0.0f64; WIDE * WIDE]; let mut r = [0u32; 20]; for e in 0..self.ne() { let n = self.elem_blocks(e, &mut r); self.cell_k(e, &mut k); for a in 0..3 * n { let mut s = 0.0; for b in 0..3 * n { s += k[a * 3 * n + b] * u[r[b / 3] as usize * 3 + b % 3]; } f[r[a / 3] as usize * 3 + a % 3] += s; } } self.ext_forces(u, &mut f, None); return f; }
         let kept = match kept { Some(v) if v.len() == self.ne() * ned * ned => Some(v), _ => None };
         let mut f = vec![0.0; u.len()]; let mut ue = vec![0.0; ned]; let mut idx = vec![0usize; ned];
         for e in 0..self.ne() {
@@ -370,21 +393,58 @@ impl Model3s {
     }
     /// K U by the short way of the element matrices, or from the halves kept from the assembly.
     fn internal_compact(&self, u: &[f64], kept: Option<&[f64]>) -> Vec<f64> {
-        let b = self.bd(); let mut f = vec![0.0; u.len()]; let mut r = [0u32; 8]; let (mut idx, mut ue) = ([0usize; 24], [0.0f64; 24]); let mut k = [0.0f64; 576];
+        let b = self.bd(); let mut f = vec![0.0; u.len()]; let mut r = [0u32; 20]; let (mut idx, mut ue) = ([0usize; WIDE], [0.0f64; WIDE]); let mut k = vec![0.0f64; WIDE * WIDE]; let mut from = 0;
         for e in 0..self.ne() {
-            self.elem_blocks(e, &mut r); for a in 0..24 { idx[a] = r[a / b] as usize * b + a % b; ue[a] = u[idx[a]]; }
-            if ue.iter().all(|&v| v == 0.0) { continue; }
-            let mut fe = [0.0f64; 24];
+            let ned = self.elem_blocks(e, &mut r) * b; let at = from; from += ned * (ned + 1) / 2;
+            for a in 0..ned { idx[a] = r[a / b] as usize * b + a % b; ue[a] = u[idx[a]]; }
+            if ue[..ned].iter().all(|&v| v == 0.0) { continue; }
+            let mut fe = [0.0f64; WIDE];
             match kept {
-                Some(v) => { let v = &v[e * HALF..e * HALF + HALF]; let mut o = 0; for a in 0..24 { let row = &v[o..o + 24 - a]; let ua = ue[a]; let mut s = row[0] * ua; for (h, &kv) in row.iter().enumerate().skip(1) { s += kv * ue[a + h]; fe[a + h] += kv * ua; } fe[a] += s; o += 24 - a; } }
-                None => { self.elem_compact(e, &mut k); for a in 0..24 { let row = &k[a * 24..a * 24 + 24]; let mut s = 0.0; for h in 0..24 { s += row[h] * ue[h]; } fe[a] = s; } }
+                Some(v) => { let v = &v[at..from]; let mut o = 0; for a in 0..ned { let row = &v[o..o + ned - a]; let ua = ue[a]; let mut s = row[0] * ua; for (h, &kv) in row.iter().enumerate().skip(1) { s += kv * ue[a + h]; fe[a + h] += kv * ua; } fe[a] += s; o += ned - a; } }
+                None => { self.elem_compact(e, &mut k); for a in 0..ned { let row = &k[a * ned..a * ned + ned]; let mut s = 0.0; for h in 0..ned { s += row[h] * ue[h]; } fe[a] = s; } }
             }
-            for a in 0..24 { f[idx[a]] += fe[a]; }
+            for a in 0..ned { f[idx[a]] += fe[a]; }
         }
         self.ext_forces(u, &mut f, None);
         f
     }
+    /// The stresses at the corners of the cells of a mixed model, eight times six numbers a cell in the order of its row (see `cells::stresses`), and each cell's volume.
+    pub fn corner_stress(&self, u: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        let mut out = vec![0.0; 48 * self.ne()]; let mut vol = vec![0.0; self.ne()]; let mut r = [0u32; 20]; let mut ue = [[0.0; 3]; 20];
+        for e in 0..self.ne() {
+            let n = self.elem_blocks(e, &mut r); for i in 0..n { let q = r[i] as usize; ue[i] = [u[3 * q], u[3 * q + 1], u[3 * q + 2]]; } let (p, k, c) = self.cell(e); let m = self.mat(e); vol[e] = crate::cells::volume(&p, k); let o = &mut out[48 * e..48 * e + 48];
+            if m.wall && c == 0 && k >= crate::cells::WEDGE {
+                let (mut xe, mut w) = ([0.0; 24], [0.0; 24]); let row = &self.conn[e * 20..e * 20 + 8]; for i in 0..8 { xe[3 * i..3 * i + 3].copy_from_slice(&p[i]); let q = row[i] as usize; w[3 * i..3 * i + 3].copy_from_slice(&u[3 * q..3 * q + 3]); }
+                if let Some(l) = &m.lam { let f = crate::wall3s::lam_forces(&xe, &w, l); for i in 0..8 { o[6 * i..6 * i + 6].copy_from_slice(&f); } continue; }   // a layered wall gives its forces and moments, see lam_forces
+                let s = crate::element::wall_faces(&xe, &w, m); for i in 0..8 { o[6 * i..6 * i + 6].copy_from_slice(&s[i / 4]); }
+            } else { let s = crate::cells::stresses(&p, k, m.e, m.nu, c, crate::cells::own(k, c), &ue); for i in 0..8 { o[6 * i..6 * i + 6].copy_from_slice(&s[i]); } }
+        }
+        (out, vol)
+    }
+    /// The stresses at the corners' nodes of a mixed model (six numbers a node, not a number where no corner lies): the straight-line field that fits the cells round
+    /// a node best, each by its volume, taken at the node. On the faces of thin walls the mean of the cells round it. Where materials meet, the mean of theirs.
+    pub fn node_stress(&self, corner: &[f64], vol: &[f64]) -> Vec<f64> {
+        use crate::{cells, geom::*}; let nn = self.nn(); let mut start = vec![0u32; nn + 1]; let each = |f: &mut dyn FnMut(usize, usize, usize)| for e in 0..self.ne() { let r = &self.conn[e * 20..e * 20 + 20]; for &s in cells::seats(cells::kind(r)) { f(r[s] as usize, e, s); } };
+        each(&mut |n, _, _| start[n + 1] += 1); for i in 0..nn { start[i + 1] += start[i]; } let mut at = start.clone(); let mut list = vec![(0u32, 0u8); start[nn] as usize]; each(&mut |n, e, s| { list[at[n] as usize] = (e as u32, s as u8); at[n] += 1; });
+        let mut out = vec![f64::NAN; 6 * nn]; let mut mats: Vec<u32> = Vec::new();
+        for n in 0..nn {
+            let l = &list[start[n] as usize..start[n + 1] as usize]; if l.is_empty() { continue; } let o = [self.x[3 * n], self.x[3 * n + 1], self.x[3 * n + 2]]; let of = |e: u32| if self.emat.is_empty() { 0 } else { self.emat[e as usize] };
+            mats.clear(); for q in l { let m = of(q.0); if !mats.contains(&m) { mats.push(m); } } let mut sum = [0.0; 6]; let mut w = 0.0;
+            for &m in &mats {
+                let (mut v, mut c, mut mean) = (0.0, [0.0; 3], [0.0; 6]);
+                if self.mats[m as usize].wall { for &(e, s) in l { if of(e) == m { let e = e as usize; v += vol[e]; for j in 0..6 { sum[j] += vol[e] * corner[48 * e + 6 * s as usize + j]; } } } w += v; continue; }
+                let sample = |f: &mut dyn FnMut(f64, V3, &[f64])| for &(e, _) in l { if of(e) == m { let e = e as usize; for s in 0..8 { let q = self.conn[20 * e + s] as usize; f(vol[e] / 8.0, sub([self.x[3 * q], self.x[3 * q + 1], self.x[3 * q + 2]], o), &corner[48 * e + 6 * s..48 * e + 6 * s + 6]); } } };
+                sample(&mut |a, p, t| { v += a; c = along(c, p, a); for j in 0..6 { mean[j] += a * t[j]; } }); c = mul(c, 1.0 / v); for q in mean.iter_mut() { *q /= v; }
+                let mut mm = [0.0; 9]; let mut rh = [[0.0; 3]; 6]; sample(&mut |a, p, t| { let d = sub(p, c); for i in 0..3 { for j in 0..3 { mm[3 * i + j] += a * d[i] * d[j]; } } for j in 0..6 { rh[j] = along(rh[j], d, a * (t[j] - mean[j])); } });
+                let tr = mm[0] + mm[4] + mm[8]; for i in 0..3 { mm[4 * i] += 1e-7 * tr; } if crate::dense::chol(&mut mm, 3) { for j in 0..6 { crate::dense::chol_solve(&mm, 3, &mut rh[j], 0, 1); mean[j] -= dot(rh[j], c); } }
+                w += v; for j in 0..6 { sum[j] += v * mean[j]; }
+            }
+            for j in 0..6 { out[6 * n + j] = sum[j] / w; }
+        }
+        out
+    }
     pub fn centres(&self, u: &[f64]) -> Vec<f64> {
+        if self.kind == 3 { let (c, _) = self.corner_stress(u); let mut out = vec![0.0; 6 * self.ne()]; for e in 0..self.ne() { let l = crate::cells::seats(crate::cells::kind(&self.conn[e * 20..e * 20 + 20])); for &s in l { for j in 0..6 { out[6 * e + j] += c[48 * e + 6 * s + j] / l.len() as f64; } } } return out; }
         let (nen, nd) = (self.nen(), self.nd()); let mut out = vec![0.0; 6 * self.ne()]; let mut ue = vec![0.0; nen * nd]; let mut xe = [0.0; 24];
         for e in 0..self.ne() {
             self.elem_x(e, &mut xe);
@@ -395,8 +455,19 @@ impl Model3s {
         out
     }
 
+    /// The stresses on both faces of the cells of thin walls, twelve numbers an element (see `wall3s::wall_stress`); zero for the others.
+    pub fn faces(&self, u: &[f64]) -> Vec<f64> {
+        let (nen, nd) = (self.nen(), self.nd()); let mut out = vec![0.0; 12 * self.ne()]; let (mut ue, mut xe) = ([0.0; 24], [0.0; 24]);
+        for e in 0..self.ne() {
+            let m = self.mat(e); if !m.wall || m.lam.is_some() || (self.kind == 3 && crate::cells::kind(&self.conn[e * nen..e * nen + nen]) < crate::cells::WEDGE) { continue; }
+            for a in 0..8 { let n = self.conn[e * nen + a] as usize; xe[3 * a..3 * a + 3].copy_from_slice(&self.x[3 * n..3 * n + 3]); ue[3 * a..3 * a + 3].copy_from_slice(&u[n * nd..n * nd + 3]); }
+            let s = crate::wall3s::wall_stress(&xe, &ue, m.e, m.nu); out[12 * e..12 * e + 6].copy_from_slice(&s[0]); out[12 * e + 6..12 * e + 12].copy_from_slice(&s[1]);
+        }
+        out
+    }
+
     /// Pick the solver: the profile solver for small models (the same numbers as the old app), a sparse factor in single
-    /// precision under conjugate gradients for larger shells, multigrid under conjugate gradients for larger solids.
+    /// precision under conjugate gradients for larger shells and solids of thin walls, multigrid under conjugate gradients for other larger solids.
     /// `method` forces one: 1 profile, 2 sparse, 3 conjugate gradients with block Jacobi, 4 mixed, 5 multigrid (solids).
     pub fn solve(&self, fix: &[u8], f: &[f64], o: &Opts, progress: &mut dyn FnMut(i32, f64) -> bool) -> Result<SolveOut, (Fail, i64, f64)> {
         let (nn, nd) = (self.nn(), self.nd()); let nt = nn * nd;
@@ -413,14 +484,18 @@ impl Model3s {
         let num = Numbering::best(nn, nd, self.nen(), &self.conn_all(), fix, &g);
         crate::amg::trace("numbering");
         if o.cap > 0.0 && num.work > o.cap { return Err((Fail::TooBig, num.n as i64, num.work)); }
-        let mut method = o.method; let mut auto5 = false; let mut g = g;
+        let mut method = o.method; let mut auto5 = false; let mut g = g; let small = if self.kind == 3 { 2 } else { 1 };   // the profile solver takes whole rows of eight nodes, which a mixed model has not
         if method == 5 && nd != 3 { method = 0; }   // multigrid is for solids; anything else gets the automatic choice
         // beams, rods, springs and links make the matrix far stiffer in places: such a model is always factored, never iterated
-        if !self.ext.is_empty() && method != 1 && method != 2 { method = if num.work <= PROFILE_WORK { 1 } else { 2 }; }
+        if !self.ext.is_empty() && method != 1 && method != 2 { method = if num.work <= PROFILE_WORK { small } else { 2 }; }
+        if method == 1 { method = small; }
         let half = |g: &Graph| ((g.list.len() / 2 + bn) * bd * bd * 8) as f64;   // memory of the matrix, kept as one half
         let mut symb = None;
         if method == 0 {
-            method = if nd == 3 && num.size() > SOLID_PROFILE { auto5 = num.work <= CAP; 5 } else if num.work <= PROFILE_WORK { 1 } else if num.work <= CAP { 2 } else if nd == 3 { 5 } else { 4 };
+            // bricks of thin walls fill little of the space between them, as plates do: a sparse factor stays small, while multigrid, made for
+            // blocks, takes many times longer on them
+            let block = nd == 3 && !self.mats.iter().any(|m| m.wall);
+            method = if self.kind == 3 && block { let sc: SparseChol = self.sparse_symbolic(&g); if sc.flops < MIXED_WORK && sc.bytes() < MIXED_MEM { 2 } else { auto5 = num.work <= CAP; 5 } } else if block && num.size() > SOLID_PROFILE { auto5 = num.work <= CAP; 5 } else if num.work <= PROFILE_WORK { small } else if num.work <= CAP { 2 } else if block { 5 } else { 4 };
             if method == 4 {
                 // a shell model whose sparse factor would not fit a phone comfortably goes to the iterative solver instead
                 // big shell models: the sparse factor kept in single precision (half the memory) preconditions conjugate gradients,
@@ -433,7 +508,7 @@ impl Model3s {
         }
         let mut u; let warp; let mut its = 0; let bytes; let mut fi5: Option<Vec<f64>> = None;
         // the profile solver keeps whole matrices, the others one half of each
-        let room = |method: i32| { let k = self.ne() * if method == 1 { (self.nen() * nd) * (self.nen() * nd) } else { HALF }; if method != 5 && k * 8 <= KEEP_MEM { Some(Vec::with_capacity(k)) } else { None } };
+        let room = |method: i32| { let k = if method == 1 { self.ne() * (self.nen() * nd) * (self.nen() * nd) } else if self.kind == 3 { let mut r = [0u32; 20]; (0..self.ne()).map(|e| { let n = 3 * self.elem_blocks(e, &mut r); n * (n + 1) / 2 }).sum() } else { self.ne() * 300 }; if method != 5 && k * 8 <= KEEP_MEM { Some(Vec::with_capacity(k)) } else { None } };
         let mut kept: Option<Vec<f64>> = room(method);
         let mut mg = None;
         // the factor of a model with parts is kept for a step of refinement: stiff links beside soft springs cost a direct solve digits
@@ -443,7 +518,7 @@ impl Model3s {
             // chosen automatically for a model the profile solver can also do, it hands over to that solver if it gets nowhere
             let gg = if auto5 { Graph { ptr: g.ptr.clone(), list: g.list.clone() } } else { std::mem::replace(&mut g, Graph { ptr: Vec::new(), list: Vec::new() }) };
             mg = match self.solve_mg(gg, fix, f, o, !auto5, progress) { Ok(m) => m, Err(e) => return Err(if e == Fail::TooBig { (e, num.n as i64, num.work) } else { (e, -1, 0.0) }) };
-            if mg.is_none() { method = if num.work <= PROFILE_WORK { 1 } else { 2 }; kept = room(method); }
+            if mg.is_none() { method = if num.work <= PROFILE_WORK { small } else { 2 }; kept = room(method); }
         }
         if let Some(m) = mg {
             u = m.u; warp = m.warp; its = m.its; bytes = m.bytes; fi5 = Some(m.fi);
@@ -552,7 +627,8 @@ impl Model3s {
         let num = Numbering::best(nn, nd, nen, &self.conn_all(), fix, &g); let n = num.n;
         if n == 0 { return Err((Fail::Empty, -1, 0.0)); }
         if o.cap > 0.0 && num.work > o.cap { return Err((Fail::TooBig, n as i64, num.work)); }
-        let mut method = o.method; if method == 0 || method == 3 { method = if num.work <= PROFILE_WORK { 1 } else { 2 }; }
+        let mut method = o.method; if method == 0 || method == 3 { method = if num.work <= PROFILE_WORK && self.kind != 3 { 1 } else { 2 }; }
+        if self.kind == 3 { method = 2; }
         // the sparse factor first, for its order: the mass is kept in the same one
         let mut sc: Option<SparseChol> = None;
         if method != 1 { let gs = if self.kind == 2 { Some(self.block_graph()) } else { None }; let f = self.sparse_symbolic(gs.as_ref().unwrap_or(&g)); if f.bytes() > o.mem { return Err((Fail::TooBig, n as i64, num.work)); } sc = Some(f); }
@@ -572,7 +648,7 @@ impl Model3s {
         // the place they would move to anyway (see `modes_round`), and the costly factors on the way there are saved.
         // A held node that nothing is joined to, such as the anchor a mooring is drawn to, holds nothing.
         let mut sway = 0.0;
-        let mut on = vec![false; nn]; for &n in &self.conn { on[n as usize] = true; } for x in &self.ext { if x.nodes.len() == 2 { for &n in &x.nodes { on[n as usize] = true; } } }
+        let mut on = vec![false; nn]; for &n in &self.conn { on[n as usize] = true; } for x in &self.ext { if x.nodes.len() >= 2 { for &n in &x.nodes { on[n as usize] = true; } } }
         if (0..nt).all(|i| i % nd > 2 || fix[i] == 0 || !on[i / nd]) {
             let mut g = [0.0f64; 3];
             for x in &self.ext { if x.nodes.len() == 1 && !x.k.is_empty() { for d in 0..3 { if fix[x.nodes[0] as usize * nd + d] == 0 { g[d] += x.k.at(d, d); } } } }
@@ -754,7 +830,7 @@ mod tests {
     fn springs_in_a_row() {
         let (k1, k2, f0) = (2000.0, 500.0, 30.0);
         for method in [1, 2] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None, wall: false }], 0.0);
             m.ext.push(Ext::new(vec![0, 1], 3, &spring(k1, [1.0, 0.0, 0.0]), &[]));
             m.ext.push(Ext::new(vec![1, 2], 3, &spring(k2, [1.0, 0.0, 0.0]), &[]));
             let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1, 0, 1, 1]; let mut f = vec![0.0; 9]; f[6] = f0;
@@ -770,7 +846,7 @@ mod tests {
     fn held_by_ground_springs() {
         let (kg, kj, f0) = (1000.0, 4000.0, 60.0);
         for method in [1, 2] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None, wall: false }], 0.0);
             m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &[]));
             let ground = vec![kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg];
             m.ext.push(Ext::new(vec![0], 3, &ground, &[])); m.ext.push(Ext::new(vec![1], 3, &ground, &[]));
@@ -780,7 +856,7 @@ mod tests {
             let far = 1.0 / (1.0 / kj + 1.0 / kg); let u1 = f0 / (kg + far); let u0 = u1 * far / kg;
             assert!((r.u[3] - u1).abs() < 1e-12 && (r.u[0] - u0).abs() < 1e-12, "{:?}", r.u);
         }
-        let m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
+        let m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None, wall: false }], 0.0);
         assert!(matches!(m.solve(&[0u8; 6], &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0], &Opts { cap: 0.0, method: 0, mem: 1e9, rtol: 1e-10 }, &mut |_, _| true), Err((Fail::Empty, _, _))));
     }
     /// A mass on a spring to the ground swings at the square root of k over m, each direction with its own spring; by both factors.
@@ -788,7 +864,7 @@ mod tests {
     fn a_mass_on_springs_swings() {
         let (k, mass) = ([400.0, 900.0, 2500.0], 4.0);
         for method in [1, 2] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None, wall: false }], 0.0);
             m.ext.push(Ext::new(vec![0], 3, &[k[0], 0.0, 0.0, 0.0, k[1], 0.0, 0.0, 0.0, k[2]], &[mass, 0.0, 0.0, 0.0, mass, 0.0, 0.0, 0.0, mass]));
             m.modes_begin(&[0u8; 3], 3, &Opts { cap: 0.0, method, mem: 1e9, rtol: 0.0 }, 1e-10, 40).ok().expect("begins");
             while !m.modes_round().ok().expect("round") {}
@@ -803,7 +879,7 @@ mod tests {
     fn a_floating_body_starts_near_its_sway() {
         let (kg, kj, mass) = (100.0, 1e12, 4.0);
         for method in [1, 2] { for held in [false, true] {
-            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
+            let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 9.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None, wall: false }], 0.0);
             let mut mm = vec![0.0; 36]; for i in 0..6 { mm[i * 7] = mass; }
             m.ext.push(Ext::new(vec![0, 1], 3, &spring(kj, [1.0, 0.0, 0.0]), &mm));
             for n in 0..3 { m.ext.push(Ext::new(vec![n], 3, &[kg, 0.0, 0.0, 0.0, kg, 0.0, 0.0, 0.0, kg], &[])); }
@@ -828,7 +904,7 @@ mod tests {
     #[test]
     fn a_link_keeps_its_digits_on_a_drifting_body() {
         let (k, give) = (2f64.powi(44), 2f64.powi(-50));
-        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
+        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None, wall: false }], 0.0);
         m.ext.push(Ext::new(vec![0, 1], 3, &spring(k, [0.6, 0.8, 0.0]), &[]));
         let f = m.internal(&[0.3, 0.3, 0.3, 0.3 + give, 0.3, 0.3]);
         let want = k * 0.36 * ((0.3 + give) - 0.3);
@@ -837,7 +913,7 @@ mod tests {
     /// A model with such parts is always factored, whatever solver is asked for.
     #[test]
     fn parts_force_a_factor() {
-        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None }], 0.0);
+        let mut m = Model3s::new(1, vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0], Vec::new(), Vec::new(), vec![Mat { e: 1.0, nu: 0.0, t: 0.0, rho: 0.0, lam: None, wall: false }], 0.0);
         m.ext.push(Ext::new(vec![0, 1], 3, &spring(100.0, [1.0, 0.0, 0.0]), &[]));
         let fix: Vec<u8> = vec![1, 1, 1, 0, 1, 1]; let f = vec![0.0, 0.0, 0.0, 5.0, 0.0, 0.0];
         for method in [0, 3, 4, 5] {
