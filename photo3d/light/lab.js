@@ -5,18 +5,16 @@ globalThis.P3DLab = function (bits, id, say) {
   var parts = String(bits).split('.').map(Number), few = parts[0], wide = parts[1] || few, seen = new Set(), plain = 0, packed = 0, first = bits === 8 || bits === 88, ones = 0, all = 0;   // 88: 8 bits, with the large steps left whole
   function half(x) { if (!x) return 0; var e = Math.pow(2, Math.floor(Math.log2(Math.abs(x))) - 10); return Math.round(x / e) * e; }   // as a number of 16 bits keeps it
   function need(q) { var c = new Float64Array(256), h = 0, i; for (i = 0; i < q.length; i++) c[q[i]]++; for (i = 0; i < 256; i++) if (c[i]) h -= c[i] * Math.log2(c[i] / q.length); return h; }   // bits that a good packer needs
-  /* 32 numbers share a scale and a zero. For each group the range that loses least is taken, a little inside the full one. */
-  function round(q, s, z, B) {
-    var top = Math.pow(2, B) - 1, t, tries = B > 5 ? [1, 0.95, 0.9] : [1, 0.94, 0.88, 0.82, 0.76, 0.7], u = new Float32Array(32), i, b, k;
+  /* 32 numbers share a scale, and 128 stands for zero. For each group the scale that loses least is taken, a little smaller than the one that fits them all. */
+  function round(q, s, B) {
+    var h = Math.pow(2, B - 1), tries = B > 5 ? [1, 0.96, 0.92] : [1, 0.94, 0.88, 0.82, 0.76, 0.7], u = new Float32Array(32), i, b, k, t;
     for (b = 0; b < s.length; b++) {
-      var lo = 0, hi = 0, best = Infinity, sc = 1, ze = 0; for (i = 0; i < 32; i++) { u[i] = q[32 * b + i] - z[b]; if (u[i] < lo) lo = u[i]; if (u[i] > hi) hi = u[i]; }
-      if (hi > lo) for (k = 0; k < tries.length; k++) {
-        var c = (hi - lo) * tries[k] / top, o = Math.max(0, Math.min(top, Math.round(-lo * tries[k] / c))), err = 0;
-        for (i = 0; i < 32; i++) { t = Math.max(0, Math.min(top, Math.round(u[i] / c) + o)), d = (t - o) * c - u[i]; err += d * d; }
-        if (err < best) { best = err; sc = c; ze = o; }
+      var top = 0, best = Infinity, c = 1; for (i = 0; i < 32; i++) { u[i] = q[32 * b + i] - 128; if (Math.abs(u[i]) > Math.abs(top)) top = u[i]; }
+      if (top) for (k = 0; k < tries.length; k++) {   // the largest number may sit on the longer, negative side: a minus in the scale puts it there
+        var e = -top * tries[k] / h, err = 0; for (i = 0; i < 32; i++) { t = Math.max(-h, Math.min(h - 1, Math.round(u[i] / e))); err += (t * e - u[i]) * (t * e - u[i]); } if (err < best) { best = err; c = e; }
       }
-      for (i = 0; i < 32; i++) { t = Math.max(0, Math.min(top, Math.round(u[i] / sc) + ze)); q[32 * b + i] = t; }
-      z[b] = ze; s[b] = half(s[b] * sc);
+      for (i = 0; i < 32; i++) q[32 * b + i] = 128 + Math.max(-h, Math.min(h - 1, Math.round(u[i] / c)));
+      s[b] = half(s[b] * c);
     }
   }
   return {
@@ -24,11 +22,11 @@ globalThis.P3DLab = function (bits, id, say) {
       var here = new Set(); all = N.size;
       for (var i = p.first; i <= p.last; i++) {
         var n = N.nodes[i]; if (n.op !== 'MatMulNBits' || here.has(n.in[1])) continue; here.add(n.in[1]); var twice = seen.has(n.in[1]); seen.add(n.in[1]);
-        var at = n.in.slice(1, 4).map(function (x) { return part.to.get(x); }), size = n.in.slice(1, 4).map(function (x) { return N.weights.get(x).size; }), m = size[0] / 32;
-        if (at.some(function (x) { return x === undefined; }) || size[1] !== 4 * m || size[2] !== m) { say('  left as it is: ' + size.join(', ')); continue; }
-        var B = size[0] > 3e6 ? wide : few, over = m * (16 + B);
-        var q = w.subarray(at[0], at[0] + size[0]), s = new Float32Array(w.slice(at[1], at[1] + size[1]).buffer), z = w.subarray(at[2], at[2] + m); if (!first) { round(q, s, z, B); w.set(new Uint8Array(s.buffer), at[1]); }
-        if (!twice) { plain += (m * 32 * B + over) / 8; packed += (need(q) + over) / 8; ones += size[0] + size[1] + size[2]; }
+        var at = n.in.slice(1, 3).map(function (x) { return part.to.get(x); }), size = n.in.slice(1, 3).map(function (x) { return N.weights.get(x).size; }), m = size[0] / 32;
+        if (at.some(function (x) { return x === undefined; }) || size[1] !== 4 * m || n.in.length !== 3) { say('  left as it is: ' + n.in.length + ' inputs, ' + size.join(', ')); continue; }
+        var B = size[0] > 3e6 ? wide : few, over = m * 16;
+        var q = w.subarray(at[0], at[0] + size[0]), s = new Float32Array(w.slice(at[1], at[1] + size[1]).buffer); if (!first) { round(q, s, B); w.set(new Uint8Array(s.buffer), at[1]); }
+        if (!twice) { plain += (m * 32 * B + over) / 8; packed += (need(q) + over) / 8; ones += size[0] + size[1]; }
       }
     },
     field: async function (T) {
