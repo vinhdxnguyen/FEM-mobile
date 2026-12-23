@@ -20,7 +20,7 @@ const topMove = (ex, U) => { const n = ex.hull.at['c1:6'], f = (ex.follow || [])
   ok(it.parts.map((p) => p.join(':')).join() === 'Shaft:Beam,Nacelle:Mass', 'and names the kind of its other parts');
   const o0 = X.build('turbine', 0).opt, o1 = X.build('turbine', 0, { floater: 'none', tower: 'solid', hub: 'plain' }).opt, o2 = X.build('turbine', 0, { tower: 'paper', roof: 1 }).opt;
   ok(JSON.stringify(o0) === JSON.stringify({ blades: 'inside', hub: 'inside', tower: 'inside', floater: 'inside' }) && o1.floater === 'none' && o1.tower === 'solid' && o1.hub === 'plain' && o1.blades === 'inside' && o2.tower === 'inside', 'with nothing asked for every part has its inside, and a choice that is not offered falls back to that');
-  ok(X.LIST.filter((x) => x.opts).map((x) => x.id).join() === 'blade,tower,rotor,turbine,hull' && JSON.stringify(X.build('plate', 1).opt) === '{}', 'only the turbine, its parts and the floater hull have such a choice');
+  ok(X.LIST.filter((x) => x.opts).map((x) => x.id).join() === 'blade,tower,rotor,turbine,hull,inside,car,shape' && JSON.stringify(X.build('plate', 1).opt) === '{}', 'only the turbine, its parts, the floater and the shapes have such a choice');
 }
 
 // ---------- 1b. the blade and the hub of the reference turbine (IEA 15 MW, NREL/TP-5000-75698, Table 2-1, Table 5-1, section 2.1) ----------

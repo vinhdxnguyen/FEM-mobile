@@ -128,7 +128,7 @@ var WINDIN = (function (I) {
       var r1 = e1.map(function (v, j) { return Q[0] * v + Q[1] * e2[j]; }), r2 = e1.map(function (v, j) { return Q[1] * v + Q[2] * e2[j]; });
       rec.push(r1[0], r1[1], 0, r1[2], r1[3], 0, r2[0], r2[1], 0, r2[2], r2[3], 0, 0, 0, Q[3] * (V2[0] + zz * V2[2]), 0, 0, Q[3] * (V2[1] + zz * V2[3]));
     });
-    return { v: A.concat(B, D, [shear(0), shear(1), mt, mr]), rec: rec, t: z - z0 };
+    return { v: A.concat(B, D, [shear(0), shear(1), mt, mr]), rec: rec, t: z - z0, mid: (z + z0) / 2 };   // mid: how far the middle of the layers lies from the plane of the nodes
   }
   function inv(m, n) {
     var a = m.slice(), b = [], i, j, k; for (i = 0; i < n * n; i++) b.push(i % (n + 1) ? 0 : 1);
@@ -168,7 +168,7 @@ var WINDIN = (function (I) {
     this.of.push([e, i]);
   };
   Layup.prototype.done = function (ne, ms) {
-    var n = this.want.length, lam = { of: new Uint16Array(ne), n: n, sets: new Float64Array(20 * n), rec: new Float64Array(54 * n), t: new Float64Array(n), serial: 0 };
+    var n = this.want.length, lam = { of: new Uint16Array(ne), n: n, sets: new Float64Array(20 * n), rec: new Float64Array(54 * n), t: new Float64Array(n), mid: new Float64Array(n), serial: 0 };
     this.of.forEach(function (q) { lam.of[q[0]] = q[1] + 1; }); this.of = null; this.lam = lam; this.set(ms); return lam;
   };
   Layup.prototype.set = function (ms) {
@@ -178,7 +178,7 @@ var WINDIN = (function (I) {
       var la = layersAt(q.part, q.r), T = 0, list = la.list.map(function (l) { var p = P[l[0]], t = l[1] * p.f; T += t; return [p, t]; });
       return stack(list, q.part === 'web' ? -T / 2 : -T, la.probe);   // a skin hangs inward from the plane of its nodes, a web stands about it
     });
-    this.want.forEach(function (w, i) { var st = S[w.k]; lam.sets.set(st.v, 20 * i); lam.sets.set(w.dir, 20 * i + 16); lam.rec.set(st.rec, 54 * i); lam.t[i] = st.t; });
+    this.want.forEach(function (w, i) { var st = S[w.k]; lam.sets.set(st.v, 20 * i); lam.sets.set(w.dir, 20 * i + 16); lam.rec.set(st.rec, 54 * i); lam.t[i] = st.t; lam.mid[i] = st.mid; });
   };
 
   /* ---------- the mesh of a blade ---------- */

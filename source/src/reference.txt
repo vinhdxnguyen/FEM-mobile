@@ -117,13 +117,58 @@ out: Small movements, elastic material, the same in every direction. A thin wall
 src: R. L. Taylor, P. J. Beresford, E. L. Wilson, A non-conforming element for stress analysis, International Journal for Numerical Methods in Engineering 10 (6), 1211-1219, 1976. | 10.1002/nme.1620100602
 src: K. J. Bathe, Finite Element Procedures, Prentice Hall, 1996.
 
+## mixed | Wedges, pyramids and tetrahedra | Where bricks do not fit
+use: Car as a solid block; Your own shape as a solid.
+Where the surface of a shape cuts through the cells, a [brick](#hex8) gives way to cells with six, five or four corners. With straight sides alone they are far too stiff: a slanted square bar two cells across bends 28 % too little. So each has a node in the middle of every side as well, and the movement inside follows a quadratic: 15 nodes for a wedge, 13 for a pyramid, 10 for a tetrahedron. For a tetrahedron, with $L_i$ the share of corner $i$:
+$$ N_i = L_i(2L_i − 1) , \quad N_{ij} = 4L_iL_j
+A pyramid is taken as a brick whose four upper corners have come together, a wedge as one with two pairs together.
+**Beside bricks** a brick takes over the middle nodes of the sides it shares with such cells, so both follow the same curve along the side and no gap opens. With $N_i$ the shapes of a brick's corners and $N_m$ that of a middle node on the side from $a$ to $b$:
+$$ N_a → N_a − \frac{1}{2}N_m , \quad N_b → N_b − \frac{1}{2}N_m
+The bar above then bends within 2 % of beam theory at every mesh tried, from two to ten cells across.
+**Stresses.** In every cell a straight-line change is laid through the values at its Gauss points, and round every node another through those of the cells that meet there, each by its volume.
+out: Sides stay straight before the load: a round surface is met at the corners of the cells and cut straight between them. Heat is not worked out with these cells.
+src: O. C. Zienkiewicz, R. L. Taylor, J. Z. Zhu, The Finite Element Method: Its Basis and Fundamentals, 7th edition, Butterworth-Heinemann, 2013.
+src: O. C. Zienkiewicz, J. Z. Zhu, The superconvergent patch recovery and a posteriori error estimates, Part 1, International Journal for Numerical Methods in Engineering 33 (7), 1331-1364, 1992. | 10.1002/nme.1620330702
+
+## wall | Thin wall in cells: solid-shell brick | One cell through the wall
+use: Car as a thin wall; Your own shape as a thin wall; the blade and the 3D floater w/ internal with Cells picked.
+A [brick](#hex8) with nodes on both faces of a wall and movements only, that bends and curves as a [flat shell](#shell) does. Three cures keep it from locking when it is thin:
+- The two shears across the wall are taken at the middles of the four sides, as in MITC4, and spread from there.
+- The strain through the wall is taken at the four corners of the middle surface. Along the wall's own upright $\m{g}$, square to the middle surface, a side that slants by $c_1$ and $c_2$ gives
+$$ ε_{gg} = ε_{zz} − c_1 γ_{xz} − c_2 γ_{yz} − c_1^2 ε_{xx} − c_2^2 ε_{yy} − c_1c_2 γ_{xy}
+so a cell at a corner between two walls, whose sides are cut to a mitre, bends as freely as the one beside it.
+- Eight strains of the cell's own are added and condensed out before the assembly: four along the wall and four through it:
+$$ \m{K} = \m{K}_{uu} − \m{K}_{ua} \m{K}_{aa}^{−1} \m{K}_{au}
+**With layers** the strains on the two faces give those of the middle and their change across the wall, and the [laminate's](#lam) tables answer:
+$$ \m{N} = \m{A} \m{e}_0 + \m{B} \m{κ} , \quad \m{M} = \m{B} \m{e}_0 + \m{D} \m{κ}
+**Where walls meet** each side of a wall is moved out by half its thickness until it meets the next one. Where three walls or more meet, a small core of cells fills the space between them.
+out: One cell through the wall. A mesh of the blade has 2.5 % less mass than its plates, whose layers are counted on the outer surface.
+src: S. Klinkel, F. Gruttmann, W. Wagner, A robust non-linear solid shell element based on a mixed variational formulation, Computer Methods in Applied Mechanics and Engineering 195 (1-3), 179-201, 2006. | 10.1016/j.cma.2005.01.013
+src: E. N. Dvorkin, K. J. Bathe, A continuum mechanics based four-node shell element for general non-linear analysis, Engineering Computations 1 (1), 77-88, 1984. | 10.1108/eb023562
+
+## fill | Filling a shape with cells | From a surface of triangles to a mesh
+use: Car; Your own shape.
+The shape is a closed surface of triangles, from an STL file or drawn by the app.
+- **Boxes.** A lattice of boxes of one size $h$ is laid over it. Each lattice node is inside, outside or on the surface. A node close to the surface moves onto it, until no side of a box runs from inside to outside.
+- **Cells.** A box with all eight corners left is a brick. One that lost corners is what the others span: 256 cases, split into wedges, pyramids and tetrahedra so that two boxes always cut the face between them the same way.
+- **Edges.** Where the surface turns by more than 34° in a drawing, or 69° in a scan-like surface with triangles smaller than the cells, nodes are put on the edge.
+- **Shape.** The nodes then move, inside and along the surface, so that the worst cells get better. A cell's shape is its smallest scaled Jacobian, 1 for a cube:
+$$ q = \text{min}_i \frac{\m{a}_i · (\m{b}_i × \m{c}_i)}{|\m{a}_i| |\m{b}_i| |\m{c}_i|}
+where: $\m{a}_i$, $\m{b}_i$, $\m{c}_i$ the three sides that meet in corner $i$; for wedges and tetrahedra measured against their regular form.
+- **Cells that stay folded** are left out, as where a gap is narrower than a cell.
+A thin wall takes the skin of this mesh, faces with four corners for the most part, and gives it the thickness that is asked for, half to each side.
+out: One size of cell all over. Anything smaller than a cell is lost or blurred, and a wall thinner than one cell comes out as one cell, too stiff. An open surface is refused.
+src: R. Schneiders, A grid-based algorithm for the generation of hexahedral element meshes, Engineering with Computers 12 (3-4), 168-177, 1996. | 10.1007/BF01198732
+src: P. M. Knupp, Algebraic mesh quality metrics for unstructured initial meshes, Finite Elements in Analysis and Design 39 (3), 217-241, 2003. | 10.1016/S0168-874X(02)00070-7
+
 ## link | Stiff links, joints and seams | How different elements are held together
-use: The rigid joint between the meshed tube and the beam of the tower; the ends of struts and shafts on walls; the rim of a blade on a hub of cells; the walls of the hull as plates or cells; the tower's masses on their flange.
+use: The ends of the struts and stiffeners on walls of cells; the rigid joint between the meshed tube and the beam of the tower; the ends of struts and shafts on walls; the rim of a blade on a hub of cells; the walls of the hull as plates or cells; the tower's masses on their flange.
 **Rigid arms** are exact: they put an end of a beam off its node, as described under [Timoshenko beam](#tim).
 **A stiff link** ties two nodes by a very stiff beam, so that they move and turn as one rigid piece. This is a penalty: the link gives a little, about a thousandth of what the wall beside it gives.
 $$ k = 1000 × (Et)_{\text{stiffest neighbour}}
 $$ \frac{EA}{L} = \frac{12EI}{L^3} = k
 **A joint** is one node tied by such links to a ring or a patch of nodes, as a flange would.
+**A seat** puts the end of a beam on two to ten nodes of the cells round it. The end moves and turns as the plane that fits the movements of those nodes best, so no stiffness is added; its force and moment go back to the nodes by the same shares.
 **A seam** ties each node at the edge of a plate to the nodes of the solid cells under its thickness. A solid cell moves its nodes and does not turn them, so without the links the plate would hinge there.
 out: A tied ring keeps its shape, where a real one can become slightly oval.
 src: K. J. Bathe, Finite Element Procedures, Prentice Hall, 1996 (constraints by the penalty method).

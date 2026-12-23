@@ -9,6 +9,7 @@ It is one web page with no server behind it. Sketches are kept on the device tha
 - `index.html`: the whole app.
 - `sw.js`, `manifest.webmanifest`, `fem-sketch-180.png`, `fem-sketch-192.png`, `fem-sketch-512.png`, `fem-sketch-icon.svg`, `fem-sketch-32.png`: let a phone save the app and open it with no connection.
 - `femcore-basic.js`: the calculation core for older browsers, which load it by themselves.
+- `femmesh.wasm`: the mesher, read when a shape is meshed.
 - `ml-plate.json`: the trained model of the ML Plate example.
 - `reference.html`: the Reference part of the menu, read when it is first opened.
 

@@ -152,7 +152,7 @@ function says(t, what, name, extra) {
         ok(m.node === md.X.length / 3, nm + 'nodes', JSON.stringify(m));
         ok(m.unknown === free(F.turnsHeld(md, X.conditions(ex, t.cfg(), true).fix)), nm + 'unknowns', JSON.stringify(m));
         ok((m.shell || 0) === (shell ? main : 0) && (m.cell || 0) === (shell ? F.nSolids(md) : main), nm + 'shells and cells', JSON.stringify([m, main, F.nSolids(md)]));
-        ok((m.beam || 0) === ln.filter((l) => l.kind === 'beam').length && (m.rod || 0) === ln.filter((l) => l.kind === 'rod').length, nm + 'beams and rods', JSON.stringify(m));
+        ok((m.beam || 0) === ln.filter((l) => l.kind === 'beam').length && (m.rod || 0) === ln.filter((l) => l.kind === 'rod' && !(ex.plates && l.inside)).length, nm + 'beams and rods', JSON.stringify(m));
         const info = t.text('meshSInfo').replace(/,(?=\d{3})/g, '');   // the count in Parameters
         ok(info.indexOf(m.node + ' nodes, ' + m.unknown + ' unknowns') > 0, nm + 'the same as in Parameters', info + JSON.stringify(m));
       }
