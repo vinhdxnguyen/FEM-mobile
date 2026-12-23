@@ -16,18 +16,19 @@ globalThis.P3DSize = (function () {
   function box(V) { var lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], i, k; for (i = 0; i < V.length; i++) { k = i % 3; if (V[i] < lo[k]) lo[k] = V[i]; if (V[i] > hi[k]) hi[k] = V[i]; } return { lo: lo, hi: hi, depth: hi[0] - lo[0], width: hi[1] - lo[1], height: hi[2] - lo[2] }; }
   /* The way it most likely stands. Most things that are made have large faces that lie level or stand upright, so the tilt with the most of such faces is taken.
      sure: how much better that tilt is than the others, 1 for no better (a ball has no upright). */
-  function level(M, lean) {
+  function level(M, lean, near) {   // near: a tilt that is known roughly, so only the 12 degrees round it are looked at, and then a lean to the side as well
     var n = M.T.length / 3, F = new Float64Array(4 * n), i, k, t, best = -Infinity, tilt = 0, sum = 0, many = 0; lean = lean || 0;
     for (i = 0; i < n; i++) {
       var a = 3 * M.T[3 * i], b = 3 * M.T[3 * i + 1], c = 3 * M.T[3 * i + 2], V = M.V, p = [V[b] - V[a], V[b + 1] - V[a + 1], V[b + 2] - V[a + 2]], q = [V[c] - V[a], V[c + 1] - V[a + 1], V[c + 2] - V[a + 2]];
       var N = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], l = Math.hypot(N[0], N[1], N[2]); if (l) for (k = 0; k < 3; k++) F[4 * i + k] = N[k] / l; F[4 * i + 3] = l;
     }
-    function score(t) {
-      var m = matrix({ lean: lean, tilt: t, turn: 0 }), s = 0, i; for (i = 0; i < 4 * n; i += 4) { var c = Math.abs(m[6] * F[i] + m[7] * F[i + 1] + m[8] * F[i + 2]); s += F[i + 3] * (Math.exp((c - 1) / 0.01) + 0.5 * Math.exp(-c * c / 0.02)); } return s;
+    function score(t, a) {
+      var m = matrix({ lean: a === undefined ? lean : a, tilt: t, turn: 0 }), s = 0, i; for (i = 0; i < 4 * n; i += 4) { var c = Math.abs(m[6] * F[i] + m[7] * F[i + 1] + m[8] * F[i + 2]); s += F[i + 3] * (Math.exp((c - 1) / 0.01) + 0.5 * Math.exp(-c * c / 0.02)); } return s;
     }
-    for (t = -15; t <= 88; t += 1.5) { var s = score(t); sum += s; many++; if (s > best) { best = s; tilt = t; } }
+    for (t = near === undefined ? -15 : near - 12; t <= (near === undefined ? 88 : near + 12); t += 1.5) { var s = score(t); sum += s; many++; if (s > best) { best = s; tilt = t; } }
     var mean = sum / many; [0.75, 0.4, 0.2].forEach(function (h) { [-h, h].forEach(function (d) { var s = score(tilt + d); if (s > best) { best = s; tilt += d; } }); });
-    return { lean: lean, tilt: tilt, turn: front(M, lean, tilt), sure: tilt < -5 || tilt > 70 ? 1 : best / mean };   // a photo from below or from straight above is rare, so such an answer is left to the person
+    if (near !== undefined) [4, 2, 1, 0.5, 0.25].forEach(function (h) { for (var n = 0, moved = true; moved && n < 6; n++) { moved = false; [[h, 0], [-h, 0], [0, h], [0, -h]].forEach(function (d) { if (Math.abs(lean + d[1]) > 10) return; var s = score(tilt + d[0], lean + d[1]); if (s > best) { best = s; tilt += d[0]; lean += d[1]; moved = true; } }); } });
+    return { lean: lean, tilt: tilt, turn: front(M, lean, tilt), sure: near === undefined && (tilt < -5 || tilt > 70) ? 1 : best / mean };   // a photo from below or from straight above is rare, so such an answer is left to the person
   }
   /* The way its front faces, at most 45 degrees round, so width stays what goes across the picture: along its flat sides when it has them, and otherwise along its longest direction seen from above. */
   function front(M, lean, tilt) {
@@ -44,10 +45,14 @@ globalThis.P3DSize = (function () {
     if (best > 1.3 * sum / 90) return turn;
     cx /= A; cy /= A; a = Math.atan2(2 * (xy / A - cx * cy), xx / A - cx * cx - yy / A + cy * cy) / 2 / RAD; return Math.round(a >= 45 ? a - 90 : a < -45 ? a + 90 : a);
   }
+  /* A little closer still: the turn within 5 degrees of it at which the box round the shape is the smallest, seen from above. */
+  function snug(V, pose) {
+    var best = Infinity, turn = pose.turn, d; for (d = -5; d <= 5; d += 0.5) { var b = box(turned(V, matrix({ lean: pose.lean, tilt: pose.tilt, turn: pose.turn + d }))), a = b.width * b.depth * (1 + 2e-3 * Math.abs(d)); if (a < best) { best = a; turn = pose.turn + d; } } return { lean: pose.lean, tilt: pose.tilt, turn: turn };
+  }
   /* A length as people write it: three digits that count. */
   function text(v) { if (!(v > 0)) return '0'; var d = Math.max(0, 2 - Math.floor(Math.log10(v))); return String(+v.toFixed(Math.min(4, d))); }
   /* What was typed: 1.2 or 1,2 or 1 200 or 1,200. */
   function number(s) { s = s.replace(/[\s\u00a0']/g, ''); if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, ''); var v = parseFloat(s.replace(',', '.')); return v > 0 && isFinite(v) ? v : 0; }
-  return { matrix: matrix, turned: turned, box: box, level: level, front: front, text: text, number: number };
+  return { matrix: matrix, turned: turned, box: box, level: level, front: front, snug: snug, text: text, number: number };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.P3DSize;

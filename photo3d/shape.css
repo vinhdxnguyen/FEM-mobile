@@ -32,3 +32,9 @@
 .row output{flex:0 0 76px;text-align:right;font-weight:600;font-size:15px}
 .row i{flex:0 0 26px;font-style:normal;color:var(--muted);font-size:14px;margin-left:-4px}
 .off{opacity:.45;pointer-events:none}
+#pair{display:flex;gap:8px;margin:0 0 8px}
+#pair canvas{flex:1 1 0;min-width:0;width:50%;max-width:240px;aspect-ratio:1;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+#how ol{margin:0 0 6px;padding-left:22px}
+#side{position:absolute;width:1px;height:1px;opacity:0}
+#sideNote{margin:8px 0 0}
+#sideNote.wrong{color:var(--danger);font-weight:600}

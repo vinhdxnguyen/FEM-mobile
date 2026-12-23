@@ -74,7 +74,7 @@ globalThis.P3DThings = function (name) {   // 'car', or seen from elsewhere: 'ca
     }
     im.data[i] = col[0]; im.data[i + 1] = col[1]; im.data[i + 2] = col[2]; im.data[i + 3] = 255;
   }
-  g.putImageData(im, 0, 0); return { name: asked, picture: c, mask: mask, cam: { at: cam, s: s, n: n }, size: o[1], tilt: Math.asin(cam[2] / far) / rad, round: spins[name] };
+  g.putImageData(im, 0, 0); c.mm = Math.hypot(36, 24) / (2 * s * Math.SQRT2); return { name: asked, view: view || [Math.atan2(cam[1], cam[0]) / rad, Math.asin(cam[2] / far) / rad, 3.4], picture: c, mask: mask, near: near, cam: { at: cam, s: s, n: n }, size: o[1], tilt: Math.asin(cam[2] / far) / rad, round: spins[name] };
 };
 
 /* The shapes of a comparison as one picture whose dots are the numbers themselves, three bytes a dot, so that a saved picture brings them into other trials. */
