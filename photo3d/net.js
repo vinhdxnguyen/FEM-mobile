@@ -23,6 +23,25 @@ globalThis.P3D = (function () {
   function text(id, s) { return bytes(id, enc.encode(s)); }
   function whole(id, n) { return joined([varint(id * 8), varint(n)]); }
 
+  /* The names that a network inside a step (the two sides of an "if") takes from the network round it. */
+  function outer(b, at, end) {
+    var made = new Set(), need = new Set(), nodes = [], ends = [];
+    fields(b, at, end).forEach(function (f) {
+      if (f.id === 1) nodes.push(f); if (f.id !== 5 && f.id !== 11 && f.id !== 12) return;
+      fields(b, f.at, f.end).forEach(function (q) { if (q.id === (f.id === 5 ? 8 : 1) && q.kind === 2) { if (f.id === 12) ends.push(str(b, q)); else made.add(str(b, q)); } });
+    });
+    nodes.forEach(function (f) { var n = step(b, f); n.needs.forEach(function (x) { if (!made.has(x)) need.add(x); }); n.out.forEach(function (x) { made.add(x); }); });
+    ends.forEach(function (x) { if (!made.has(x)) need.add(x); }); return need;
+  }
+  /* One step: its kind, what it takes and gives, and all it needs, also for the networks inside it. */
+  function step(b, f) {
+    var n = { raw: b.subarray(f.from, f.end), in: [], out: [], op: '', needs: null }, more = [];
+    fields(b, f.at, f.end).forEach(function (q) {
+      if (q.id === 1) n.in.push(str(b, q)); else if (q.id === 2) n.out.push(str(b, q)); else if (q.id === 4) n.op = str(b, q);
+      else if (q.id === 5) fields(b, q.at, q.end).forEach(function (a) { if (a.kind === 2 && (a.id === 6 || a.id === 11)) outer(b, a.at, a.end).forEach(function (x) { more.push(x); }); });
+    });
+    n.in = n.in.filter(Boolean); n.out = n.out.filter(Boolean); n.needs = more.length ? Array.from(new Set(n.in.concat(more))) : n.in; return n;
+  }
   /* What the network is made of: its steps in order, with the names each one takes and gives, and its weights with their place in the file beside it. */
   function open(b) {
     var N = { b: b, head: [], nodes: [], weights: new Map(), types: new Map(), inputs: [], outputs: [], fixed: new Map(), level: 0 }, graph = null;
@@ -41,10 +60,7 @@ globalThis.P3D = (function () {
     }
     fields(b, graph.at, graph.end).forEach(function (f) {
       if (f.id === 1) {
-        var n = { raw: b.subarray(f.from, f.end), in: [], out: [], op: '' };
-        fields(b, f.at, f.end).forEach(function (q) { if (q.id === 1) n.in.push(str(b, q)); else if (q.id === 2) n.out.push(str(b, q)); else if (q.id === 4) n.op = str(b, q); });
-        n.in = n.in.filter(Boolean); n.out = n.out.filter(Boolean);
-        if (n.op === 'If' || n.op === 'Loop' || n.op === 'Scan') N.oneOnly = true;   // these hide what they take, so such a network stays in one part
+        var n = step(b, f);
         if (n.op === 'Constant') N.fixed.set(n.out[0], n.raw); else N.nodes.push(n);
       } else if (f.id === 5) {
         var w = { name: '', keep: [], file: '', at: 0, size: 0, type: 1 };
@@ -66,13 +82,13 @@ globalThis.P3D = (function () {
   function thin(N, many) {
     var uses = new Map(), by = new Map(), done = 0, left = 0, out = [], skip = new Set(), put = new Map(), i;
     function use(x, i) { if (!uses.has(x)) uses.set(x, []); uses.get(x).push(i); }
-    N.nodes.forEach(function (n, i) { n.in.forEach(function (x) { use(x, i); }); n.out.forEach(function (x) { by.set(x, i); }); }); N.outputs.forEach(function (v) { use(v.name, -1); });
+    N.nodes.forEach(function (n, i) { n.needs.forEach(function (x) { use(x, i); }); n.out.forEach(function (x) { by.set(x, i); }); }); N.outputs.forEach(function (v) { use(v.name, -1); });
     function only(i) { var o = N.nodes[i].out, u = o.length === 1 && uses.get(o[0]); return u && u.length === 1 && u[0] >= 0 ? u[0] : -1; }   // the one step that takes what step i gives
     function flat(x) { return N.weights.has(x) || N.fixed.has(x); }
-    function node(op, ins, outs, attr) { return { op: op, in: ins, out: outs, raw: bytes(1, joined(ins.map(function (x) { return text(1, x); }).concat(outs.map(function (x) { return text(2, x); }), [text(4, op)], attr ? [bytes(5, attr)] : []))) }; }
+    function node(op, ins, outs, attr) { return { op: op, in: ins, needs: ins, out: outs, raw: bytes(1, joined(ins.map(function (x) { return text(1, x); }).concat(outs.map(function (x) { return text(2, x); }), [text(4, op)], attr ? [bytes(5, attr)] : []))) }; }
     function again(n, ins, outs) {   // the same step on other values
       var a = fields(n.raw, 0, n.raw.length)[0], keep = fields(n.raw, a.at, a.end).filter(function (q) { return q.id > 3; }).map(function (q) { return n.raw.subarray(q.from, q.end); });
-      return { op: n.op, in: ins, out: outs, raw: bytes(1, joined(ins.map(function (x) { return text(1, x); }).concat(outs.map(function (x) { return text(2, x); }), keep))) };
+      return { op: n.op, in: ins, needs: ins, out: outs, raw: bytes(1, joined(ins.map(function (x) { return text(1, x); }).concat(outs.map(function (x) { return text(2, x); }), keep))) };
     }
     function list(name, v) { var d = new DataView(new ArrayBuffer(8 * v.length)); v.forEach(function (x, i) { d.setBigInt64(8 * i, BigInt(x), true); }); N.weights.set(name, { name: name, file: '', at: 0, size: 0, type: 7, keep: [whole(1, v.length), whole(2, 7), text(8, name), bytes(9, new Uint8Array(d.buffer))] }); return name; }
     var axis = joined([text(1, 'axis'), whole(3, 0).subarray(0, 1), new Uint8Array([254, 255, 255, 255, 255, 255, 255, 255, 255, 1]), whole(20, 2)]);   // the last but one direction: -2
@@ -82,7 +98,7 @@ globalThis.P3D = (function () {
         node('Mul', [tag + 'c', 'thin.each'], [tag + 'e']), node('Mul', [tag + 'n', 'thin.last'], [tag + 'l']), node('Add', [tag + 'e', tag + 'l'], [tag + 'z']), node('Split', [q, tag + 'z'], names, axis));
       names.forEach(function (x, k) { var g = f(x, k); L = L.concat(g.steps); res.push(g.gives); }); return { steps: L, parts: res };
     }
-    if (N.level < 13 || N.oneOnly) return [0, N.nodes.filter(function (n) { return n.op === 'Softmax'; }).length];
+    if (N.level < 13) return [0, N.nodes.filter(function (n) { return n.op === 'Softmax'; }).length];
     N.nodes.forEach(function (n, i) {
       var g = null, tag = 'thin' + i + '.';
       if (n.op === 'Softmax') {
@@ -112,10 +128,10 @@ globalThis.P3D = (function () {
   /* Where to cut: parts of about `most` bytes of weights, each cut where the fewest values have to be handed on.
      Returns [{ first, last, takes, gives, weights, size }]. */
   function plan(N, most) {
-    var n = N.nodes.length, made = new Map(), last = new Map(), i, sum = new Float64Array(n + 1), seen = new Set(), want = N.oneOnly ? 1 : Math.max(1, Math.round(N.size / most)), cuts = [-1];
+    var n = N.nodes.length, made = new Map(), last = new Map(), i, sum = new Float64Array(n + 1), seen = new Set(), want = Math.max(1, Math.round(N.size / most)), cuts = [-1];
     N.inputs.forEach(function (v) { made.set(v.name, -1); });
     for (i = 0; i < n; i++) {
-      var add = 0; N.nodes[i].in.forEach(function (x) { last.set(x, i); var w = N.weights.get(x); if (w && !seen.has(x)) { seen.add(x); add += w.size; } });
+      var add = 0; N.nodes[i].needs.forEach(function (x) { last.set(x, i); var w = N.weights.get(x); if (w && !seen.has(x)) { seen.add(x); add += w.size; } });
       N.nodes[i].out.forEach(function (x) { made.set(x, i); }); sum[i + 1] = sum[i] + add;
     }
     N.outputs.forEach(function (v) { last.set(v.name, n); });
@@ -130,7 +146,7 @@ globalThis.P3D = (function () {
     var parts = [];
     for (c = 0; c + 1 < cuts.length; c++) {
       var a = cuts[c] + 1, z = cuts[c + 1], takes = new Set(), gives = [], ws = new Set(), fix = new Set(), size = 0;
-      for (i = a; i <= z; i++) N.nodes[i].in.forEach(function (x) { if (N.weights.has(x)) ws.add(x); else if (N.fixed.has(x)) fix.add(x); else if (made.has(x) && made.get(x) < a) takes.add(x); });
+      for (i = a; i <= z; i++) N.nodes[i].needs.forEach(function (x) { if (N.weights.has(x)) ws.add(x); else if (N.fixed.has(x)) fix.add(x); else if (made.has(x) && made.get(x) < a) takes.add(x); });
       for (i = a; i <= z; i++) N.nodes[i].out.forEach(function (x) { if (last.get(x) > z) gives.push(x); });
       ws.forEach(function (x) { size += N.weights.get(x).size; });
       parts.push({ first: a, last: z, takes: Array.from(takes), gives: gives, weights: Array.from(ws), fixed: Array.from(fix), size: size });
