@@ -946,9 +946,8 @@ var FEMPhoto = (function () {
     return o;
   }
   /* An object from a rough cut-out of the whole picture: m = mw x mh numbers from 0 (ground) to 1 (object), as a trained network gives them.
-     It knows what the object is and only roughly where it ends. Where the search by itself found the same object, that find is taken, because
-     its edge is the closer one and it sees small holes. Otherwise the cut-out is laid onto the edges of the photo and traced. The object is put
-     first in the list. Null where the cut-out holds nothing, or everything. */
+     It knows what the object is and only roughly where it ends, so it is laid onto the edges of the photo and traced. Where the search by itself
+     found the same object, the small holes that it saw are taken over. The object is put first in the list. Null where the cut-out holds nothing, or everything. */
   function cutout(sc, m, mw, mh) {
     var wk = sc.work, p = wk && wk.p; if (!p || p.w < 16 || p.h < 16 || !(mw > 1 && mh > 1)) return null;
     var w = p.w, h = p.h, n = w * h, a = new Float32Array(n), x, y, i, k;
@@ -961,13 +960,20 @@ var FEMPhoto = (function () {
     var rough = most(M); if (!rough || rough.area < Math.max(40, 0.002 * n) || rough.area > 0.95 * n) return null;
     var In = new Uint8Array(n), twin = null, like = 0; for (i = 0; i < rough.area; i++) In[rough.px[i]] = 1;
     sc.objects.forEach(function (o) { var both = 0; for (k = 0; k < o.px.length; k++) both += In[o.px[k]]; var s = both / (rough.area + o.px.length - both); if (s > like) { like = s; twin = o; } });
-    if (like < 0.86) {
-      var b = a; [12, 8, 5].forEach(function (r) { b = onEdges(p, b, r, 6); for (i = 0; i < n; i++) b[i] = M[i] = b[i] > 0.5 ? 1 : 0; });   // from far to near: the first look brings a rim that lies well off back to the edge
-      twin = describe(p, most(M) || rough, 0); if (!twin) return null;
-      sc.objects = [twin].concat(sc.objects.filter(function (o) { var both = 0; for (k = 0; k < o.px.length; k++) both += In[o.px[k]]; return both < 0.5 * o.px.length; }));   // what lies on the object is a part of it, not another object
-    } else sc.objects = [twin].concat(sc.objects.filter(function (o) { return o !== twin; }));
-    sc.objects.forEach(function (o, j) { o.id = j + 1; });
-    return twin;
+    var b = a; [12, 8, 5].forEach(function (r) { b = onEdges(p, b, r, 6); for (i = 0; i < n; i++) b[i] = M[i] = b[i] > 0.5 ? 1 : 0; });   // from far to near: the first look brings a rim that lies well off back to the edge
+    var o = describe(p, most(M) || rough, 0); if (!o) return null;
+    /* legs and handles thinner than the fit allows for would be cut short: then a closer fit is looked for, and the closest one taken */
+    var off = misfit(o.contour, o.outline).max, t = o.tol; for (k = 0; k < 5 && off > 1.3 * o.tol; k++) {
+      t = Math.max(0.6 * p.f, t / 1.5); var closer = fit(o.contour, t, p.f), d1 = misfit(o.contour, closer).max; if (d1 < off) { off = d1; o.tol = t; o.outline = closer; o.err = misfit(o.contour, closer).rms; }
+    }
+    /* the same object, found by the search: it sees small holes that the cut-out fills */
+    if (like >= 0.86) twin.rings.forEach(function (q) {
+      var c = boxOf(sample(q, 48)); c = [(c[0] + c[2]) / 2, (c[1] + c[3]) / 2];
+      if (inside(o.contour, c[0], c[1]) && !o.rings.some(function (g) { return inside(sample(g, 48), c[0], c[1]); })) { o.rings.push(q); o.holes++; }
+    });
+    sc.objects = [o].concat(sc.objects.filter(function (q) { var both = 0; for (k = 0; k < q.px.length; k++) both += In[q.px[k]]; return both < 0.5 * q.px.length; }));   // what lies on the object is a part of it, not another object
+    sc.objects.forEach(function (q, j) { q.id = j + 1; });
+    return o;
   }
 
   /* The pixels that look more like the spot at (x, y) than like the background, as far as they hang together with it: an object

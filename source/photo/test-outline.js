@@ -227,6 +227,10 @@ function arcs(o) { return o.sweep.filter((s) => s !== 0).length; }
     ok(o && o.rings.length === 1, 'a hole that the cut-out does not show comes from the search', o && o.rings.length);
     const two = await pixels('two'), s2 = P.scan(two), right = P.cutout(s2, rough(truth.two.objects[1], two.width, two.height, 4), 320, 320);
     ok(right && s2.objects.length === 2 && s2.objects[0] === right && rms(right.contour, truth.two.objects[1]) < 2, 'of two objects the one the cut-out means comes first, and the other stays', s2.objects.length);
+    { // a chair from the front: its thin legs stay in the outline
+      const W = 600, H = 1000, c = createCanvas(W, H), g = c.getContext('2d'), row = [[170, 140], [430, 140], [420, 480], [450, 480], [450, 600], [435, 600], [435, 930], [419, 930], [419, 610], [181, 610], [181, 930], [165, 930], [165, 600], [150, 600], [150, 480], [180, 480]];
+      g.fillStyle = '#dcd8cf'; g.fillRect(0, 0, W, H); g.fillStyle = '#8a4a2a'; g.beginPath(); row.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.fill(); const o = P.cutout(P.scan(g.getImageData(0, 0, W, H)), rough(row, W, H, 1), 320, 320), S = o && P.sample(o.outline, 48);
+      ok(o && apart(row, S) < 9 && apart(o.contour, S) < 9, 'thin legs are not cut short', o && [apart(row, S).toFixed(1), o.outline.pts.length]); }
     ok(P.cutout(P.scan(img), new Float32Array(320 * 320), 320, 320) === null, 'an empty cut-out gives nothing'); ok(P.cutout(P.scan(img), new Float32Array(320 * 320).fill(1), 320, 320) === null, 'nor does a full one');
     // a cluttered picture, where the search by itself has nothing to go by
     let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }, W = 1280, H = 960, c = createCanvas(W, H), g = c.getContext('2d'), col = () => 'rgb(' + [0, 1, 2].map(() => Math.floor(40 + 190 * rnd())).join() + ')';
