@@ -18,9 +18,12 @@
 .known input{flex:1 1 80px;width:80px}
 #three h3{font-size:16px;margin:16px 0 8px}
 .pick{display:flex;gap:4px;margin:0 0 10px}
-.pick.many{flex-wrap:wrap}
+.pick.many,.pick.three{flex-wrap:wrap}
 .pick button{flex:1 1 0;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--text);font:inherit;font-size:14px;font-weight:600;padding:0 2px;cursor:pointer;touch-action:manipulation}
 .pick.many button{flex:1 1 45%}
+.pick.three button{flex:1 1 31%}
+.pick button:disabled{opacity:.45}
+.name{margin:0 0 4px;font-size:15px}
 .pick button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
 .row{display:flex;align-items:center;gap:10px;min-height:48px}
 .row>span{flex:0 0 66px;white-space:nowrap}

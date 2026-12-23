@@ -3,12 +3,12 @@
    page: { store, busy(): is something being built, away(): the shape was taken away, say(text): a line for the report } */
 globalThis.P3DShape = function (page) {
   'use strict';
-  var Z = globalThis.P3DSize, E = globalThis.P3DEdit, S = page.store, UNIT = { mm: 1, cm: 10, m: 1000 }, SIDE = ['depth', 'width', 'height'];
+  var Z = globalThis.P3DSize, E = globalThis.P3DEdit, O = globalThis.P3DRound, S = page.store, UNIT = { mm: 1, cm: 10, m: 1000 }, SIDE = ['depth', 'width', 'height'];
   function $(id) { return document.getElementById(id); }
   function show(id, on) { $(id).hidden = !on; }
   function range(id, name, lo, hi, step, tail) { return '<div class="row"><span>' + name + '</span><input type="range" id="' + id + '" min="' + lo + '" max="' + hi + '" step="' + step + '" aria-label="' + name + '">' + (tail || '') + '</div>'; }
   function told(id) { return '<output id="' + id + '"></output>'; }
-  function picks(id, list, many) { return '<div class="pick' + (many ? ' many' : '') + '" id="' + id + '" role="group">' + list.map(function (x) { return '<button type="button" data-v="' + x[0] + '" aria-pressed="false">' + x[1] + '</button>'; }).join('') + '</div>'; }
+  function picks(id, list, many) { return '<div class="pick' + (many ? ' ' + many : '') + '" id="' + id + '" role="group">' + list.map(function (x) { return '<button type="button" data-v="' + x[0] + '" aria-pressed="false">' + x[1] + '</button>'; }).join('') + '</div>'; }
   $('three').innerHTML = '<h2>3. The shape</h2><div id="stand"><div id="frame"><canvas id="view" role="img" aria-label="The 3D shape. Drag to turn it."></canvas><canvas id="marks" aria-hidden="true"></canvas>' +
     '<button type="button" class="over" id="undo" hidden>Undo</button><button type="button" class="over" id="first" hidden>Original</button><div id="wait" role="status" hidden>Working</div></div></div>' +
     '<p class="dim">Drag to turn it, pinch to make it larger.</p>' +
@@ -16,10 +16,14 @@ globalThis.P3DShape = function (page) {
     '<label for="long">One length you know</label><div class="known"><select id="which" aria-label="Which length"><option value="width">width</option><option value="height">height</option><option value="depth">depth</option></select><input id="long" type="text" inputmode="decimal" autocomplete="off" placeholder="length"><select id="unit" aria-label="Unit"><option>mm</option><option selected>cm</option><option>m</option></select></div>' +
     '<p class="dim" id="hint" role="status"></p><p class="dim">One photo does not show how deep a thing is, so the depth and the hidden sides are guessed. On objects of known size the depth was up to 30% off, so measure it and set it under Size.</p>' +
     '<p id="unsure" hidden>It is not clear how this shape stands. Please set it upright below, under Upright.</p>' +
-    '<h3>Change the shape</h3>' + picks('tabs', [['size', 'Size'], ['part', 'One part'], ['mirror', 'Mirror'], ['clean', 'Clean up'], ['up', 'Upright']]) + '<p id="note" role="status" hidden></p>' +
+    '<h3>Change the shape</h3>' + picks('tabs', [['size', 'Size'], ['part', 'One part'], ['mirror', 'Mirror'], ['round', 'Round'], ['clean', 'Clean up'], ['up', 'Upright']], 'three') + '<p id="note" role="status" hidden></p>' +
     '<div id="p-size">' + ['Width', 'Height', 'Depth'].map(function (x) { var k = SIDE.indexOf(x.toLowerCase()); return range('w' + k, x, -2, 2, 0.02, '<input type="text" inputmode="decimal" autocomplete="off" id="t' + k + '" aria-label="' + x + ' as a number"><i id="u' + k + '"></i>'); }).join('') + '<p class="dim" id="sizeHelp"></p></div>' +
     '<div id="p-part" hidden>' + picks('dir', [['2', 'Height'], ['1', 'Width'], ['0', 'Depth']]) + range('pa', 'From', 0, 100, 1, told('oa')) + range('pb', 'To', 0, 100, 1, told('ob')) + range('pk', 'Length', -2, 2, 0.02, told('ok')) + '<p class="dim">The blue part gets longer or shorter, and the rest keeps its shape. For longer legs, set From and To so that the blue part covers the legs only.</p><button type="button" class="btn" id="more">Change another part</button></div>' +
-    '<div id="p-mirror" hidden>' + picks('mir', [['0+', 'Front to back'], ['0-', 'Back to front'], ['1-', 'Left to right'], ['1+', 'Right to left'], ['', 'No mirror']], true) + range('pm', 'Middle', 10, 90, 0.5, told('om')) + '<p class="dim">Copies the good side onto the other one. Front is the side that the photo shows, and left and right are as in the photo. While you move Middle, the blue side is the one that is kept.</p></div>' +
+    '<div id="p-mirror" hidden>' + picks('mir', [['0+', 'Front to back'], ['0-', 'Back to front'], ['1-', 'Left to right'], ['1+', 'Right to left'], ['', 'No mirror']], 'many') + range('pm', 'Middle', 10, 90, 0.5, told('om')) + '<p class="dim">Copies the good side onto the other one. Front is the side that the photo shows, and left and right are as in the photo. While you move Middle, the blue side is the one that is kept.</p></div>' +
+    '<div id="p-round" hidden>' + picks('rk', [['2', 'Round, upright'], ['1', 'Round, sideways'], ['0', 'Round, to the front'], ['', 'Not round']], 'many') + '<p class="dim" id="roundHelp">For a cup, a bottle, a vase or a pipe. Every height becomes a true circle about one middle line, so the depth follows from the width.</p>' +
+    '<div id="roundMore" hidden><p class="name">Inside</p>' + picks('re', [['s', 'Solid'], ['t', 'Open on top'], ['c', 'Hollow, closed'], ['b', 'Open below'], ['o', 'Open at both ends']], 'many') + '<div id="roundWall">' + range('rw', 'Wall', -2.5, 5, 0.05, '<input type="text" inputmode="decimal" autocomplete="off" id="tw" aria-label="Wall thickness as a number"><i id="uw"></i>') + '<p class="dim">A photo cannot show how thick a wall is, so type what you measure. With a length you know, the wall stays the same when you stretch the shape. Without one it is a part of the width of the round body.</p><p id="filled" hidden></p></div>' +
+    '<div id="roundGrip"><p class="name">What sticks out</p>' + picks('rg', [['1', 'Keep the handle'], ['', 'Leave it off']]) + '</div>' +
+    '<p class="name">Take the radius from</p>' + picks('rf', [['both', 'Both sides'], ['-', 'Left side'], ['+', 'Right side']]) + '<div id="roundMid">' + range('rm', 'Middle', -30, 30, 0.5, told('orm')) + '</div><p class="dim">If one side came out wrong, take the other one. Then you can also move the blue middle line to the middle of the thing.</p></div></div>' +
     '<div id="p-clean" hidden>' + range('cs', 'Smooth', 0, 10, 1, told('os')) + range('ct', 'Thin bits', 0, 10, 0.5, told('ot')) + range('cf', 'Holes', 0, 10, 0.5, told('of')) + '<p class="dim">Smooth takes the roughness off. Thin bits takes away what is thinner than this, legs and handles too. Holes fills holes and gaps that are narrower than this. Both are measured before you stretch the shape.</p></div>' +
     '<div id="p-up" hidden>' + range('tilt', 'Tilt', -45, 90, 0.5) + range('lean', 'Lean', -45, 45, 0.5) + range('turn', 'Turn', -90, 90, 1) + '<button type="button" class="btn" id="auto">Set it upright for me</button></div>' +
     '<div class="two"><button type="button" class="btn" id="plain">Without colours</button><button type="button" class="btn" id="save">Save as STL (mm)</button></div><button type="button" class="btn" id="away">Remove this shape from the phone</button>';
@@ -28,7 +32,8 @@ globalThis.P3DShape = function (page) {
   /* ---------- the state ---------- */
   var shape = null, now = null, last = null, past = [], tab = 'size', up = null, sizes = null, base = null, colours = true, gone = null, working = false, draft = false, sure = true, seen = null;
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
-  function none() { return { thin: 0, fill: 0, mirror: null, smooth: 0, parts: [], whole: [1, 1, 1] }; }
+  function none() { return { thin: 0, fill: 0, mirror: null, smooth: 0, parts: [], whole: [1, 1, 1], round: null }; }
+  function full(s) { s = copy(s); s.ch = Object.assign(none(), s.ch); return s; }   // a state that was kept before a change was added here
   function changed(c) { return JSON.stringify(trim(c)) !== JSON.stringify(none()); }
   function trim(c) { c = copy(c); c.parts = c.parts.filter(function (p) { return p.by !== 1 && p.b > p.a; }); return c; }
   function anew(c) { return !!(c.thin || c.fill || c.mirror || c.smooth); }   // these need a new surface; smoothing too, because it would fold the small triangles of a rough one
@@ -37,7 +42,7 @@ globalThis.P3DShape = function (page) {
   function part() { var l = now.ch.parts; if (!l.length) l.push({ k: 2, a: 0, b: 0.5, by: 1 }); return l[l.length - 1]; }
 
   /* From the built shape to the one on the screen, step by step; a step is only done again when something before it or in it changed. */
-  var A = {}, B = {}, D = {};
+  var A = {}, B = {}, D = {}, C = {};
   function made(quick) {   // quick, while a finger moves: without the steps that take long
     var c = now.ch, k = JSON.stringify([now.pose.tilt, now.pose.lean, now.pose.turn]), M;
     if (A.of !== shape || A.k !== k) { A = { of: shape, k: k, M: { V: Z.turned(shape.V, Z.matrix(now.pose)), T: shape.T, C: shape.C } }; A.box = Z.box(A.M.V); }
@@ -45,13 +50,24 @@ globalThis.P3DShape = function (page) {
     if (!quick) {
       k = steps(c); if (B.of !== M || B.k !== k) B = { of: M, k: k, M: E.remade(M, c) }; M = B.M; if (!M) return null;
       if (D.of !== M || D.k !== c.smooth) D = { of: M, k: c.smooth, M: E.smooth(M, 2 * c.smooth) }; M = D.M;
+      if (c.round) { k = turnKey(); if (C.k !== k) C = { k: k, core: O.core(M, c.round.k, c.round.from, c.round.at), box: Z.box(M.V) }; return C.core && spinned(C.core); }
     }
     return E.stretched(M, c.parts, c.whole);
   }
-  function slow() { var c = now.ch, k = JSON.stringify([now.pose.tilt, now.pose.lean, now.pose.turn]); return anew(c) && (A.of !== shape || A.k !== k || B.of !== A.M || B.k !== steps(c)); }
+  function turnKey() { var c = now.ch, r = c.round; return JSON.stringify([now.pose.tilt, now.pose.lean, now.pose.turn, steps(c), c.smooth, r.k, r.from, r.at]); }
+  /* Round: the stretching is done on the profile, so that the circles stay circles and the wall keeps its thickness. */
+  function spinned(q) {
+    var r = now.ch.round, w = now.ch.whole, lo = q.z[0], hi = q.z[q.z.length - 1], P = []; if (!r.ends) { r.ends = q.ends; r.wall = { part: q.wall ? Math.round(1000 * q.wall / q.wide) / 1000 : 0.03 }; }   // as the network saw it, until something is chosen
+    now.ch.parts.forEach(function (p) { if (p.k !== r.k || p.by === 1 || p.b <= p.a) return; var a = lo + p.a * (hi - lo), b = lo + p.b * (hi - lo), d = (b - a) * (p.by - 1); P.push([a, b, p.by, d]); hi += d; });
+    return O.made(q, { wall: wall(), ends: r.ends, grip: r.grip, wide: w[across(r.k)], along: function (z) { P.forEach(function (p) { if (z > p[0]) z = z < p[1] ? p[0] + (z - p[0]) * p[2] : z + p[3]; }); return z * w[r.k]; } });
+  }
+  function across(k) { return k === 1 ? 2 : 1; }   // the side whose size the radius goes by
+  function wall() { var r = now.ch.round, k = scale(); return r.wall.mm && k ? r.wall.mm / k : r.wall.part * C.core.wide * now.ch.whole[across(r.k)]; }   // in steps of the shape as it was built
+  function slow() { if (now.ch.round && C.k !== turnKey()) return true; var c = now.ch, k = JSON.stringify([now.pose.tilt, now.pose.lean, now.pose.turn]); return anew(c) && (A.of !== shape || A.k !== k || B.of !== A.M || B.k !== steps(c)); }
   function put(M, fresh) { up = M; sizes = Z.box(M.V); view(M, fresh); tell(); }
-  function settled(M) { seen = { b: Z.box(M.V), v: E.volume(M) }; return M; }
-  function live(quick) { draft = !!quick && anew(now.ch); var M = made(quick); if (M) put(M); }
+  function settled(M) { seen = { b: Z.box(M.V), v: E.volume(M), base: base, filled: filled(M) }; return M; }
+  function filled(M) { var r = now.ch.round; return !r || !M.profile || M.profile.ends === r.ends ? '' : M.profile.ends === 's' ? 'The wall is so thick that it fills the inside.' : 'The wall is so thick that it closes the other end.'; }
+  function live(quick) { draft = !!quick && (anew(now.ch) || !!now.ch.round); var M = made(quick); if (M) put(M); }
 
   /* A choice is made: worked out in full, written down for Undo and kept. */
   function done(text) {
@@ -59,28 +75,36 @@ globalThis.P3DShape = function (page) {
     var heavy = slow();
     function go() {
       var M = null, bad = ''; try { M = made(false); } catch (e) { bad = 'This change did not work: ' + String(e && e.message || e).slice(0, 120); }
+      if (M && now.ch.round && last.ch.round && now.known && last.known && JSON.stringify(now.pose) !== JSON.stringify(last.pose)) {   // a round shape is the same however it is turned upright, so it keeps its real size
+        now.known.r = last.known.r * seen.base[last.known.which] / base[last.known.which]; if (now.ch.round.wall.mm) M = made(false);
+      }
       draft = false; lock(false);
-      if (!M) { now = copy(last); note(bad || 'Nothing would be left of the shape, so this change was taken back.'); M = made(false); } else { if (heavy && lost(M)) note('A part of the shape went away with this change. Undo brings it back.'); past.push(last); if (past.length > 60) past.shift(); last = copy(now); keep(); }
-      put(settled(M)); fields();
+      var turned = JSON.stringify(now.ch.round) !== JSON.stringify(last.ch.round), text = '';
+      if (!M) { now = copy(last); note(bad || (last.ch.round || !C.k || C.core ? 'Nothing would be left of the shape, so this change was taken back.' : 'No round shape was found about this line, so this change was taken back.')); M = made(false); } else {
+        text = filled(M); if (text && text !== seen.filled) { /* said below */ } else if (turned && now.ch.round) text = (!last.ch.round || last.ch.round.k !== now.ch.round.k) && C.core.off > 0.14 ? 'This shape does not look round about this line, so look at it from all sides.' : '';
+        else text = !turned && heavy && lost(M) ? 'A part of the shape went away with this change. Undo brings it back.' : '';
+        if (text) note(text); past.push(last); if (past.length > 60) past.shift(); last = copy(now);
+      }
+      put(settled(M)); fields(); keep();
     }
     if (heavy) { lock(true); setTimeout(go, 40); } else go();
   }
   /* Against the shape before this change: much less of it, or a side much shorter, but for the side that a mirror changes. */
   function lost(M) { var b = Z.box(M.V), m = now.ch.mirror || last.ch.mirror; return JSON.stringify(now.pose) === JSON.stringify(last.pose) && (!m && E.volume(M) < 0.75 * seen.v || SIDE.some(function (x, k) { return !(m && m.k === k) && b[x] < 0.95 * seen.b[x]; })); }
-  function lock(on) { working = on; show('wait', on); ['tabs', 'p-size', 'p-part', 'p-mirror', 'p-clean', 'p-up', 'undo', 'first'].forEach(function (k) { $(k).classList.toggle('off', on); }); }
+  function lock(on) { working = on; show('wait', on); ['tabs', 'p-size', 'p-part', 'p-mirror', 'p-round', 'p-clean', 'p-up', 'undo', 'first'].forEach(function (k) { $(k).classList.toggle('off', on); }); }
   function note(t) { $('note').textContent = t; show('note', !!t); }
   function unsure() { show('unsure', !sure && !now.hand); }
-  function goTo(state, text) { now = copy(state); last = copy(state); keep(); note(text || ''); function go() { lock(false); draft = false; put(settled(made(false))); fields(); unsure(); } if (slow()) { lock(true); setTimeout(go, 40); } else go(); }
+  function goTo(state, text) { now = full(state); last = copy(now); note(text || ''); function go() { lock(false); draft = false; put(settled(made(false))); fields(); unsure(); keep(); } if (slow()) { lock(true); setTimeout(go, 40); } else go(); }
   $('undo').addEventListener('click', function () {   // a change that was begun and not finished goes first
     if (working || !shape) return; if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (working) return; if (!same(now, last)) { goTo(last); return; } if (past.length) goTo(past.pop());
   });
   $('first').addEventListener('click', function () { if (working || !changed(now.ch)) return; now.ch = none(); done('This is the shape as it was built. Undo brings your changes back.'); });
 
-  function record() { return { V: shape.V, T: shape.T, C: shape.C, pose: last.pose, known: last.known, hand: last.hand, ch: last.ch, past: past }; }
+  function record() { return { V: shape.V, T: shape.T, C: shape.C, pose: last.pose, known: last.known, hand: last.hand, ch: last.ch, past: past, made: up && up.profile ? Object.assign({ mm: scale() }, up.profile) : null }; }   // made: a round shape as numbers, its profile and wall in steps, and how many millimetres a step is
   function keep() { if (shape) S.put('shape', record()); }
   function hold(M, was, loose) {   // a new shape, or the last one again; loose: it is only looked at and not kept
-    var l = Z.level(M); shape = M; A = {}; B = {}; D = {}; draft = false; note('');
-    now = { pose: was ? was.pose : { lean: 0, tilt: l.tilt, turn: l.turn }, known: was && was.known || null, hand: !!(was && was.hand), ch: was && was.ch || none() }; past = was && was.past || []; if (now.known && !now.known.r) now.known.r = 1;
+    var l = Z.level(M); shape = M; A = {}; B = {}; D = {}; C = {}; draft = false; note('');
+    now = { pose: was ? was.pose : { lean: 0, tilt: l.tilt, turn: l.turn }, known: was && was.known || null, hand: !!(was && was.hand), ch: Object.assign(none(), was && was.ch) }; past = was && was.past || []; if (now.known && !now.known.r) now.known.r = 1;
     last = copy(now); show('gone', false); show('three', true); var N = made(false); if (!N) { now.ch = none(); last = copy(now); past = []; N = made(false); }
     var m = Z.matrix(now.pose); far = 0; eye = { a: Math.atan2(m[3], m[0]) + 0.25, b: Math.max(0.12, Math.min(1.2, now.pose.tilt * Math.PI / 180)), s: 0.9 }; put(settled(N), true); choose('size'); sure = l.sure > 1.3; unsure(); if (!was && !loose) keep();
   }
@@ -96,30 +120,38 @@ globalThis.P3DShape = function (page) {
   function numbers() {   // what stands beside the sliders
     var c = now.ch, k = scale(), p = c.parts[c.parts.length - 1] || { k: 2, a: 0, b: 0.5, by: 1 }, side = sizes[SIDE[p.k]], w = band(p), long = Math.max(base.width, base.height, base.depth);
     for (var i = 0; i < 3; i++) { if (document.activeElement !== $('t' + i)) $('t' + i).value = k ? Z.text(sizes[SIDE[i]] * k / UNIT[now.known.unit]) : String(Math.round(100 * c.whole[i])); $('u' + i).textContent = k ? now.known.unit : '%'; }
-    $('sizeHelp').textContent = k ? 'Move a slider or type the size you want. Each side changes by itself.' : 'Each side changes by itself, and 100% leaves it as it is. Type a length you know above, and you can type real sizes here.';
+    $('sizeHelp').textContent = (c.round ? 'The shape is round, so two of the sides change together. ' : '') + (k ? 'Move a slider or type the size you want.' + (c.round ? '' : ' Each side changes by itself.') : (c.round ? '' : 'Each side changes by itself, and ') + '100% leaves it as it is. Type a length you know above, and you can type real sizes here.');
     $('oa').textContent = length(w[0] * side); $('ob').textContent = length(w[1] * side); $('ok').textContent = length((w[1] - w[0]) * side);
     $('om').textContent = (+$('pm').value).toFixed(0) + '%'; $('os').textContent = +$('cs').value ? $('cs').value : 'off';
+    if (c.round && c.round.ends && C.core) { var t = wall(); if (document.activeElement !== $('tw')) $('tw').value = k ? Z.text(t * k / UNIT[now.known.unit]) : Z.text(100 * t / (C.core.wide * c.whole[across(c.round.k)])); $('uw').textContent = k ? now.known.unit : '%'; $('filled').textContent = up && up.profile ? filled(up) : ''; show('filled', !!$('filled').textContent); $('orm').textContent = c.round.at ? (c.round.at > 0 ? '+' : '') + Math.round(1000 * c.round.at) / 10 + '%' : 'as found'; }
     [['ot', 'ct'], ['of', 'cf']].forEach(function (q) { var v = +$(q[1]).value; $(q[0]).textContent = !v ? 'off' : k ? Z.text(v / 100 * long * k / UNIT[now.known.unit]) + ' ' + now.known.unit : v + '%'; });
   }
   /* Where the last part begins and ends in the shape as it is shown, 0 to 1. */
   function band(p) { var t = 1 + (p.b - p.a) * (p.by - 1); return p.b > p.a ? [p.a / t, (p.a + (p.b - p.a) * p.by) / t] : [p.a, p.a]; }
   function through(k, x) { now.ch.parts.forEach(function (p) { if (p.k !== k || p.b <= p.a) return; var t = 1 + (p.b - p.a) * (p.by - 1); x = (x <= p.a ? x : x < p.b ? p.a + (x - p.a) * p.by : x + (p.b - p.a) * (p.by - 1)) / t; }); return x; }
+  function names(id, N) { Array.prototype.forEach.call($(id).children, function (b) { if (N[b.dataset.v]) b.textContent = N[b.dataset.v]; }); }
   function pressed(id, v) { Array.prototype.forEach.call($(id).children, function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === v)); }); }
   function fields() {   // the sliders as the state has them
     var c = now.ch, p = c.parts[c.parts.length - 1] || { k: 2, a: 0, b: 0.5, by: 1 }, i, n = now.known; for (i = 0; i < 3; i++) $('w' + i).value = Math.log2(c.whole[i]);
     $('pa').value = 100 * p.a; $('pb').value = 100 * p.b; $('pk').value = Math.log2(p.by); pressed('dir', String(p.k)); pressed('mir', c.mirror ? c.mirror.k + (c.mirror.sign > 0 ? '+' : '-') : ''); $('pm').value = c.mirror ? 100 * c.mirror.at : 50; $('pm').disabled = !c.mirror;
+    var r = c.round; pressed('rk', r ? String(r.k) : ''); show('roundMore', !!r); if (r) {
+      pressed('re', r.ends); pressed('rf', r.from); pressed('rg', r.grip ? '1' : ''); $('rm').value = 100 * r.at; show('roundMid', r.from !== 'both'); show('roundWall', r.ends !== 's'); show('roundGrip', !!(C.core && C.core.grip)); if (C.core && r.ends) $('rw').value = Math.log2(100 * wall() / (C.core.wide * c.whole[across(r.k)]));
+      names('re', { t: ['Open in front', 'Open on the right', 'Open on top'][r.k], b: ['Open at the back', 'Open on the left', 'Open below'][r.k] }); names('rf', { '-': r.k === 1 ? 'From below' : 'Left side', '+': r.k === 1 ? 'From above' : 'Right side' });
+    }
+    Array.prototype.forEach.call($('dir').children, function (b) { b.disabled = !!r && +b.dataset.v !== r.k; });
     $('cs').value = c.smooth; $('ct').value = 100 * c.thin; $('cf').value = 100 * c.fill; ['tilt', 'lean', 'turn'].forEach(function (k) { $(k).value = now.pose[k]; });
     if (n) { $('which').value = n.which; $('unit').value = n.unit; if (document.activeElement !== $('long')) $('long').value = n.value; } else if (document.activeElement !== $('long')) $('long').value = ''; $('plain').textContent = colours ? 'Without colours' : 'With colours'; tell();
   }
-  function choose(t) { tab = t; pressed('tabs', t); ['size', 'part', 'mirror', 'clean', 'up'].forEach(function (k) { show('p-' + k, k === t); }); note(''); fields(); }
+  function choose(t) { tab = t; pressed('tabs', t); ['size', 'part', 'mirror', 'round', 'clean', 'up'].forEach(function (k) { show('p-' + k, k === t); }); note(''); fields(); }
 
   /* ---------- the sliders ---------- */
   function tap(id, f) { $(id).addEventListener('click', function (e) { var b = e.target.closest('button'); if (b && shape && !working) f(b.dataset.v); }); }
   function slide(id, move, quick) { $(id).addEventListener('input', function () { if (!shape || working) return; move(+this.value); next = quick; soon(true); }); $(id).addEventListener('change', function () { if (!shape || working) return; move(+this.value); wants = false; done(); }); }
   tap('tabs', choose);
+  function wide(i, by) { var r = now.ch.round, k = scale(); if (r && r.wall && !r.wall.mm && k && C.core) r.wall.mm = wall() * k; now.ch.whole[i] = by; if (r && i !== r.k) now.ch.whole[3 - i - r.k] = by; }   // the two sides across a round shape go together
   [0, 1, 2].forEach(function (i) {
-    slide('w' + i, function (v) { now.ch.whole[i] = Math.abs(v) < 0.03 ? 1 : Math.pow(2, v); });
-    function typed() { var v = Z.number($('t' + i).value.replace('%', '')), k = scale(); if (!v) return; now.ch.whole[i] = Math.max(0.05, Math.min(20, k ? now.ch.whole[i] * v * UNIT[now.known.unit] / (sizes[SIDE[i]] * k) : v / 100)); }
+    slide('w' + i, function (v) { wide(i, Math.abs(v) < 0.03 ? 1 : Math.pow(2, v)); });
+    function typed() { var v = Z.number($('t' + i).value.replace('%', '')), k = scale(); if (!v) return; wide(i, Math.max(0.05, Math.min(20, k ? now.ch.whole[i] * v * UNIT[now.known.unit] / (sizes[SIDE[i]] * k) : v / 100))); }
     $('t' + i).addEventListener('change', function () { if (!shape || working) return; if (Math.abs(Z.number(this.value) - Z.number(this.dataset.was || '')) > 0) typed(); this.blur(); done(); fields(); });
     $('t' + i).addEventListener('focus', function () { this.dataset.was = this.value; this.select(); });
     $('t' + i).addEventListener('keydown', function (e) { if (e.key === 'Enter') this.blur(); });
@@ -129,10 +161,22 @@ globalThis.P3DShape = function (page) {
   tap('dir', function (v) { if (+v !== part().k) another(+v); }); $('more').addEventListener('click', function () { if (!shape || working) return; if (part().by === 1) { note('Change the length of this part first.'); return; } another(part().k); note('Set From and To for the next part.'); });
   tap('mir', function (v) { now.ch.mirror = v ? { k: +v[0], sign: v[1] === '+' ? 1 : -1, at: now.ch.mirror && now.ch.mirror.k === +v[0] ? now.ch.mirror.at : 0.5 } : null; done(); fields(); });
   slide('pm', function (v) { if (now.ch.mirror) now.ch.mirror.at = v / 100; }, true);
+  tap('rk', function (v) {
+    var r = now.ch.round, w = now.ch.whole; if (r && String(r.k) !== v) { w[3 - r.k - across(r.k)] = w[across(r.k)] * (r.was || 1); now.ch.round = null; }   // the other side gets back what it had before the shape was round
+    if (v !== '' && !now.ch.round) { now.ch.round = { k: +v, from: 'both', at: 0, ends: null, wall: null, grip: true, was: w[3 - v - across(+v)] / w[across(+v)] }; wide(across(+v), w[across(+v)]); if (part().k !== +v) now.ch.parts.push({ k: +v, a: 0, b: 0.5, by: 1 }); }
+    done(); fields();
+  });
+  tap('re', function (v) { if (now.ch.round) now.ch.round.ends = v; done(); fields(); }); tap('rf', function (v) { if (now.ch.round) now.ch.round.from = v; done(); fields(); }); tap('rg', function (v) { if (now.ch.round) now.ch.round.grip = !!v; done(); fields(); });
+  slide('rm', function (v) { if (now.ch.round) now.ch.round.at = v / 100; }, true);
+  function thick(t) { var k = scale(), r = now.ch.round; r.wall = { part: t / (C.core.wide * now.ch.whole[across(r.k)]) }; if (k) r.wall.mm = t * k; }
+  slide('rw', function (v) { if (now.ch.round && C.core) thick(Math.pow(2, v) / 100 * C.core.wide * now.ch.whole[across(now.ch.round.k)]); });
+  $('tw').addEventListener('change', function () { if (!shape || working || !now.ch.round || !C.core) return; var v = Z.number(this.value.replace('%', '')), k = scale(); if (v && this.value !== this.dataset.was) thick(k ? v * UNIT[now.known.unit] / k : v / 100 * C.core.wide * now.ch.whole[across(now.ch.round.k)]); this.blur(); done(); fields(); });
+  $('tw').addEventListener('focus', function () { this.dataset.was = this.value; this.select(); }); $('tw').addEventListener('keydown', function (e) { if (e.key === 'Enter') this.blur(); });
   slide('cs', function (v) { now.ch.smooth = v; }, 'words'); slide('ct', function (v) { now.ch.thin = v / 100; }, 'words'); slide('cf', function (v) { now.ch.fill = v / 100; }, 'words');
   ['tilt', 'lean', 'turn'].forEach(function (k) { slide(k, function (v) { now.pose[k] = v; now.hand = true; unsure(); }, true); });
   $('auto').addEventListener('click', function () { if (!shape || working) return; var l = Z.level(shape, 0); now.pose = { lean: 0, tilt: l.tilt, turn: l.turn }; now.hand = false; unsure(); done(); fields(); });
-  function learn() { var v = Z.number($('long').value), w = $('which').value, n = now.known; if (n && v === n.value && w === n.which) { n.unit = $('unit').value; tell(); return; } now.known = v ? { which: w, value: v, unit: $('unit').value, r: sizes[w] / base[w] } : null; tell(); }
+  function learn() { var v = Z.number($('long').value), w = $('which').value, n = now.known; if (n && v === n.value && w === n.which) { n.unit = $('unit').value; again(); return; } now.known = v ? { which: w, value: v, unit: $('unit').value, r: sizes[w] / base[w] } : null; again(); }
+  function again() { if (now.ch.round && now.ch.round.wall && now.ch.round.wall.mm) live(false); else tell(); }   // a wall in millimetres changes with the length that is known
   $('long').addEventListener('input', function () { if (shape && !working) learn(); }); ['which', 'unit'].forEach(function (k) { $(k).addEventListener('change', function () { if (shape && !working) { learn(); done(); } }); }); $('long').addEventListener('change', function () { if (shape && !working) done(); });
 
   /* While a number is typed the keyboard takes half the screen, so the picture gives way. */
@@ -200,6 +244,12 @@ globalThis.P3DShape = function (page) {
     function edges(P) { for (var i = 0; i < 8; i++) for (var k = 0; k < 3; k++) if (!(i >> k & 1)) { g.beginPath(); g.moveTo(P[i][0], P[i][1]); g.lineTo(P[i | 1 << k][0], P[i | 1 << k][1]); g.stroke(); } }
     var P = corners(lo, hi), blue = css.getPropertyValue('--accent'); g.lineWidth = d; g.strokeStyle = css.getPropertyValue('--line'); edges(P);
     var s = null, m = now.ch.mirror; if (tab === 'part') { var p = now.ch.parts[now.ch.parts.length - 1] || { k: 2, a: 0, b: 0.5, by: 1 }; s = [p.k].concat(band(p)); } else if (tab === 'mirror' && m && draft) { var t0 = through(m.k, m.at); s = m.sign > 0 ? [m.k, t0, 1] : [m.k, 0, t0]; }
+    if (tab === 'round' && now.ch.round && C.core) {   // the middle line; while it is moved, in the shape as it was before
+      var R0 = now.ch.round, z0 = C.core.z[0], z1 = C.core.z[C.core.z.length - 1], more = 0.08 * (z1 - z0), ends = [z0 - more, z1 + more].map(function (z) {
+        if (!draft) return [0, 1, 2].map(function (k) { return k === R0.k ? (z < z0 ? lo[k] - 0.08 * (hi[k] - lo[k]) : hi[k] + 0.08 * (hi[k] - lo[k])) : 0; });
+        var p = C.core.place(R0.at * C.core.span, z); return p.map(function (v, k) { var x = (v - C.box.lo[k]) / (C.box.hi[k] - C.box.lo[k]); return lo[k] + (x < 0 || x > 1 ? x : through(k, x)) * (hi[k] - lo[k]); });
+      }), e0 = on(ends[0]), e1 = on(ends[1]); g.strokeStyle = blue; g.lineWidth = 2 * d; g.setLineDash([10 * d, 4 * d, 2 * d, 4 * d]); g.beginPath(); g.moveTo(e0[0], e0[1]); g.lineTo(e1[0], e1[1]); g.stroke(); g.setLineDash([]);
+    }
     if (s) {
       var l = lo.slice(), u = hi.slice(); l[s[0]] = lo[s[0]] + s[1] * (hi[s[0]] - lo[s[0]]); u[s[0]] = lo[s[0]] + s[2] * (hi[s[0]] - lo[s[0]]); var R = corners(l, u); g.fillStyle = g.strokeStyle = blue; g.lineWidth = 1.5 * d;
       for (k = 0; k < 3; k++) for (i = 0; i < 2; i++) { var o = i << k, x = 1 << (k + 1) % 3, y = 1 << (k + 2) % 3; g.globalAlpha = 0.1; g.beginPath(); [o, o | x, o | x | y, o | y].forEach(function (j, n) { if (n) g.lineTo(R[j][0], R[j][1]); else g.moveTo(R[j][0], R[j][1]); }); g.closePath(); g.fill(); }

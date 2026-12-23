@@ -57,7 +57,12 @@ globalThis.P3DThings = function (name) {
     car: [[2.1, -1.5, 0.95], [0.64, 0.56, 1.44], [[190, 30, 35], [60, 75, 90], [35, 35, 38]], function (p) { var w = 9; two.forEach(function (a) { two.forEach(function (b) { w = Math.min(w, round(p, [a * 0.45, b * 0.27, -0.17], 1, 0.13, 0.05)); }); }); return [box(p, [0, 0, -0.05], [0.72, 0.3, 0.13], 0.07), box(p, [-0.05, 0, 0.14], [0.38, 0.25, 0.12], 0.08), w]; }],
     mug: [[1.7, 1, 0.95], [0.87, 0.72, 0.6], [[40, 110, 180]], function (p) { var t = Math.hypot(Math.hypot(p[1] - 0.36, p[2]) - 0.17, p[0]) - 0.04; t = Math.max(t, 0.27 - Math.hypot(p[0], p[1])); return [Math.min(Math.max(round(p, [0, 0, 0], 2, 0.3, 0.36), -round(p, [0, 0, 0.06], 2, 0.26, 0.36)), t)]; }],
     chair: [[2.3, 1.4, 0.8], [0.6, 1.34, 0.61], [[200, 160, 90], [120, 80, 45]], function (p) { var w = 9; two.forEach(function (a) { two.forEach(function (b) { w = Math.min(w, box(p, [a * 0.25, b * 0.25, -0.36], [0.035, 0.035, 0.3], 0.01)); }); }); return [Math.min(box(p, [0, 0, -0.05], [0.3, 0.3, 0.035], 0.02), box(p, [-0.28, 0, 0.32], [0.03, 0.3, 0.36], 0.02)), w]; }]
-  }, o = all[name]; if (!o) throw new Error('There is no ' + name + ' to try.');
+  };
+  /* Round things: the radius at each height from -H to H, and the wall when they are open on top. */
+  function turned(R, H, wall) { return function (p) { var r = Math.hypot(p[0], p[1]), z = Math.max(-H, Math.min(H, p[2])), d = Math.max((r - R(z)) * 0.8, Math.abs(p[2]) - H); if (wall) d = Math.max(d, -Math.max((r - R(z) + wall) * 0.8, H - wall - p[2] - 2 * H + 2 * wall)); return [d]; }; }
+  var spins = { mug: { R: function () { return 0.3; }, H: 0.36, wall: 0.04 }, glass: { R: function (z) { return 0.28 + 0.12 * z; }, H: 0.5, wall: 0.03 }, vase: { R: function (z) { return 0.25 + 0.07 * Math.sin(6 * z); }, H: 0.55, wall: 0.04 }, bottle: { R: function (z) { return z < 0.15 ? 0.22 : z < 0.38 ? 0.22 - 0.14 * (z - 0.15) / 0.23 : 0.08; }, H: 0.65, wall: 0 } };
+  [['glass', [2.2, 1.2, 1.2], [70, 150, 130]], ['vase', [2.4, -1, 1.1], [190, 120, 60]], ['bottle', [2.6, 0.9, 1], [60, 120, 70]]].forEach(function (q) { var o = spins[q[0]], w = 0; for (var z = -o.H; z <= o.H; z += 0.01) w = Math.max(w, 2 * o.R(z)); all[q[0]] = [q[1], [w, 2 * o.H, w], [q[2]], turned(o.R, o.H, o.wall)]; });
+  var o = all[name]; if (!o) throw new Error('There is no ' + name + ' to try.');
   var n = 400, c = document.createElement('canvas'), g, im, cam = o[0], far = Math.hypot(cam[0], cam[1], cam[2]), f = cam.map(function (v) { return -v / far; }), l = Math.hypot(f[0], f[1]), r = [f[1] / l, -f[0] / l, 0], u = [r[1] * f[2], -r[0] * f[2], r[0] * f[1] - r[1] * f[0]], s = Math.tan(19 * Math.PI / 180), x, y, k;
   c.width = c.height = n; g = c.getContext('2d'); im = g.createImageData(n, n); function near(p) { return Math.min.apply(null, o[3](p)); }
   for (y = 0; y < n; y++) for (x = 0; x < n; x++) {
@@ -68,5 +73,5 @@ globalThis.P3DThings = function (name) {
     }
     im.data[i] = col[0]; im.data[i + 1] = col[1]; im.data[i + 2] = col[2]; im.data[i + 3] = 255;
   }
-  g.putImageData(im, 0, 0); return { name: name, picture: c, size: o[1], tilt: Math.asin(cam[2] / far) * 180 / Math.PI };
+  g.putImageData(im, 0, 0); return { name: name, picture: c, size: o[1], tilt: Math.asin(cam[2] / far) * 180 / Math.PI, round: spins[name] };
 };

@@ -145,6 +145,6 @@ globalThis.P3DEdit = (function () {
     for (k = 0; k < 3; k++) if (whole[k] !== 1) for (i = k; i < V.length; i += 3) V[i] *= whole[k];
     return { V: V, T: M.T, C: M.C };
   }
-  return { box: box, volume: volume, field: field, skin: skin, largest: largest, remade: remade, smooth: smooth, stretched: stretched };
+  return { box: box, volume: volume, area: area, paint: paint, field: field, skin: skin, largest: largest, remade: remade, smooth: smooth, stretched: stretched };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.P3DEdit;
