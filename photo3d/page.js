@@ -111,7 +111,7 @@
       var m = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; for (k = 0; k < 9; k++) Nn[3 * M.T[i + Math.floor(k / 3)] + k % 3] += m[k % 3];
     }
     var mid = [0, 1, 2].map(function (q) { return (lo[q] + hi[q]) / 2; }), far = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2 || 1;
-    gl = gl || c.getContext('webgl', { antialias: true }); if (!gl) { say('No WebGL here, so the shape cannot be shown. It can be saved.'); return; }
+    gl = gl || c.getContext('webgl', { antialias: true }); eye = { a: 0.5, b: 0.35, s: 1 }; if (!gl) { draw = function () { byHand(c, M, mid, far); }; draw(); return; }
     gl.getExtension('OES_element_index_uint');
     function sh(kind, src) { var s = gl.createShader(kind); gl.shaderSource(s, src); gl.compileShader(s); return s; }
     var g = gl.createProgram();
@@ -126,7 +126,20 @@
       var A = Math.cos(eye.a), B = Math.sin(eye.a), D = Math.cos(eye.b), E = Math.sin(eye.b), z = 0.92 * eye.s / far; gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       put('r', [-B, A, 0]); put('u', [-E * A, -E * B, D]); put('e', [D * A, D * B, E]); put('m', mid); put('s', [z * h / w, z]); put('k', [colours ? 1 : 0]); gl.drawElements(gl.TRIANGLES, M.T.length, gl.UNSIGNED_INT, 0);
     };
-    eye = { a: 0.5, b: 0.35, s: 1 }; draw();
+    draw();
+  }
+  function byHand(c, M, mid, far) {   // where the browser has no WebGL: the triangles that face the eye, the farthest first
+    var d = Math.min(2, devicePixelRatio || 1), w = c.width = Math.round(c.clientWidth * d), h = c.height = Math.round(c.clientHeight * d), g = c.getContext('2d'); if (!g) return;
+    var A = Math.cos(eye.a), B = Math.sin(eye.a), D = Math.cos(eye.b), E = Math.sin(eye.b), z = 0.46 * h * eye.s / far, n = M.V.length / 3, Q = new Float32Array(3 * n), L = [], i, k;
+    for (i = 0; i < n; i++) { var x = M.V[3 * i] - mid[0], y = M.V[3 * i + 1] - mid[1], t = M.V[3 * i + 2] - mid[2]; Q[3 * i] = w / 2 + z * (-B * x + A * y); Q[3 * i + 1] = h / 2 - z * (-E * A * x - E * B * y + D * t); Q[3 * i + 2] = z * (D * A * x + D * B * y + E * t); }
+    for (i = 0; i < M.T.length; i += 3) {
+      var a = 3 * M.T[i], b = 3 * M.T[i + 1], e = 3 * M.T[i + 2], p = [Q[b] - Q[a], Q[a + 1] - Q[b + 1], Q[b + 2] - Q[a + 2]], q = [Q[e] - Q[a], Q[a + 1] - Q[e + 1], Q[e + 2] - Q[a + 2]];
+      var N = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]; if (N[2] <= 0) continue;
+      var l = 0.35 + 0.75 * Math.max(0, (-0.348 * N[0] + 0.497 * N[1] + 0.795 * N[2]) / Math.hypot(N[0], N[1], N[2])), C = []; for (k = 0; k < 3; k++) C.push(Math.min(255, Math.round(255 * l * (colours ? (M.C[a + k] + M.C[b + k] + M.C[e + k]) / 3 : [0.62, 0.68, 0.78][k]))));
+      L.push([Q[a + 2] + Q[b + 2] + Q[e + 2], a, b, e, 'rgb(' + C.join() + ')']);
+    }
+    L.sort(function (a, b) { return a[0] - b[0]; }); g.lineWidth = 0.7;
+    L.forEach(function (t) { g.beginPath(); g.moveTo(Q[t[1]], Q[t[1] + 1]); g.lineTo(Q[t[2]], Q[t[2] + 1]); g.lineTo(Q[t[3]], Q[t[3] + 1]); g.closePath(); g.fillStyle = g.strokeStyle = t[4]; g.fill(); g.stroke(); });
   }
   var held = new Map(), due = false;
   function soon() { if (!due) { due = true; requestAnimationFrame(function () { due = false; draw(); }); } }
@@ -149,8 +162,8 @@
   $('save').addEventListener('click', function () { if (!shape) return; var a = document.createElement('a'), u = URL.createObjectURL(new Blob([P3D.stl(shape)], { type: 'model/stl' })); a.href = u; a.download = 'photo-shape.stl'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(u); }, 60000); });
   $('copy').addEventListener('click', function () {
     var b = this, box = $('log'); function said(t) { b.textContent = t; setTimeout(function () { b.textContent = 'Copy the report'; }, 2000); }
-    function byHand() { box.focus(); box.setSelectionRange(0, box.value.length); said('Selected, now tap Copy'); }
-    if (navigator.clipboard) navigator.clipboard.writeText(box.value).then(function () { said('Copied'); }, byHand); else byHand();
+    function pick() { box.focus(); box.setSelectionRange(0, box.value.length); said('Selected, now tap Copy'); }
+    if (navigator.clipboard) navigator.clipboard.writeText(box.value).then(function () { said('Copied'); }, pick); else pick();
   });
   $('drop').addEventListener('click', function () { if (busy) return; S.clear().then(function () { $('drop').textContent = 'Deleted'; setTimeout(function () { offer(); }, 1500); }); });
   addEventListener('unhandledrejection', function (e) { say('  error: ' + String(e.reason && e.reason.message || e.reason).slice(0, 300)); });
