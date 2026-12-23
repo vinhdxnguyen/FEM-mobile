@@ -64,6 +64,17 @@ for (const h of [0.1, 0.07]) { const T = block([1, 0.6, 0.4], 0.5, 0.3), P = (x,
   }
 }
 
+{ // the settings of the mesh: a size of one's own, what it is expected to give, and the turn that makes an edge
+  const W = require('../src/femcore.js'), free = (ex) => F.turnsHeld(ex.model, X3.conditions(ex, X3.defaults(ex), true).fix).reduce((n, f) => n + !f, 0), off = [];
+  for (const [id, opt] of [['shape', { sample: 'pipe' }], ['shape', { sample: 'bracket' }], ['shape', { sample: 'bridge' }], ['car', {}], ['car', { body: 'wall' }]]) { const ex = X3.build(id, 1, opt), n = free(ex); for (const k of [0.75, 1.35]) { const h = ex.shape.size * k, e = X3.expect(ex, h, n), y = X3.build(id, 1, Object.assign({ h: h * 1e3 }, opt)); off.push(y.shape.size === h ? Math.max(Math.abs(e.cells / y.good.length - 1), Math.abs(e.unknowns / free(y) - 1)) : 9); } }
+  ok(off.every((v) => v < 0.25) && off.reduce((a, b) => a + b) / off.length < 0.1, 'the cells and unknowns of a size are foreseen', off.map((v) => +v.toFixed(3)));
+  const ex = X3.build('shape', 1, {}), cfg = X3.defaults(ex), e = X3.expect(ex, ex.shape.size, free(ex)); W.restart(); X3.run(ex, cfg); const s = W.meter().most; W.restart(); X3.runModes(ex, cfg, 10); const m = W.meter().most; ok(near(e.solve, s, 0.4) && near(e.modes, m, 0.4), 'and the memory', [e.solve, s, e.modes, m]);
+  const low = X3.expect(ex, 0.001, free(ex)).least * 1e3, at = X3.build('shape', 1, { h: low * 1.08 }), too = X3.build('shape', 1, { h: low * 0.8 }); ok(at.opt.h > 0 && at.good.length > 45000 && too.opt.h === 0 && /more cells than a phone can take/.test(too.note), 'the least size is the least that can be had, and one too small gives the mesh back', [low, at.good.length, too.note]);
+  ok(X3.build('shape', 1, { sample: 'bridge', h: 9, of: 'pipe' }).opt.h === 0, 'a size typed for one shape does not go with another'); const far = X3.shaped(ex.model).reduce((a, v, i) => Math.max(a, Math.abs(v - ex.good[i])), 0); ok(far < 1e-6, 'the page and the mesher measure the shape of a cell alike', far);
+  const d = drum(8, 0.5, 1.4, 0.4, 0.3), rise = (turn) => { SH.surface({ soup: d.soup }, 1); return follows(SH.fill(0.09, 0, turn * PI / 180), d.rise, 0.09, 0.135); }; ok(rise(34) > 0.97 && rise(50) < 0.35, 'sides that meet at 45 degrees are edges from 34 degrees on, and none from 50', [rise(34), rise(50)]);
+  const c = drum(36, 0.5, 1.4, 0.4, 0.3); for (const t of [5, 34, 60]) { SH.surface({ soup: c.soup }, 1); const q = SH.fill(0.13, 0, t * PI / 180); ok(follows(q, c.rim, 0.13, 0) > 0.97 && follows(q, c.rise, 0.13, 0.2) < 0.35 && Math.min(...q.good) > 0.25, 'a drum of 36 flat sides stays round with an edge angle of ' + t, [follows(q, c.rim, 0.13, 0), follows(q, c.rise, 0.13, 0.2), Math.min(...q.good)]); }
+}
+
 /* ---------- 3. bending, twisting, weight ---------- */
 const MAT = { E: 210e9, nu: 0.3, rho: 7850, t: 0 };
 { const L = 4, a = 0.35, b = 0.25, T = block([L, 1, 1], a, b), ax = turn([1, 0, 0], a, b), up = turn([0, 0, 1], a, b), sy = turn([0, 1, 0], a, b), dot = (X, i, v) => X[3 * i] * v[0] + X[3 * i + 1] * v[1] + X[3 * i + 2] * v[2];

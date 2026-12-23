@@ -151,7 +151,7 @@ use: Car; Your own shape.
 The shape is a closed surface of triangles, from an STL file or drawn by the app.
 - **Boxes.** A lattice of boxes of one size $h$ is laid over it. Each lattice node is inside, outside or on the surface. A node close to the surface moves onto it, until no side of a box runs from inside to outside.
 - **Cells.** A box with all eight corners left is a brick. One that lost corners is what the others span: 256 cases, split into wedges, pyramids and tetrahedra so that two boxes always cut the face between them the same way.
-- **Edges.** An edge is where the surface turns by 74° or more in one place, or by 34° or more with little turning within a cell and a half of it. Turns that add up strip by strip, as round a drawn cylinder, are a curve and no edge. Each edge becomes an unbroken chain of cell sides from corner to corner: of all ways along the lattice, the one that stays closest to it.
+- **Edges.** An edge is where the surface turns by 74° or more in one place, or by 34° or more with little turning within a cell and a half of it. Parameters can set another angle than 34°; one above 74° counts for both. Turns that add up strip by strip, as round a drawn cylinder, are a curve and no edge. Each edge becomes an unbroken chain of cell sides from corner to corner: of all ways along the lattice, the one that stays closest to it.
 - **Shape.** The nodes then move, inside and along the surface, so that the worst cells get better. A cell's shape is its smallest scaled Jacobian, 1 for a cube:
 $$ q = \text{min}_i \frac{\m{a}_i · (\m{b}_i × \m{c}_i)}{|\m{a}_i| |\m{b}_i| |\m{c}_i|}
 where: $\m{a}_i$, $\m{b}_i$, $\m{c}_i$ the three sides that meet in corner $i$; for wedges and tetrahedra measured against their regular form.

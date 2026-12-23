@@ -80,6 +80,7 @@ var FSH = (function () {
   function car(h) { return net(carAt, [-2.3, -1.0, -0.05], [2.3, 1.0, 1.55], h || 0.035); }
 
   /* ---------- a surface to a mesh ---------- */
+  var TURN = 34 * Math.PI / 180;   // the turn from which a side that stands alone is an edge
   /* src: { soup: nine numbers a triangle } or { stl: the bytes of a file }, scale: what a length of it is in metres. Gives { v, t, triangles, open, crowded, parts, turned, dropped, rim, volume, area, lo, hi }, or null for no triangles. */
   function surface(src, scale) {
     ready(); var from = src.stl || src.soup, size = from.byteLength, p = W.x.walloc(size); new (src.stl ? Uint8Array : Float64Array)(W.x.memory.buffer, p, from.length).set(from);
@@ -93,15 +94,15 @@ var FSH = (function () {
     W.x.shape_thick(size); var th = W.view(0), ar = W.view(1), all = 0, low = 0, least = size; for (var i = 0; i < th.length; i++) { all += ar[i]; if (th[i] < size * 0.999) { low += ar[i]; if (th[i] < least) least = th[i]; } }
     return { share: low / all, least: least };
   }
-  /* Fill the surface last given with cells of `size`: { X, conn, mid, nc: nodes at corners, good: how well each cell is shaped, info } or null with `why`. */
-  function fill(size, most) {
-    var c = W.x.shape_fill(size, most || 400000); if (c) return { why: c === 1 ? 'many' : 'none' };
+  /* Fill the surface last given with cells of `size`; edges are kept where it turns by `turn` radians or more: { X, conn, mid, nc: nodes at corners, good: how well each cell is shaped, info } or null with `why`. */
+  function fill(size, most, turn) {
+    var c = W.x.shape_fill(size, most || 400000, turn || TURN); if (c) return { why: c === 1 ? 'many' : 'none' };
     var i = W.out(4), o = { X: W.out(0), conn: Int32Array.from(W.view(1)), mid: Int32Array.from(W.view(2)), good: Float32Array.from(W.view(3)), nc: i[0] }; W.x.out_clear();
     o.info = { corners: i[0], cells: i[1], hex: i[2], wedge: i[3], pyramid: i[4], tet: i[5], hexVolume: i[6], volume: i[7], left: i[8], peeled: i[9], mended: i[10], bridged: i[11] }; return o;
   }
   /* The surface last given as faces of about `size`: { X, conn: four nodes a face, the last twice for three corners, good } or { why }. */
-  function skin(size, most) {
-    var c = W.x.shape_skin(size, most || 400000); if (c) return { why: c === 1 ? 'many' : 'none' };
+  function skin(size, most, turn) {
+    var c = W.x.shape_skin(size, most || 400000, turn || TURN); if (c) return { why: c === 1 ? 'many' : 'none' };
     var o = { X: W.out(0), conn: Int32Array.from(W.view(1)), good: Float32Array.from(W.view(2)) }; W.x.out_clear(); return o;
   }
   return { net: net, slab: slab, bar: bar, smin: smin, smax: smax, car: car, carAt: carAt, ready: ready, load: load, surface: surface, thin: thin, fill: fill, skin: skin };

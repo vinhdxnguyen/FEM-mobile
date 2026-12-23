@@ -130,6 +130,10 @@ var FEMSX = (function (F, H) {
   function optionsOf(id, want) {
     var it = LIST.filter(function (x) { return x.id === id; })[0], out = {};
     if (it && it.opts) it.opts.forEach(function (o) { var v = want && want[o.key]; out[o.key] = o.choices.some(function (c) { return c[0] === v; }) ? v : o.choices[0][0]; });
+    if (it && it.mesh) {   // how it is meshed; a size typed for one shape says nothing for another
+      it.mesh.forEach(function (o) { var v = want ? parseFloat(want[o.key]) : NaN; out[o.key] = v >= o.lo && v <= o.hi ? v : o.v; });
+      out.of = it.file ? (OPENED ? 'file' : out.sample) : id; if (want && want.of && want.of !== out.of) out.h = 0;
+    }
     if (it && it.nums) { it.nums.forEach(function (o) { var v = want ? parseFloat(want[o.key]) : NaN; out[o.key] = v >= o.lo && v <= o.hi ? v : o.v; }); it.fit(out); }   // the numbers an example is made from, kept to what goes together
     return out;
   }
@@ -1427,18 +1431,47 @@ var FEMSX = (function (F, H) {
   }
   /* the settings a shape starts with: held at the bottom, where it has one */
   function shapeDef(regions, o) { var h = o.held || (regions.some(function (r) { return r.name === 'Bottom'; }) ? 'Bottom' : regions[0].name), sup = {}; sup[h] = 'fix'; return { sup: sup, loads: (o.loads || []).filter(function (l) { return regions.some(function (r) { return r.name === l.r; }); }), g: 1 }; }
+  /* What can be set of the mesh of a shape: the size of its cells in mm (0: as Coarse, Normal or Fine give it), from which turn of the surface an edge is kept, in degrees, and
+     the shape below which a cell is marked. */
+  var MESHING = [{ key: 'h', label: 'Cell size', unit: 'mm', v: 0, lo: 1e-3, hi: 1e6 }, { key: 'ang', label: 'Edge angle', unit: '\u00b0', v: 34, lo: 5, hi: 180 }, { key: 'low', label: 'Quality limit', unit: '', v: 0.3, lo: 0.01, hi: 1 }], MOST = 60000;   // cells
+  /* One with the size that was typed, or with its own where that cannot be meshed: `make` takes a size in metres. */
+  function sized(opt, own, make) { var x, why = ''; if (opt.h) { x = make(opt.h / 1000); if (!x.fault) return x; why = x.fault; opt.h = 0; } x = make(own); if (why && !x.fault) x.note = why + ' The mesh is back at a size of its own.'; return x; }
+  /* How many cells, unknowns and bytes a shape meshed as `ex` is would take with cells of h metres. The cells well inside go with 1 / h^3 and those at the surface with 1 / h^2, and the mesh
+     on show says how many of these there are for each h x h of it. free: the unknowns of the mesh on show. The factor of the matrix takes about 1.2 MB x (unknowns / 1000)^(4/3): Modes needs
+     it, and so does Solve while it is small; beyond that Solve takes multigrid, 0.7 KB an unknown. A thin wall takes 1.6 KB an unknown for Solve and 2.6 for Modes. least: the smallest size there may be. */
+  function expect(ex, h, free) {
+    var g = ex.shape, s = g.surface, wall = !g.info, h0 = g.size, c0 = ex.model.conn.length / 8, n0 = ex.model.X.length / 3;
+    function count(now, h) { var v = wall ? 0 : s.volume, r = (h0 / h) * (h0 / h), at = Math.max(now - v / (h0 * h0 * h0), 0.1 * now); return v / (h * h * h) + at * r; }
+    var a = 1e-3 * h0, b = 1e3 * h0, i; for (i = 0; i < 60; i++) { var m = sqrt(a * b); if (count(c0, m) > MOST) a = m; else b = m; }
+    var n = count(n0, h) * free / n0, f = wall ? 2600 * n : 1.2e6 * Math.pow(n / 1000, 4 / 3); return { cells: count(c0, h), unknowns: n, solve: wall ? 1600 * n : f < 8e7 ? f : 700 * n, modes: f, least: b };
+  }
+  /* How well the cells of a model are shaped, as the mesher measures it: at the worst corner of each, 1 for square ones, 0 for a folded cell. */
+  var CORNERS = { 8: [[0, 1, 3, 4], [1, 2, 0, 5], [2, 3, 1, 6], [3, 0, 2, 7], [4, 7, 5, 0], [5, 4, 6, 1], [6, 5, 7, 2], [7, 6, 4, 3]], 6: [[0, 1, 2, 4], [1, 2, 0, 5], [2, 0, 1, 6], [4, 6, 5, 0], [5, 4, 6, 1], [6, 5, 4, 2]], 5: [[0, 1, 3, 4], [1, 2, 0, 4], [2, 3, 1, 4], [3, 0, 2, 4]], 4: [[0, 1, 2, 4], [1, 2, 0, 4], [2, 0, 1, 4], [4, 2, 1, 0]] }, REGULAR = { 8: 1, 6: sqrt(0.75), 5: sqrt(0.5), 4: sqrt(0.5) };
+  function shaped(m) {
+    var X = m.X, n = m.conn.length / 8, out = new Float32Array(n);
+    for (var e = 0; e < n; e++) {
+      var k = F.cellKind(m.conn, e), low = 1;
+      CORNERS[k].forEach(function (c) {
+        var o = 3 * m.conn[8 * e + c[0]], v = [0, 0, 0, 0, 0, 0, 0, 0, 0], i, d, l; for (i = 0; i < 3; i++) { var q = 3 * m.conn[8 * e + c[i + 1]]; for (d = 0; d < 3; d++) v[3 * i + d] = X[q + d] - X[o + d]; }
+        l = Math.hypot(v[0], v[1], v[2]) * Math.hypot(v[3], v[4], v[5]) * Math.hypot(v[6], v[7], v[8]);
+        low = Math.min(low, l > 0 ? ((v[1] * v[5] - v[2] * v[4]) * v[6] + (v[2] * v[3] - v[0] * v[5]) * v[7] + (v[0] * v[4] - v[1] * v[3]) * v[8]) / l / REGULAR[k] : -1);
+      });
+      out[e] = low;
+    }
+    return out;
+  }
   /* a shape filled with cells */
   function shapeSolid(o) {
     var s = o.surface || SH.surface(o.src, o.scale), why = shapeFault(s); if (why) return { fault: why };
-    var th = SH.thin(o.size), m = SH.fill(o.size, o.most); if (m.why || m.info.cells > 60000) return { fault: !m.why || m.why === 'many' ? 'This gives more cells than a phone can take. Pick a coarser mesh.' : 'No cell of this size fits inside. Pick a finer mesh, or Thin wall.' };
+    var th = SH.thin(o.size), m = SH.fill(o.size, o.most, o.turn); if (m.why || m.info.cells > MOST) return { fault: !m.why || m.why === 'many' ? 'This gives more cells than a phone can take. Pick a coarser mesh.' : 'No cell of this size fits inside. Pick a finer mesh, or Thin wall.' };
     var mats = [Object.assign({}, o.mat)], model = { kind: 'solid', X: m.X, conn: m.conn, mid: m.mid, nc: m.nc, emat: new Uint8Array(m.conn.length / 8), mat: mats }, skin = outside(model);
     var regions = shapePlaces(m.X, skin.map(function (q) { return F.FACE[q[1]].map(function (k) { return m.conn[8 * q[0] + k]; }); }), o.size, function (f, name, extra) { return facesRegion(model, f.map(function (i) { return skin[i]; }), name, extra); });
-    return { kind: 'solid', model: model, blocks: [], regions: regions, hold: [], mats: mats, skin: skin, noHeat: true, shape: { surface: s, thin: th, info: m.info, good: m.good, size: o.size }, def: shapeDef(regions, o), checks: function () { return []; }, text: o.text || '' };
+    return { kind: 'solid', model: model, blocks: [], regions: regions, hold: [], mats: mats, skin: skin, noHeat: true, good: m.good, shape: { surface: s, thin: th, info: m.info, good: m.good, size: o.size }, def: shapeDef(regions, o), checks: function () { return []; }, text: o.text || '' };
   }
   /* a shape as a hollow body with walls of one thickness, o.t, their middle on the surface */
   function shapeWall(o) {
     var s = o.surface || SH.surface(o.src, o.scale), why = shapeFault(s); if (why) return { fault: why };
-    var k = SH.skin(o.size, o.most); if (k.why) return { fault: k.why === 'many' ? 'This gives more cells than a phone can take. Pick a coarser mesh.' : 'The mesh is too coarse for this shape. Pick a finer one.' };
+    var k = SH.skin(o.size, o.most, o.turn); if (k.why) return { fault: k.why === 'many' ? 'This gives more cells than a phone can take. Pick a coarser mesh.' : 'The mesh is too coarse for this shape. Pick a finer one.' };
     var c = TH.clean(k.X, k.conn, o.t), ne = c.conn.length / 4; if (ne < 4) return { fault: 'A wall of this thickness does not fit the shape at this mesh.' };
     var model = { kind: 'shell', X: c.X, conn: c.conn, emat: new Uint8Array(ne), mat: [Object.assign({}, o.mat, { t: o.t })] }, sheets = TH.sheets(c.X, c.conn, 0.6), blocks = [], at = 0, conn = new Int32Array(4 * ne);
     sheets.forEach(function (l) { l.forEach(function (e, i) { for (var q = 0; q < 4; q++) conn[4 * (at + i) + q] = c.conn[4 * e + q]; }); blocks.push({ name: 'Skin', e0: at, ne: l.length, mat: 0, index: blocks.length }); at += l.length; }); model.conn = conn;
@@ -1447,13 +1480,14 @@ var FEMSX = (function (F, H) {
       var set = new Set(), area = 0; f.forEach(function (i) { Q[i].forEach(function (n) { set.add(n); }); }); F.shellAreas(model, f).forEach(function (a) { area += a; });
       return Object.assign({ name: name, type: 'face', nodes: Array.from(set), elems: f, size: area, up: -1, sup: [], loads: [] }, extra);
     });
-    var x = cellsOf({ model: model, blocks: blocks, regions: regions, hold: [], mats: model.mat, def: shapeDef(regions, o), text: o.text || '', checks: function () { return []; } }, {}); x.shape = { surface: s, out: c.out, faces: ne, size: o.size, t: o.t }; return x;
+    var x = cellsOf({ model: model, blocks: blocks, regions: regions, hold: [], mats: model.mat, def: shapeDef(regions, o), text: o.text || '', checks: function () { return []; } }, {}); x.shape = { surface: s, out: c.out, faces: ne, size: o.size, t: o.t }; x.good = shaped(x.model); return x;
   }
   /* 9. The car: a shape drawn for the app, filled with cells of all kinds */
   add('car', 'Car', 'solid', 'A car drawn for this app, filled with cells whatever its form', function (level, opt) {
-    if (opt.body === 'wall') return shapeWall({ src: { soup: SH.car() }, size: [0.07, 0.06, 0.045][level], t: 0.002, mat: Object.assign({ name: 'Steel' }, STEEL), loads: [{ r: 'Top', k: 'f', v: 5e3, d: [0, 0, -1] }], text: 'The skin of the car as a hollow steel body, 2 mm thick all over, wheels included, in one layer of cells with eight nodes and wedges between them. It carries its own weight and 5 kN on the roof. A real car has beams, joints and glass that are not here, so this shows how a thin skin bends and not how a car does.' });
-    return shapeSolid({ src: { soup: SH.car() }, size: [0.09, 0.075, 0.06][level], mat: Object.assign({ name: 'Aluminium' }, ALUMINIUM), loads: [{ r: 'Top', k: 'f', v: 100e3, d: [0, 0, -1] }], text: 'A solid block of aluminium in the shape of a car, with its own weight and 100 kN on the roof. It shows the mesh on a rounded shape; a real car is a thin shell and bends far more. Section shows the cells inside.' });
-  }, { mesher: true, opts: [{ key: 'body', label: 'Body', choices: [['solid', 'Solid block'], ['wall', 'Thin wall']] }] });
+    var turn = opt.ang * PI / 180;
+    if (opt.body === 'wall') return sized(opt, [0.07, 0.06, 0.045][level], function (h) { return shapeWall({ src: { soup: SH.car() }, size: h, turn: turn, most: 2000000, t: 0.002, mat: Object.assign({ name: 'Steel' }, STEEL), loads: [{ r: 'Top', k: 'f', v: 5e3, d: [0, 0, -1] }], text: 'The skin of the car as a hollow steel body, 2 mm thick all over, wheels included, in one layer of cells with eight nodes and wedges between them. It carries its own weight and 5 kN on the roof. A real car has beams, joints and glass that are not here, so this shows how a thin skin bends and not how a car does.' }); });
+    return sized(opt, [0.09, 0.075, 0.06][level], function (h) { return shapeSolid({ src: { soup: SH.car() }, size: h, turn: turn, most: 2000000, mat: Object.assign({ name: 'Aluminium' }, ALUMINIUM), loads: [{ r: 'Top', k: 'f', v: 100e3, d: [0, 0, -1] }], text: 'A solid block of aluminium in the shape of a car, with its own weight and 100 kN on the roof. It shows the mesh on a rounded shape; a real car is a thin shell and bends far more. Section shows the cells inside.' }); });
+  }, { mesher: true, mesh: MESHING, opts: [{ key: 'body', label: 'Body', choices: [['solid', 'Solid block'], ['wall', 'Thin wall']] }] });
 
   /* 10. A shape of your own: the triangles of an STL file. Until one is opened, a pipe with a branch that is drawn here. */
   var OPENED = null;   // the file last opened, { name, bytes }
@@ -1482,9 +1516,9 @@ var FEMSX = (function (F, H) {
   function plain(v) { return +v.toPrecision(3); }
   add('shape', 'Your own shape', 'solid', 'Any closed surface from an STL file, filled with cells or made into a thin wall', function (level, opt) {
     var UNIT = { mm: 0.001, cm: 0.01, m: 1, inch: 0.0254 }, scale = OPENED ? UNIT[opt.unit] : 1, s, x, h, i, note = '', wall = opt.as === 'wall', pipe = !OPENED && opt.sample === 'pipe';
-    function make(size) { var o = { src: null, surface: s, size: size, t: opt.t / 1000, most: 2000000, loads: OPENED ? [] : pipe ? [{ r: 'Right end (high x)', k: 'f', v: 20e3, d: [0, 0, -1] }] : [{ r: 'Top', k: 'f', v: opt.sample === 'bridge' ? 200e3 : 5e3, d: [0, 0, -1] }], held: OPENED || !pipe ? '' : 'Left end (low x)', mat: Object.assign({ name: 'Steel' }, STEEL) }; return wall ? shapeWall(o) : shapeSolid(o); }
+    function make(size) { var o = { src: null, surface: s, size: size, turn: opt.ang * PI / 180, t: opt.t / 1000, most: 2000000, loads: OPENED ? [] : pipe ? [{ r: 'Right end (high x)', k: 'f', v: 20e3, d: [0, 0, -1] }] : [{ r: 'Top', k: 'f', v: opt.sample === 'bridge' ? 200e3 : 5e3, d: [0, 0, -1] }], held: OPENED || !pipe ? '' : 'Left end (low x)', mat: Object.assign({ name: 'Steel' }, STEEL) }; return wall ? shapeWall(o) : shapeSolid(o); }
     s = OPENED ? openedAt(scale) : SH.surface({ soup: DRAWN[opt.sample]() }, 1);
-    h = shapeSize(s, level, wall); x = make(h); for (i = 0; x.fault && i < 2; i++) { h *= 0.8; x = make(h); }
+    h = shapeSize(s, level, wall); x = sized(opt, h, make); note = x.note || ''; for (i = 0; x.fault && i < 2; i++) { h *= 0.8; x = make(h); }
     if (x.fault && wall) { note = x.fault + ' It is shown as a solid.'; wall = false; opt.as = 'solid'; x = make(shapeSize(s, level, false)); }
     if (x.fault) { note = x.fault; OPENED = null; opt.sample = 'pipe'; pipe = true; s = SH.surface({ soup: tee() }, 1); x = make(shapeSize(s, level, wall)); }
     var S = x.shape, d = [0, 1, 2].map(function (k) { return plain(s.hi[k] - s.lo[k]); }).join(' x '), t = (OPENED ? OPENED.name : SAMPLE[opt.sample] + ', drawn for this app. Open an STL file to use a shape of your own') + (OPENED ? ': ' + s.triangles.toLocaleString('en-US') + ' triangles, ' : ': it is ') + d + ' m. ';
@@ -1498,7 +1532,7 @@ var FEMSX = (function (F, H) {
     if (!wall && S.info.bridged > 0.02 * S.info.cells) { t += ' ' + S.info.bridged + ' cells reach across gaps that are narrower than about one cell and a half, and join what the drawing keeps apart: a finer mesh opens them.'; note = note || 'Some gaps in this shape are too narrow for the cells and are closed. Take a finer mesh.'; }
     if (s.dropped || s.turned) t += ' The file was mended: ' + [s.dropped ? s.dropped + ' triangles without area taken out' : '', s.turned ? s.turned + ' turned to face outwards' : ''].filter(Boolean).join(', ') + '.';
     x.text = t + ' The size, the unit and the material are yours to check. It carries its own weight' + (OPENED ? ' and stands on its lowest faces.' : pipe ? ', is held at the left end and pushed down at the right one.' : ' and a push on its top, and stands on its lowest faces.'); x.note = note; x.file = OPENED ? OPENED.name : ''; (x.plates || x).store = 'shape ' + (OPENED ? 'file' : opt.sample); return x;   // each keeps loads of its own
-  }, { mesher: true, file: true, opts: [{ key: 'sample', label: 'Sample', choices: [['pipe', 'Pipe'], ['bracket', 'Bracket'], ['bridge', 'Bridge']], drawn: true }, { key: 'as', label: 'Shape', choices: [['solid', 'Solid'], ['wall', 'Thin wall']] }, { key: 'unit', label: 'Unit of the file', choices: [['mm', 'mm'], ['cm', 'cm'], ['m', 'm'], ['inch', 'inch']], opened: true }],
+  }, { mesher: true, file: true, mesh: MESHING, opts: [{ key: 'sample', label: 'Sample', choices: [['pipe', 'Pipe'], ['bracket', 'Bracket'], ['bridge', 'Bridge']], drawn: true }, { key: 'as', label: 'Shape', choices: [['solid', 'Solid'], ['wall', 'Thin wall']] }, { key: 'unit', label: 'Unit of the file', choices: [['mm', 'mm'], ['cm', 'cm'], ['m', 'm'], ['inch', 'inch']], opened: true }],
     nums: [{ key: 't', label: 'Thickness of the wall', unit: 'mm', v: 5, lo: 0.05, hi: 500, when: ['as', 'wall'] }], head: 'Wall', fit: function () {} });
 
   /* An example of plates, `ex`, as one of solid cells: every plate becomes a brick with its thickness, one through the wall. o: what is said of it (sub, text, def). */
@@ -2266,6 +2300,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { NOHEAT: NOHEAT, mesher: function (id, done) { var it = LIST.filter(function (x) { return x.id === id; })[0]; if (it && it.mesher && !SH.ready()) { SH.load(done); return true; } return false; }, shapeFile: shapeFile, shapeSpan: function () { var s = openedAt(0.001); return Math.max(s.hi[0] - s.lo[0], s.hi[1] - s.lo[1], s.hi[2] - s.lo[2]); }, heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, peakPlace: peakPlace, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, peakPlace: peakPlace, expect: expect, shaped: shaped, MOST: MOST, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

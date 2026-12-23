@@ -17,8 +17,8 @@ use crate::geom::*;
 use crate::stl;
 use std::collections::HashMap;
 
-/// size: the length of a cell's side. most: how many lattice nodes at most.
-pub struct Want { pub size: f64, pub most: usize }
+/// size: the length of a cell's side. most: how many lattice nodes at most. turn: from which turn of the surface, in radians, an edge is kept (stl::TURN unless asked otherwise).
+pub struct Want { pub size: f64, pub most: usize, pub turn: f64 }
 /// x: the nodes; rows: the cells (see cells.rs); on: 0 a node inside, 1 on the surface, 2 on a crease, 3 at a corner of the drawing.
 pub struct Solid { pub x: Vec<V3>, pub rows: Vec<[u32; 8]>, pub on: Vec<u8>, pub left_out: usize, pub pieces: usize, pub peeled: usize, pub mended: usize }
 #[derive(Debug, PartialEq, Clone, Copy)] pub enum Fault { TooMany(usize), Nothing }
@@ -95,13 +95,13 @@ pub struct Creases { pub seg: Vec<[V3; 2]>, tree: Tree, pub corner: Vec<V3>, lin
 /// the two ways that the surface looks beside every piece, and whether it is an outer edge (true) or an inner one.
 struct Line { p: Vec<V3>, s: Vec<f64>, look: Vec<([V3; 2], bool)>, ends: Option<[u32; 2]> }
 impl Creases {
-    pub fn new(s: &Surface, h: f64) -> Creases {
-        let e = stl::edges(&s.v, &s.t, h); let mut at: HashMap<u32, Vec<u32>> = HashMap::new(); for q in &e { at.entry(q[0]).or_default().push(q[1]); at.entry(q[1]).or_default().push(q[0]); }
+    pub fn new(s: &Surface, h: f64, turn: f64) -> Creases {
+        let e = stl::edges(&s.v, &s.t, h, turn); let mut at: HashMap<u32, Vec<u32>> = HashMap::new(); for q in &e { at.entry(q[0]).or_default().push(q[1]); at.entry(q[1]).or_default().push(q[0]); }
         // a corner: where more than two sides meet, or where the line turns by more than 40 degrees, seen over half a cell either way and not at the grain of the drawing
         let way = |i: u32, to: u32| -> V3 { let o = s.v[i as usize]; let (mut a, mut b, mut l) = (i, to, dist(o, s.v[to as usize])); while l < 0.5 * h { let q = &at[&b]; if q.len() != 2 { break; } let n = if q[0] == a { q[1] } else { q[0] }; if n == i { break; } l += dist(s.v[b as usize], s.v[n as usize]); a = b; b = n; } sub(s.v[b as usize], o) };
-        let mut turn: Vec<(f64, u32)> = at.iter().filter_map(|(&i, l)| { if l.len() == 1 { return None; } if l.len() > 2 { return Some((2.0, i)); } let w = dot(unit(way(i, l[0])), unit(way(i, l[1]))); if w > -0.75 { Some((w, i)) } else { None } }).collect(); sort::by(&mut turn, |a, b| (-a.0, a.1) < (-b.0, b.1));
+        let mut bend: Vec<(f64, u32)> = at.iter().filter_map(|(&i, l)| { if l.len() == 1 { return None; } if l.len() > 2 { return Some((2.0, i)); } let w = dot(unit(way(i, l[0])), unit(way(i, l[1]))); if w > -0.75 { Some((w, i)) } else { None } }).collect(); sort::by(&mut bend, |a, b| (-a.0, a.1) < (-b.0, b.1));
         // of several along a rounded turn the sharpest
-        let mut c: Vec<u32> = Vec::new(); for (w, i) in turn { if w >= 2.0 || c.iter().all(|&j| dist(s.v[i as usize], s.v[j as usize]) > 0.5 * h || at[&j].len() != 2) { c.push(i); } } sort::up(&mut c);
+        let mut c: Vec<u32> = Vec::new(); for (w, i) in bend { if w >= 2.0 || c.iter().all(|&j| dist(s.v[i as usize], s.v[j as usize]) > 0.5 * h || at[&j].len() != 2) { c.push(i); } } sort::up(&mut c);
         let seg: Vec<[V3; 2]> = e.iter().map(|q| [s.v[q[0] as usize], s.v[q[1] as usize]]).collect();
         let tree = Tree::new(seg.len(), |i| { let [a, b] = seg[i]; ([a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])], [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]) });
         let mut line = Vec::new(); let mut done: std::collections::HashSet<(u32, u32)> = Default::default(); let key = |a: u32, b: u32| (a.min(b), a.max(b));
@@ -252,7 +252,7 @@ pub fn fill(s: &Surface, w: &Want) -> Result<Solid, Fault> {
     }
     let was = st.clone();
     // 2. the corners and creases of the drawing take the nodes nearest to them
-    let cs = Creases::new(s, h); let mut x: HashMap<u32, V3> = HashMap::new(); let mut lev: HashMap<u32, u8> = HashMap::new();
+    let cs = Creases::new(s, h, w.turn); let mut x: HashMap<u32, V3> = HashMap::new(); let mut lev: HashMap<u32, u8> = HashMap::new();
     let cell_of = |p: V3| -> [usize; 3] { let mut q = [0; 3]; for k in 0..3 { q[k] = g[k].partition_point(|&v| v <= p[k]).clamp(1, n[k] - 1) - 1; } q };
     let far_enough = |x: &HashMap<u32, V3>, lev: &HashMap<u32, u8>, i: usize, p: V3, room: f64| -> bool {
         let q = ijk(i); for dz in 0..5 { for dy in 0..5 { for dx in 0..5 { let r = [(q[0] + dx).wrapping_sub(2), (q[1] + dy).wrapping_sub(2), (q[2] + dz).wrapping_sub(2)]; if (0..3).any(|k| r[k] >= n[k]) { continue; } let j = id(r) as u32; if lev.get(&j).map_or(false, |&l| l >= 2) && dist(x[&j], p) < room { return false; } } } }

@@ -10,7 +10,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect(); let h: f64 = a[2].parse().unwrap(); let method: i32 = a.get(3).map_or(0, |v| v.parse().unwrap()); let nm: usize = a.get(4).map_or(0, |v| v.parse().unwrap());
     let (ta, tb) = if std::env::var("FLAT").is_ok() { (0.0, 0.0) } else { (0.5, 0.35) }; let (len, soup) = if a[1] == "beam" { (4.0, bx([4.0, 1.0, 1.0])) } else { (6.0, bar(6.0, 0.5, 96)) };
     let soup: Vec<f64> = soup.chunks(3).flat_map(|p| turn([p[0], p[1], p[2]], ta, tb)).collect(); let dir = turn([1.0, 0.0, 0.0], ta, tb); let down = turn([0.0, 0.0, -1.0], ta, tb);
-    let (v, tr, _) = stl::join(&soup, 1e-6); let s = Surface::new(v, tr); let t = Instant::now(); let mut m = fill(&s, &Want { size: h, most: 4_000_000 }).ok().unwrap(); let tm = t.elapsed().as_secs_f64();
+    let (v, tr, _) = stl::join(&soup, 1e-6); let s = Surface::new(v, tr); let t = Instant::now(); let mut m = fill(&s, &Want { size: h, most: 4_000_000, turn: stl::TURN }).ok().unwrap(); let tm = t.elapsed().as_secs_f64();
     let nh = m.rows.iter().filter(|r| kind(&r[..]) == HEX).count(); let vh: f64 = m.rows.iter().filter(|r| kind(&r[..]) == HEX).map(|r| volume(&place(&m.x, r), HEX)).sum(); let nc = m.x.len();
     let rows = with_middles(&mut m.x, &m.rows); let x = m.x; let (e, nu, rho) = (210e9, 0.3, 7850.0);
     let mat = Mat { e, nu, t: 0.0, rho, lam: None, wall: false }; let mut md = Model3s::new(3, x.iter().flat_map(|p| *p).collect(), rows.iter().flat_map(|r| *r).collect(), vec![], vec![mat], 0.0);

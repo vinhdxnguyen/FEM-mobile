@@ -114,6 +114,12 @@ The plates and shells use a flat four-node element that bends, shears and stretc
 
 **Your own shape** opens an STL file (**Open an STL file** in Parameters), fills it with cells and solves it. The **Car**, 4.4 m long and drawn for this app, is meshed the same way. **Parameters** has the mesh (Coarse, Normal or Fine), the material, the unit of the file and what the shape is: a **solid** block, or a **thin wall** of one thickness along the surface.
 
+**Settings of the mesh**, under **Mesh** in Parameters, for the car and for your own shape, solid or thin wall:
+
+- **Cell size** in mm. Type one, and before anything is meshed a line says how many cells and unknowns it gives and what memory **Solve** and **Modes** would take; **Mesh again** makes it. Against the meshes it was checked on, the cells and unknowns were within 24% (most within 12%) and the memory within 40%. A size that gives more than 60,000 cells is refused, with the least size there may be. Coarse, Normal or Fine takes the typed size away.
+- **Edge angle**, under **More mesh settings**: 34 degrees to start with. An edge is kept as a line of nodes where the surface turns by this much or more. Below 75 degrees the turn also has to stand alone, so a cylinder drawn with flat sides stays round.
+- **Quality limit**, in the same place: 0.3 to start with. Cells shaped worse are counted and are purple in the picture before you solve; those hidden inside get a ring. It changes the marks and not the mesh.
+
 **A solid.** A grid of equal boxes is laid over the shape. Boxes well inside stay eight-node bricks (hex8). Near the surface the nodes are moved onto it, and a box that the surface cuts is split into wedges, pyramids and tetrahedra. These cells carry extra nodes in the middle of the sides they do not share with a brick, because a tetrahedron with corner nodes only is much too stiff in bending. The sharp edges of the shape become unbroken lines of nodes, while the strips of a cylinder drawn with twelve flat sides or more are known as a curve and not as edges, whatever the size of the cells. The mesh is refused, with the reason in words, when the surface is open or the wall is thinner than the cells can show.
 
 **A thin wall.** The surface is covered with four-sided faces, and each becomes one hex8 through the wall (a wedge where three sides are all that fits). The hex8 of a wall is a solid shell: it bends without locking, and it can carry layers as a plate does. Where two walls meet they share a mitred corner.

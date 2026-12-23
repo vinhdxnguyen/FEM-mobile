@@ -23,7 +23,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect(); let h: f64 = a[2].parse().unwrap(); let soup = shape_of(&a[1]);
     let t = Instant::now(); let (lo, hi) = soup.chunks(3).fold(([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]), |mut b, p| { for k in 0..3 { b.0[k] = b.0[k].min(p[k]); b.1[k] = b.1[k].max(p[k]); } b });
     let (v, tr, rep) = stl::join(&soup, 1e-6 * dist(lo, hi)); let s = Surface::new(v, tr); println!("{:?}  volume {:.6}  read in {:.3} s", rep, s.volume(), t.elapsed().as_secs_f64());
-    let t = Instant::now(); let m = match fill(&s, &Want { size: h, most: 4_000_000 }) { Ok(m) => m, Err(e) => { println!("{:?}", e); return; } }; let sec = t.elapsed().as_secs_f64();
+    let t = Instant::now(); let m = match fill(&s, &Want { size: h, most: 4_000_000, turn: stl::TURN }) { Ok(m) => m, Err(e) => { println!("{:?}", e); return; } }; let sec = t.elapsed().as_secs_f64();
     let (mut n, mut vk, mut hist, mut low, mut sum) = ([0usize; 9], [0.0; 9], [0usize; 11], f64::INFINITY, 0.0);
     for r in &m.rows { let k = kind(r); let p = place(&m.x, r); let q = shape(&p, k); n[k] += 1; vk[k] += volume(&p, k); low = low.min(q); sum += q; hist[if q <= 0.0 { 10 } else { (q * 9.999) as usize }] += 1; }
     let vt: f64 = vk.iter().sum(); let ne = m.rows.len();

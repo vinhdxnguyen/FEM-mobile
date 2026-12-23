@@ -105,12 +105,13 @@ pub fn bends(v: &[V3], t: &[[u32; 3]], far: f64) -> Vec<([u32; 2], f64, f64)> {
     }).collect()
 }
 /// The edges of the shape that a mesh with cells of `h` has to keep, as the two corners of each: rims, sides where two triangles meet at 75 degrees or more, and
-/// flatter ones (from 34 degrees) that stand alone. A side stands alone when the surface about it hardly goes on turning the same way within a cell and a half: a
+/// flatter ones (from `turn`, in radians, 34 degrees when nothing else is asked for) that stand alone; with a `turn` above 75 degrees only those that reach it. A side stands alone when the surface about it hardly goes on turning the same way within a cell and a half: a
 /// round face drawn with few triangles turns by steps that follow each other, however large its triangles are beside the cells, and is no row of edges.
 /// Edges in all shorter than a cell and a half are roughness, and are left out; so are those shorter than six cells that end in the open, as where a rounding drawn with few triangles
 /// looks like an edge for part of its way.
-pub fn edges(v: &[V3], t: &[[u32; 3]], h: f64) -> Vec<[u32; 2]> {
-    let far = 1.5 * h; let mut out: Vec<[u32; 2]> = bends(v, t, far).into_iter().filter(|q| q.2.is_infinite() || q.1 >= 1.3 || (q.1 >= 0.6 && q.2 < 1.4 * q.1)).map(|q| q.0).collect();
+pub const TURN: f64 = 34.0 * std::f64::consts::PI / 180.0;
+pub fn edges(v: &[V3], t: &[[u32; 3]], h: f64, turn: f64) -> Vec<[u32; 2]> {
+    let far = 1.5 * h; let mut out: Vec<[u32; 2]> = bends(v, t, far).into_iter().filter(|q| q.2.is_infinite() || q.1 >= turn.max(1.3) || (q.1 >= turn && q.2 < 1.4 * q.1)).map(|q| q.0).collect();
     // what hangs together, by its length
     let mut up: HashMap<u32, u32> = HashMap::new(); fn top(up: &mut HashMap<u32, u32>, mut i: u32) -> u32 { loop { let q = *up.entry(i).or_insert(i); if q == i { return i; } let r = up[&q]; up.insert(i, r); i = r; } }
     for q in &out { let (a, b) = (top(&mut up, q[0]), top(&mut up, q[1])); up.insert(a, b); }
@@ -137,6 +138,6 @@ mod tests {
         let mut text = String::from("solid cube\n"); let mut bin = vec![0u8; 80]; bin.extend(12u32.to_le_bytes());
         for q in s.chunks(9) { text += "facet normal 0 0 0\nouter loop\n"; for p in q.chunks(3) { text += &format!("vertex {} {} {}\n", p[0], p[1], p[2]); } text += "endloop\nendfacet\n"; bin.extend([0u8; 12]); for v in q { bin.extend((*v as f32).to_le_bytes()); } bin.extend([0u8; 2]); }
         let (a, b) = (read(text.as_bytes()).unwrap(), read(&bin).unwrap()); assert_eq!(a, b); assert_eq!(a.len(), 108); assert!(read(b"not a shape").is_none());
-        let (v, t, _) = join(&soup(0.0, 1.0, false), 1e-6); assert_eq!((edges(&v, &t, 0.1).len(), edges(&v, &t, 1.4).len()), (12, 12));
+        let (v, t, _) = join(&soup(0.0, 1.0, false), 1e-6); assert_eq!((edges(&v, &t, 0.1, TURN).len(), edges(&v, &t, 1.4, TURN).len(), edges(&v, &t, 0.1, 1.6).len()), (12, 12, 0));
     }
 }

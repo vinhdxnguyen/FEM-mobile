@@ -190,7 +190,7 @@
   function sameAsStart() {
     var d = FEMSX.defaults(EX);
     function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho0 !== undefined ? m.rho0 : m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0, c.draft]); }
-    return key(d) === key(CFG) && (!EX.patch || JSON.stringify(EX.opt) === JSON.stringify(FEMSX.build(S.id, 0).opt));
+    return key(d) === key(CFG) && (!EX.patch || JSON.stringify(EX.opt) === JSON.stringify(FEMSX.build(S.id, 0).opt)) && !(itemNow().mesh || []).some(function (q) { return EX.opt[q.key] !== q.v; });
   }
 
   /* ---------- the example and what is drawn of it ---------- */
@@ -216,6 +216,15 @@
   }
   /* the name what is set on this example is kept under: an example that comes in two sizes keeps two */
   function store() { return EX.store || S.id; }
+  function itemNow() { return FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0]; }
+  /* The cells of a meshed shape that are shaped worse than its limit: which, and how many. Those with no face on the skin are ringed in the picture, at their middles. */
+  var MARK = null;
+  function markLow() {
+    MARK = null; if (!EX.good || !EX.opt || !(EX.opt.low > 0)) return; var on = new Uint8Array(EX.good.length), n = 0, worst = 1, i, seen, in_ = [];
+    for (i = 0; i < on.length; i++) { if (EX.good[i] < worst) worst = EX.good[i]; if (EX.good[i] < EX.opt.low) { on[i] = 1; n++; } }
+    if (n) { seen = new Uint8Array(on.length); for (i = 0; i < nF; i++) seen[FV[4 * i] >> 3] = 1; for (i = 0; i < on.length && in_.length < 400; i++) if (on[i] && !seen[i]) { var p = [0, 0, 0]; for (var k = 0; k < 8; k++) for (var d = 0; d < 3; d++) p[d] += W0[3 * EX.model.conn[8 * i + k] + d] / 8; in_.push(p); } }
+    MARK = { on: on, n: n, worst: worst, hidden: in_ };
+  }
   function remodel() {
     EX = FEMSX.build(S.id, S.level, S.opt[S.id]) || FEMSX.build((S.id = 'plate'), S.level);
     CFG = S.cfg[store()] = clean(EX, S.cfg[store()]);
@@ -267,6 +276,7 @@
     RF = EX.regions.map(function () { return []; });
     for (i = 0; i < nF; i++) if (FR[i] >= 0) RF[FR[i]].push(i);
     EL = edgesOf(FN, nF, nn);
+    markLow();
     setClip();
     refreshLoads();
   }
@@ -317,7 +327,7 @@
     if (style === 0) sh = 0.78 + 0.2 * Math.abs(n);
     PIC.clip(null, 0); if (style === 2) PIC.toned(LUT, sh, 255, CAPID); else PIC.flat(col[0] * sh, col[1] * sh, col[2] * sh, 255, CAPID);
     for (var i = 0; i < CAPS.length; i++) {
-      var P = CAPS[i], m = P.length, k;
+      var P = CAPS[i], m = P.length, k; if (style === 0 && MARK && MARK.n) { var cc = MARK.on[P[0].la >> 3] ? pal.low : col; PIC.flat(cc[0] * sh, cc[1] * sh, cc[2] * sh, 255, CAPID); }
       for (k = 0; k < m; k++) { capAt(k, P[k], X, Y, Z); QT[k] = style === 2 ? capT(P[k]) : 0; }
       for (k = 1; k < m - 1; k++) PIC.tri(QX, QY, QZ, 0, k, k + 1, QT, 0, k, k + 1);
     }
@@ -397,8 +407,8 @@
   /* ---------- drawing: the picture (draw3.js), then labels and symbols on top ---------- */
   function palette() {
     var dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113], cap: [150, 128, 104] }
-      : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38], cap: [196, 172, 140] };
+    pal = dark ? { dry: [168, 175, 188], ghost: [64, 72, 88], text: '#9aa3b2', strong: '#e6e8ec', accent: '#5b8dff', sup: '#2dd4bf', load: '#f87171', halo: '#0e1116', acc3: [91, 141, 255], sup3: [45, 212, 191], load3: [248, 113, 113], cap: [150, 128, 104], low: [192, 100, 240] }
+      : { dry: [205, 210, 218], ghost: [208, 213, 221], text: '#6b7280', strong: '#111827', accent: '#2563eb', sup: '#0f766e', load: '#dc2626', halo: '#f6f7f9', acc3: [37, 99, 235], sup3: [15, 118, 110], load3: [220, 38, 38], cap: [196, 172, 140], low: [168, 60, 220] };
   }
   /* the colour of each named face in the plain picture: picked, held, loaded, or offered for a tap */
   function tints() {
@@ -421,7 +431,7 @@
   /* style: 0 plain, 1 ghost of the original shape, 2 coloured by the result */
   function raster(W, X, Y, Z, B, style) {
     var d = B.d, lx = 0.3 * B.r[0] + 0.6 * B.u[0] + 0.74 * d[0], ly = 0.3 * B.r[1] + 0.6 * B.u[1] + 0.74 * d[1], lz = 0.3 * B.r[2] + 0.6 * B.u[2] + 0.74 * d[2];
-    var RC = style === 0 ? tints() : null, i, t = style === 2;
+    var RC = style === 0 ? tints() : null, i, t = style === 2, low = style === 0 && MARK && MARK.n ? MARK.on : null;
     PIC.clip(CL ? C : null, 0);
     for (i = 0; i < nF; i++) {
       var o = 4 * i, a = FN[o], b = FN[o + 1], c = FN[o + 2], e = FN[o + 3], a3 = 3 * a, b3 = 3 * b, c3 = 3 * c, e3 = 3 * e;
@@ -429,7 +439,7 @@
       var nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx, nl = Math.sqrt(nx * nx + ny * ny + nz * nz); if (!(nl > 0)) continue;
       var face = nx * d[0] + ny * d[1] + nz * d[2], back = face <= 0;
       if (back) { if (!SHELL && !CL) continue; nx = -nx; ny = -ny; nz = -nz; }   // a shell is seen from both sides; a cut solid shows the inside of its skin round the cut
-      var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : style === 0 ? RC[FR[i] + 1] : pal.dry;
+      var sh = 0.56 + 0.44 * Math.max(0, (nx * lx + ny * ly + nz * lz) / nl), col = style === 1 ? pal.ghost : low && low[FV[o] >> 3] ? pal.low : style === 0 ? RC[FR[i] + 1] : pal.dry;
       if (style === 1) sh = 0.86 + 0.14 * sh; else if (style === 2) sh = 0.8 + 0.2 * (sh - 0.56) / 0.44; else if (back) sh *= 0.9;   // result colours are shaded only lightly, so they still match the scale
       if (CL && C[a] > 0 && C[b] > 0 && C[c] > 0 && C[e] > 0) continue;   // all of it cut away
       if (t) PIC.toned(LUT, sh, 255, FID[i]); else PIC.flat(col[0] * sh, col[1] * sh, col[2] * sh, 255, FID[i]);
@@ -785,6 +795,10 @@
   function overlays(B, def) {
     var i, heat = ui.mode === 'heat', pick = heat || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part');
     hits = []; placed = [];
+    if (!def && MARK && MARK.hidden.length) {   // badly shaped cells inside the body
+      ctx.strokeStyle = 'rgb(' + pal.low.join() + ')'; ctx.lineWidth = 1.6; ctx.setLineDash([]);
+      MARK.hidden.forEach(function (p) { if (CL && S.clip.sgn * (p[S.clip.axis] - clipPos()) > 0) return; var q = scr(B, p); ctx.beginPath(); ctx.arc(q[0], q[1], 4, 0, 2 * PI); ctx.stroke(); });
+    }
     if (!def) {
       /* held edges, then the edges offered for a tap, then the picked one */
       ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.setLineDash([]);
@@ -1601,7 +1615,8 @@
     var h = '';
     $('exSName').textContent = (FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0] || {}).title || '';
     $('exSSub').textContent = EX.sub + '. ' + EX.text; $('exSEls').innerHTML = FEMRef.lines(FEMSX.elements(EX));
-    each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level); });
+    each('[data-lv]', function (b) { b.classList.toggle('on', +b.getAttribute('data-lv') === S.level && !(EX.opt && EX.opt.h)); });
+    syncMesh();
     $('meshSInfo').textContent = countLine() + '.';
     /* the parts of an example that is made of several, each with the kind of element it is worked out in; a part with a choice shows it as buttons */
     var it = FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0]; h = '';
@@ -1630,6 +1645,46 @@
     }
     $('matS').innerHTML = h;
     $('bSReset').disabled = sameAsStart();
+  }
+  /* How a shape is meshed: the size of its cells, and, folded away, the turn that makes an edge and the limit for a badly shaped cell. What is typed waits for the button, with the size of
+     the mesh it would give; the limit only marks, so it works at once. */
+  function byKey(key) { return itemNow().mesh.filter(function (o) { return o.key === key; })[0]; }
+  function sizeNow() { return +(EX.shape.size * 1e3).toPrecision(3); }
+  function syncMesh() {
+    var it = itemNow(), box = $('meshS'); box.hidden = !(it && it.mesh && EX.shape); if (box.hidden) { box.innerHTML = ''; return; }
+    function field(key, v) { var o = byKey(key); return '<label class="field"><span>' + o.label + '</span><input data-mq="' + key + '" type="number" inputmode="decimal" step="any" min="0" value="' + v + '"><span class="u">' + o.unit + '</span></label>'; }
+    var open = $('meshSMore') && $('meshSMore').open;
+    box.innerHTML = field('h', sizeNow()) + '<p class="note" id="meshSWant" hidden></p><button class="btn wide" id="bSMesh" hidden>Mesh again</button>' +
+      '<details class="mpart" id="meshSMore"' + (open ? ' open' : '') + '><summary>More mesh settings</summary>' +
+      field('ang', EX.opt.ang) + '<p class="note">An edge is kept as a line of nodes where the surface turns by this much or more. Lower it to keep flat edges, raise it for a rough file.</p>' +
+      field('low', EX.opt.low) + '<p class="note">1 is a cell with square corners, 0 a folded one. Worse cells are purple before you solve, with a ring where they are hidden inside.</p></details><p id="meshSLow">' + lowText() + '</p>';
+  }
+  function lowText() { return !MARK ? '' : (MARK.n ? grp(MARK.n) + (MARK.n === 1 ? ' cell is' : ' cells are') + ' shaped worse than ' + trim(EX.opt.low, 2) + '. The worst is ' : 'No cell is shaped worse than ' + trim(EX.opt.low, 2) + '. The worst is ') + trim(MARK.worst, 2) + '.'; }
+  function typed(key) { var e = document.querySelector('#meshS [data-mq="' + key + '"]'); return e ? parseFloat(e.value) : NaN; }
+  function upTo(v) { var p = Math.pow(10, Math.floor(Math.log(v) / Math.LN10) - 1); return +(Math.ceil(v / p) * p).toPrecision(2); }   // two figures, never below
+  function mb(v) { return v >= 1e9 ? trim(v / 1e9, 1) + ' GB' : grp(Math.max(1, +(v / 1e6).toPrecision(v < 1e7 ? 1 : 2))) + ' MB'; }
+  /* what is typed and not meshed yet, or null */
+  function wanted() {
+    var h = typed('h'), a = typed('ang'), o = {}; if (h !== sizeNow()) o.h = h; if (a !== EX.opt.ang) o.ang = a; return 'h' in o || 'ang' in o ? o : null;
+  }
+  function wantMesh() {
+    var o = wanted(), p = $('meshSWant'), b = $('bSMesh'), q = byKey('ang'), why = '', t = ''; p.hidden = b.hidden = !o; if (!o) return;
+    if ('ang' in o && !(o.ang >= q.lo && o.ang <= q.hi)) why = 'The edge angle goes from ' + q.lo + ' to ' + q.hi + ' degrees.';
+    if ('h' in o && !(o.h > 0)) why = 'Type a cell size in mm.';
+    else if ('h' in o) {
+      var e = FEMSX.expect(EX, o.h / 1e3, unknowns()), n = function (v) { return grp(+v.toPrecision(2)); };
+      if (e.cells > FEMSX.MOST) why = 'About ' + n(e.cells) + ' cells, more than a phone can take. The least here is about ' + upTo(e.least * 1e3) + ' mm.';
+      else t = 'About ' + n(e.cells) + ' cells and ' + n(e.unknowns) + ' unknowns. Solve takes about ' + mb(e.solve) + ' and Modes ' + mb(e.modes) + (e.modes > 1.2e9 ? ', which is more than the app allows.' : e.modes > 6e8 ? ', which a phone may refuse.' : '.');
+    }
+    p.textContent = why || t; p.hidden = !(why || t); p.className = why ? 'note warn' : 'note'; b.disabled = !!why;
+  }
+  function meshAgain() {
+    var o = wanted(), way = resultKind(); if (!o || $('bSMesh').disabled) return;
+    meshing(S.id, function () { setNums(o); save(); sync(); syncSheet(); draw(); if (o.h && !EX.opt.h) return; again(way); });
+  }
+  function setLow(v, box) {
+    var q = byKey('low'); if (!(v >= q.lo && v <= q.hi)) { toast(q.label + ': between ' + q.lo + ' and ' + q.hi + '.', 'warn', 5000); box.value = EX.opt.low; return; }
+    EX.opt.low = v; S.opt[S.id] = Object.assign({}, EX.opt); markLow(); $('meshSLow').textContent = lowText(); save(); draw();
   }
   /* The materials of the example, those of one part that start alike together: the walls of a hull share one steel, the layers of a blade are each their own.
      With one such group a value typed is that of every material; with more, each group has boxes of its own. */
@@ -1844,7 +1899,7 @@
       '<h3 id="exSName"></h3><p id="exSSub"></p><div id="exSEls"></div>' +
       '<div id="partsS" hidden></div>' +
       '<div id="waterS" hidden><h3>Water</h3><label class="field"><span>Draft, keel to waterline</span><input id="inSDraft" type="number" inputmode="decimal" step="any"><span class="u">m</span></label><p id="waterSLine"></p></div>' +
-      '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><p id="meshSInfo"></p>' + FEMCount.field('s') +
+      '<h3>Mesh</h3><div class="seg" id="lvS"><button data-lv="0">Coarse</button><button data-lv="1">Normal</button><button data-lv="2">Fine</button></div><div id="meshS" hidden></div><p id="meshSInfo"></p>' + FEMCount.field('s') +
       '<h3>Values you can change</h3><div id="matS"></div><button class="btn" id="bSReset">Back to the starting set-up</button>' +
       '<h3>What the model assumes</h3><p>Plates and shells are flat four-node elements that bend, shear and stretch; solids are eight-node bricks, with wedges, pyramids and tetrahedra where a shape needs them. Lengths in metres, forces in kN, pressure in kPa on shells and MPa on solids, movements in mm, stresses in MPa. Z points up. The stress shown is the von Mises stress; on a shell it is the worse of the two faces.</p>' +
       LIMITS + '</div>' +
@@ -1878,7 +1933,7 @@
   }
   /* Meshing a shape takes a moment: the screen says so first. */
   function meshing(id, fn) { if (id !== 'car' && id !== 'shape') { fn(); return; } toast('Meshing the shape...', '', 20000); setTimeout(function () { hideToast(); fn(); said(); }, 40); }
-  function said() { if (EX.note) toast(EX.note, 'warn', 9000); }
+  function said() { if (EX.note) toast(EX.note, 'warn', 9000); else if (MARK && MARK.n) toast(lowText() + ' They are purple in the picture.', 'warn', 7000); }
   /* An STL file: it takes the place of the shape on show, with the settings a shape starts with. */
   function openFile(file) {
     if (!file) return; if (file.size > 60e6) { toast('That file is larger than 60 MB. Save it with fewer triangles.', 'warn', 7000); return; }
@@ -1889,13 +1944,13 @@
   function openShape(name, bytes) {
     var why = ''; try { why = FEMSX.shapeFile(name, bytes); } catch (e) { why = 'It could not be read as an STL file.'; }
     if (why) { toast(name + ': ' + why, 'warn', 9000); return false; }
-    var o = Object.assign({}, S.opt.shape), big = FEMSX.shapeSpan(); o.unit = big < 0.002 ? 'm' : 'mm'; S.opt.shape = o; delete S.cfg['shape file']; delete S.cfg['shape file cells'];   // a drawing no larger than two of its units is most likely in metres
+    var o = Object.assign({}, S.opt.shape), big = FEMSX.shapeSpan(); o.unit = big < 0.002 ? 'm' : 'mm'; o.h = 0; S.opt.shape = o; delete S.cfg['shape file']; delete S.cfg['shape file cells'];   // a drawing no larger than two of its units is most likely in metres
     pickExample('shape'); if (EX.note) said(); else toast('Read in ' + (o.unit === 'm' ? 'metres' : 'millimetres') + ': ' + [0, 1, 2].map(function (k) { var v = EX.shape.surface.hi[k] - EX.shape.surface.lo[k]; return +(o.unit === 'm' ? v : v * 1e3).toPrecision(4); }).join(' x ') + ' ' + o.unit + '. Parameters has other units.', '', 8000);
     return true;
   }
   function droppedText() { return (ui.dropped === 1 ? 'A load on one element edge or face was' : ui.dropped + ' loads on element edges or faces were') + ' taken off, because the mesh changed and that edge or face is no longer there. Point forces moved to the nearest node.'; }
   function setLevel(lv) {
-    if (lv === S.level) return;
+    var own = EX.opt && EX.opt.h; if (lv === S.level && !own) return; if (own) S.opt[S.id] = Object.assign({}, EX.opt, { h: 0 });   // the size that was typed gives way
     var way = resultKind();
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
@@ -2103,9 +2158,13 @@
       var t = e.target.closest ? e.target.closest('[data-mode]') : null;
       if (t && ui.modes) { ui.modeIx = clamp(+t.getAttribute('data-mode') | 0, 0, ui.modes.list.length - 1); setModeShape(); sync(); closeSheets(); draw(); return; }
     });
-    each('[data-lv]', function (b) { b.addEventListener('click', function () { var lv = +b.getAttribute('data-lv'); if (lv !== S.level) meshing(S.id, function () { setLevel(lv); }); }); });
+    each('[data-lv]', function (b) { b.addEventListener('click', function () { var lv = +b.getAttribute('data-lv'); if (lv !== S.level || (EX.opt && EX.opt.h)) meshing(S.id, function () { setLevel(lv); }); }); });
     on('partsS', 'click', function (e) { var b = e.target.closest && e.target.closest('[data-po]'); if (b) { var q = b.getAttribute('data-po').split(':'); if (EX.opt[q[0]] !== q[1]) meshing(S.id, function () { setOption(q[0], q[1]); }); } if (e.target.closest && e.target.closest('[data-file]')) { var f = document.createElement('input'); f.type = 'file'; f.style.display = 'none'; f.addEventListener('change', function () { f.remove(); closeSheets(); openFile(f.files && f.files[0]); }); document.querySelectorAll('input.pick').forEach(function (o) { o.remove(); }); f.className = 'pick'; document.body.appendChild(f); f.click(); } });
     on('partsS', 'change', function (e) { var k = e.target.getAttribute && e.target.getAttribute('data-num'); if (k) typeNum(k, e.target.value, e.target); });
+    on('meshS', 'input', function (e) { var k = e.target.getAttribute('data-mq'); if (k && k !== 'low') wantMesh(); });
+    on('meshS', 'change', function (e) { if (e.target.getAttribute('data-mq') === 'low') setLow(parseFloat(e.target.value), e.target); });
+    on('meshS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur && e.target.getAttribute('data-mq')) e.target.blur(); });
+    on('meshS', 'click', function (e) { if (e.target.id === 'bSMesh') meshAgain(); });
     on('partsS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur && e.target.getAttribute('data-num')) e.target.blur(); });
     on('inSDraft', 'change', function (e) { setDraft(e.target.value, e.target); });
     on('inSDraft', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
@@ -2113,7 +2172,7 @@
     on('matS', 'keydown', function (e) { if (e.key === 'Enter' && e.target.blur) e.target.blur(); });
     on('bSReset', 'click', function () {
       var way = resultKind(), it = FEMSX.LIST.filter(function (x) { return x.id === S.id; })[0];
-      if (it.nums) { delete S.opt[S.id]; EX.opt = {}; setNums({}); }
+      if (it.nums) { delete S.opt[S.id]; EX.opt = {}; setNums({}); } else if (it.mesh) setNums(it.mesh.reduce(function (o, q) { o[q.key] = q.v; return o; }, {}));
       CFG = S.cfg[store()] = FEMSX.defaults(EX); EX.model.mat = CFG.mats; ui.sel = null; changed(2); syncSheet(); if (way) again(way === 'ml' ? way : 'fe'); else toast('The starting set-up is back.');
     });
     window.addEventListener('resize', resize);
