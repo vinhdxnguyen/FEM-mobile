@@ -18,7 +18,7 @@
     if (part !== undefined && !/^ |^Part/.test(text)) return;   // progress of one step is shown, not written down
     lines.push(((performance.now() - t0) / 1000).toFixed(1).padStart(6) + ' s  ' + text); $('log').value = lines.join('\n'); $('log').scrollTop = 1e6; keep('photo3d-log', lines.join('\n'));
   }
-  function start(text) { busy = true; show('busy', true); show('fail', false); $('pick').classList.add('off'); $('file').disabled = $('go').disabled = $('slow').disabled = $('drop').disabled = true; say(text); awake(true); }
+  function start(text) { busy = true; show('busy', true); show('fail', false); show('gone', false); $('pick').classList.add('off'); $('file').disabled = $('go').disabled = $('slow').disabled = $('drop').disabled = true; say(text); awake(true); }
   function stop(err) {
     busy = false; show('busy', false); $('pick').classList.remove('off'); $('file').disabled = $('go').disabled = $('slow').disabled = $('drop').disabled = false; keep('photo3d-at', null); awake(false);
     if (err) { var why = String(err && err.message || err).slice(0, 600); say('STOPPED: ' + why); $('bad').textContent = 'It stopped: ' + why.slice(0, 200); show('fail', true); }
@@ -190,6 +190,11 @@
   ['tilt', 'lean', 'turn'].forEach(function (k) { $(k).addEventListener('input', function () { pose[k] = +this.value; byHandSet = true; $('unsure').hidden = true; anew = true; soon(); }); $(k).addEventListener('change', keepShape); });
   $('auto').addEventListener('click', function () { byHandSet = false; var l = Z.level(shape, 0); pose = { lean: 0, tilt: l.tilt, turn: l.turn }; ['tilt', 'lean', 'turn'].forEach(function (k) { $(k).value = pose[k]; }); $('unsure').hidden = l.sure > 1.3; stand(true); keepShape(); });
   S.get('shape').then(function (o) { if (!o || busy || shape || image || !o.V || !o.T || !o.C || !o.pose || !o.V.length || !o.T.length) return; show('three', true); try { hold({ V: o.V, T: o.T, C: o.C }, o); } catch (e) { shape = null; show('three', false); S.put('shape', null); } });
+
+  /* The last shape goes away when it is no longer wanted; one tap brings it back as long as the page is open. The downloaded network stays. */
+  var gone = null;
+  $('away').addEventListener('click', function () { if (!shape || busy) return; gone = { V: shape.V, T: shape.T, C: shape.C, pose: pose, known: known, hand: byHandSet }; shape = null; S.put('shape', null); show('three', false); show('gone', true); });
+  $('back').addEventListener('click', function () { if (!gone || busy) return; show('gone', false); show('three', true); hold({ V: gone.V, T: gone.T, C: gone.C }, gone); keepShape(); gone = null; });
 
   /* ---------- the buttons ---------- */
   $('file').addEventListener('change', function () { var f = this.files[0]; this.value = ''; if (f && !busy) photo(f).catch(stop); });

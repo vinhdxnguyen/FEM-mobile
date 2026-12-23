@@ -89,7 +89,9 @@ a{color:var(--accent)}
 <label class="turn">Turn<input type="range" id="turn" min="-90" max="90" step="1"></label>
 <button class="btn" id="auto">Set it upright for me</button></details>
 <div class="two"><button class="btn" id="plain">Without colours</button><button class="btn" id="save">Save as STL (mm)</button></div>
+<button class="btn" id="away">Remove this shape from the phone</button>
 </section>
+<section id="gone" hidden><p>The shape is removed. The network stays on this phone for the next photo.</p><button class="btn" id="back">Undo</button></section>
 
 <section>
 <h2>Report</h2>
@@ -104,6 +106,6 @@ a{color:var(--accent)}
 <script src="net.js"></script>
 <script src="store.js"></script>
 <script src="size.js?v=2"></script>
-<script src="page.js?v=2"></script>
+<script src="page.js?v=3"></script>
 </body>
 </html>
