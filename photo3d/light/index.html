@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme:light)">
+<meta name="theme-color" content="#171b22" media="(prefers-color-scheme:dark)">
+<title>Photo to 3D test, lighter</title>
+<link rel="icon" href="../../fem-sketch-32.png">
+<style>
+:root{--bg:#f6f7f9;--panel:#fff;--text:#111827;--muted:#6b7280;--line:#e3e6eb;--accent:#2563eb;--chip:#f1f3f6;--danger:#dc2626;--on-accent:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1116;--panel:#171b22;--text:#e6e8ec;--muted:#9aa3b2;--line:#2a303b;--accent:#5b8dff;--chip:#222834;--danger:#f87171;--on-accent:#0b1020}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:640px;margin:0 auto;padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(32px + env(safe-area-inset-bottom,0px))}
+h1{font-size:22px;margin:0 0 4px}
+h2{font-size:17px;margin:0 0 6px}
+p{margin:0 0 10px}
+.dim{color:var(--muted);font-size:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin-top:12px}
+.btn{display:block;width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--chip);color:var(--text);font:inherit;font-weight:600;text-align:center;padding:12px;margin-top:8px;cursor:pointer;touch-action:manipulation}
+.btn.main{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.btn:disabled,.btn.off{opacity:.45;pointer-events:none}
+input[type=file]{position:absolute;width:1px;height:1px;opacity:0}
+input[type=file]:focus-visible+.btn{outline:3px solid var(--accent);outline-offset:2px}
+#seen{display:block;width:100%;max-width:280px;aspect-ratio:1;margin:0 auto 10px;border-radius:10px;background:#808080}
+#view{display:block;width:100%;aspect-ratio:1;border-radius:10px;background:var(--chip);touch-action:none}
+#stand{position:relative}
+#marks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#sizes{display:flex;gap:8px;margin:0 0 10px}
+#sizes div{flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+#sizes dt{color:var(--muted);font-size:13px}
+#sizes dd{margin:0;font-weight:650;font-size:18px;overflow-wrap:anywhere}
+.known{display:flex;align-items:center;gap:8px;margin:4px 0 8px}
+.known select,.known input{height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;padding:0 8px;min-width:0}
+.known input{flex:1 1 80px;width:80px}
+details{margin-bottom:8px}
+summary{min-height:44px;display:list-item;padding:10px 0;cursor:pointer;font-weight:600}
+.turn{display:flex;align-items:center;gap:10px;min-height:44px}
+.turn input{flex:1;accent-color:var(--accent)}
+progress{width:100%;height:10px;accent-color:var(--accent)}
+#log{width:100%;height:180px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:12px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:8px;resize:vertical}
+#bad{color:var(--danger);font-weight:600}
+.two{display:flex;gap:8px}
+.ways{display:flex;flex-direction:column}
+a{color:var(--accent)}
+</style>
+</head>
+<body>
+<main>
+<h1>Photo to 3D test, lighter</h1>
+<p class="dim">Turns one photo into a 3D shape on this phone, with less memory and in less time than <a href="../">the first version</a>. The photo stays on the phone.</p>
+
+<section id="last" hidden><h2>The last try did not finish</h2><p id="lastText"></p><button class="btn main" id="on" hidden>Go on from there</button></section>
+
+<section>
+<h2>1. The photo</h2>
+<p>One object, seen a little from above, all of it in the picture.</p>
+<p class="dim">The first time, this step downloads up to 20 MB of tools to cut the object out of its background.</p>
+<input type="file" id="file" accept="image/*"><label class="btn main" for="file" id="pick">Take or choose a photo</label>
+</section>
+
+<section id="two" hidden>
+<h2>2. The object</h2>
+<canvas id="seen" width="512" height="512" role="img" aria-label="The object cut out of the photo"></canvas>
+<p>This is what the network gets to see. If parts are missing or the background is still there, choose another photo.</p>
+<p class="dim" id="size"></p>
+<div class="ways"><button class="btn main" id="go">Build the 3D shape</button><button class="btn" id="slow">Use the processor</button></div>
+</section>
+
+<section id="busy" hidden><p id="stage" role="status"></p><progress id="bar" max="1" value="0"></progress><p class="dim">Keep this page open and the screen on.</p></section>
+<section id="fail" hidden><p id="bad" role="alert"></p><p class="dim">Please copy the report below, it says where it stopped.</p></section>
+
+<section id="three" hidden>
+<h2>3. The shape</h2>
+<div id="stand"><canvas id="view" role="img" aria-label="The 3D shape. Drag to turn it."></canvas><canvas id="marks" aria-hidden="true"></canvas></div>
+<p class="dim">Drag to turn it, pinch to make it larger.</p>
+<dl id="sizes"><div><dt>Width</dt><dd id="width"></dd></div><div><dt>Height</dt><dd id="height"></dd></div><div><dt>Depth</dt><dd id="depth"></dd></div></dl>
+<label for="long">One length you know</label>
+<div class="known"><select id="which" aria-label="Which length"><option value="width">width</option><option value="height">height</option><option value="depth">depth</option></select><input id="long" type="text" inputmode="decimal" autocomplete="off" placeholder="length"><select id="unit" aria-label="Unit"><option>mm</option><option selected>cm</option><option>m</option></select></div>
+<p class="dim" id="hint" role="status"></p>
+<p class="dim">One photo does not show how deep a thing is, so the depth and the hidden sides are guessed. Check them before you use them.</p>
+<p id="unsure" hidden>It is not clear how this shape stands. Please set it upright below.</p>
+<details><summary>Set it upright by hand</summary>
+<label class="turn">Tilt<input type="range" id="tilt" min="-45" max="90" step="0.5"></label>
+<label class="turn">Lean<input type="range" id="lean" min="-45" max="45" step="0.5"></label>
+<label class="turn">Turn<input type="range" id="turn" min="-90" max="90" step="1"></label>
+<button class="btn" id="auto">Set it upright for me</button></details>
+<div class="two"><button class="btn" id="plain">Without colours</button><button class="btn" id="save">Save as STL (mm)</button></div>
+<button class="btn" id="away">Remove this shape from the phone</button>
+</section>
+<section id="gone" hidden><p>The shape is removed. The network stays on this phone for the next photo.</p><button class="btn" id="back">Undo</button></section>
+
+<section>
+<h2>Report</h2>
+<textarea id="log" readonly aria-label="Report"></textarea>
+<button class="btn" id="copy">Copy the report</button>
+<button class="btn" id="drop" hidden></button>
+</section>
+
+<p class="dim" style="margin-top:14px">Uses <a href="https://github.com/VAST-AI-Research/TripoSR">TripoSR</a> (MIT licence, by Tripo AI and Stability AI) with the picture reader DINO (Apache 2.0) in a <a href="https://huggingface.co/cgb/triposr-onnx-webgpu">browser version</a>, <a href="https://github.com/xuebinqin/U-2-Net">U²-Net</a> (Apache 2.0) for the cut-out and <a href="https://github.com/microsoft/onnxruntime">ONNX Runtime Web</a> (MIT) to run them. They come from Hugging Face and jsDelivr, which see this phone's address as any website does, and never the photo.</p>
+<p class="dim"><a href="../../">Back to the app</a></p>
+</main>
+<script src="net.js"></script>
+<script src="store.js"></script>
+<script src="../size.js?v=2"></script>
+<script src="page.js"></script>
+</body>
+</html>
