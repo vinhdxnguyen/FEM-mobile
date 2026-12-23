@@ -1,0 +1,31 @@
+/* Photo to 3D: the shape, its sizes and the sliders that change it. */
+#stand{position:sticky;top:0;z-index:2;margin:0 -14px 10px;padding:6px 14px 8px;background:var(--panel)}
+#stand.typing{position:static}
+@media (max-height:480px){#stand{position:static}}
+#frame{position:relative}
+#view{display:block;width:100%;height:min(calc(100vw - 62px),42vh);height:min(calc(100vw - 62px),42svh);min-height:220px;border-radius:10px;background:var(--chip);touch-action:none}
+#marks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.over{position:absolute;top:6px;min-width:44px;min-height:44px;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);font:inherit;font-size:14px;font-weight:600;cursor:pointer;touch-action:manipulation}
+#undo{left:6px}
+#first{right:6px}
+#wait{position:absolute;left:50%;bottom:8px;transform:translateX(-50%);padding:4px 12px;border-radius:12px;background:var(--accent);color:var(--on-accent);font-size:14px;font-weight:600}
+#sizes{display:flex;gap:8px;margin:0 0 10px}
+#sizes div{flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+#sizes dt{color:var(--muted);font-size:13px}
+#sizes dd{margin:0;font-weight:650;font-size:18px;overflow-wrap:anywhere}
+.known{display:flex;align-items:center;gap:8px;margin:4px 0 8px}
+.known select,.known input,.row input[type=text]{height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--text);font:inherit;padding:0 8px;min-width:0}
+.known input{flex:1 1 80px;width:80px}
+#three h3{font-size:16px;margin:16px 0 8px}
+.pick{display:flex;gap:4px;margin:0 0 10px}
+.pick.many{flex-wrap:wrap}
+.pick button{flex:1 1 0;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--chip);color:var(--text);font:inherit;font-size:14px;font-weight:600;padding:0 2px;cursor:pointer;touch-action:manipulation}
+.pick.many button{flex:1 1 45%}
+.pick button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.row{display:flex;align-items:center;gap:10px;min-height:48px}
+.row>span{flex:0 0 66px;white-space:nowrap}
+.row input[type=range]{flex:1 1 60px;min-width:0;height:44px;margin:0;accent-color:var(--accent)}
+.row input[type=text]{flex:0 0 76px;width:76px;text-align:right}
+.row output{flex:0 0 76px;text-align:right;font-weight:600;font-size:15px}
+.row i{flex:0 0 26px;font-style:normal;color:var(--muted);font-size:14px;margin-left:-4px}
+.off{opacity:.45;pointer-events:none}

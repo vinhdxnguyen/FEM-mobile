@@ -17,6 +17,10 @@ globalThis.P3DLab = function (bits, id, say) {
       s[b] = half(s[b] * c);
     }
   }
+  function gap(F, odd) {   // the room between two surfaces, spread over the surface: how far they are apart on average, as a part of the longest side
+    var R = Math.round(Math.cbrt(F.length)), st = [1, R, R * R], sides = 0, lo = [R, R, R], hi = [0, 0, 0], i, k, c; for (i = 0; i < F.length; i++) { if (!(F[i] > 0)) continue; c = [i % R, Math.floor(i / R) % R, Math.floor(i / R / R)]; for (k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], c[k]); hi[k] = Math.max(hi[k], c[k]); if (!(F[i + st[k]] > 0)) sides++; if (!(F[i - st[k]] > 0)) sides++; } }
+    return odd / (sides / 1.5) / (Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) + 1);
+  }
   return {
     change: function (N, p, part, w) {
       var here = new Set(); all = N.size;
@@ -37,7 +41,7 @@ globalThis.P3DLab = function (bits, id, say) {
     grid: async function (F) {
       var text = '  RESULT ' + bits + ' bits: ' + ((plain + (all - ones) / 2) / 1e6).toFixed(0) + ' MB, packed ' + ((packed + (all - ones) / 2) / 1e6).toFixed(0) + ' MB, of it ' + ((all - ones) / 2e6).toFixed(0) + ' MB not rounded';   // the rest in half precision
       var f = await P3DStore.get('first-grid'); if (bits === 88 || (first && !(f && f.id === id && f.by === 88))) await P3DStore.put('first-grid', { id: id, by: bits, F: F.slice() });
-      else { if (f && f.id === id) { var both = 0, any = 0, mine = 0, old = 0; for (var i = 0; i < F.length; i++) { var x = F[i] > 0, y = f.F[i] > 0; if (x && y) both++; if (x || y) any++; if (x) mine++; if (y) old++; } text += ', shape in common ' + (100 * both / any).toFixed(1) + '%, volume ' + (100 * mine / old).toFixed(1) + '%'; } }
+      else { if (f && f.id === id) { var both = 0, any = 0, mine = 0, old = 0; for (var i = 0; i < F.length; i++) { var x = F[i] > 0, y = f.F[i] > 0; if (x && y) both++; if (x || y) any++; if (x) mine++; if (y) old++; } text += ', shape in common ' + (100 * both / any).toFixed(1) + '%, volume ' + (100 * mine / old).toFixed(1) + '%, surfaces ' + (100 * gap(f.F, any - both)).toFixed(2) + '% of the longest side apart'; } }
       say(text);
     }
   };
