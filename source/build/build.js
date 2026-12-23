@@ -28,7 +28,8 @@ const jsH = small(rd('uiheat.js'));   // the Heat tool of plates, shells and sol
 const jsM = small(rd('uiml.js')), trained = rd('ml-plate.json');   // the ML Plate example and its trained model: on the single page as plain text, in the PWA a file beside the page that is read when the example is opened
 const reference = require('./reference').make(rd('reference.txt')).html;   // the theories and formulas: on the single page as plain text, in the PWA a file beside the page that is read when Reference is opened
 const part = (id, code) => '\n</script>\n<script' + (id ? ' id="' + id + '"' : '') + '>\n' + code;
-const jsP = small(fs.readFileSync(path.join(__dirname, '..', 'photo', 'outline.js'), 'utf8') + '\n' + rd('uiphoto.js'));   // a sketch started from a photo: the outline search and its screen
+const photo = (f) => fs.readFileSync(path.join(__dirname, '..', 'photo', f), 'utf8');
+const jsP = small([photo('outline.js'), photo('solid.js'), rd('uimodel.js'), rd('uiphoto.js')].join('\n'));   // a start from a photo: the outline search, the solid with its sizes, the 3D model on the screen, and the steps
 const jsT = small(rd('uitime.js'));   // the response in time, on the sketch and on plates, shells and solids
 function build(headExtra, pre) {
   // function replacements so that "$" sequences in the sources are left alone

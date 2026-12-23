@@ -1,14 +1,16 @@
 /* FEM Sketch: start a sketch from a photo. The picture is read on this device and never sent anywhere.
    Steps: add a photo -> pick the object (only when the photo shows none or more than one) -> check the outline by hand
-   -> give one known length -> choose what to build. The search and the fitting are in source/photo/outline.js (FEMPhoto);
-   this file is only the screen for it. The finished outline goes to the 2D sketch through FEMSketch.x.addOutline. */
+   -> give one known length -> choose what to build: a 3D model or a 2D sketch. The search and the fitting are in source/photo/outline.js
+   (FEMPhoto); this file is only the screen for it. The finished outline goes to the 2D sketch through FEMSketch.x.addOutline, or with its
+   holes into a solid (source/photo/solid.js) that uimodel.js (FEMModelUI) shows on this same screen, where its sizes are typed. */
 (function () {
   'use strict';
-  var P = window.FEMPhoto, hyp = Math.hypot, PI = Math.PI;
+  var P = window.FEMPhoto, F = window.FEMSolid, M = window.FEMModelUI, hyp = Math.hypot, PI = Math.PI;
   function $(id) { return document.getElementById(id); }
   var MAXSIDE = 1280;          // a photo is made this small before the search: enough for an outline, and light on a phone's memory
   var COLORS = ['#ff2d95', '#00b7ff', '#ffb400', '#2fd07a', '#b388ff', '#ff7043', '#26c6da', '#d4e157'];
-  var TITLE = { busy: 'Add photo', pick: 'Pick the object', correct: 'Check the outline', size: 'Give one length', build: 'Build it as' };
+  var TITLE = { busy: 'Add photo', pick: 'Pick the object', correct: 'Check the outline', size: 'Give one length', build: 'Build it as', model: 'Your 3D model' };
+  var HOLE = '#00b7ff';
   var UNIT = { mm: 0.001, cm: 0.01, m: 1 };
   var st = null;               // the flow while it is open
   var cv, g, cw = 320, ch = 320, dpr = 1, view = { k: 1, ox: 0, oy: 0 };
@@ -17,12 +19,13 @@
   function toScr(p) { return [view.ox + p[0] * view.k, view.oy + p[1] * view.k]; }
   function toPic(x, y) { return [Math.max(0, Math.min(st.W, (x - view.ox) / view.k)), Math.max(0, Math.min(st.H, (y - view.oy) / view.k))]; }
   function resize() {
-    if (!st || !st.W) { draw(); return; }
+    if (!st || st.step === 'busy') { draw(); return; }
     var r = cv.getBoundingClientRect(); cw = r.width > 1 ? r.width : 320; ch = r.height > 1 ? r.height : 320;
     dpr = Math.min(3, window.devicePixelRatio || 1);
     var pw = Math.round(cw * dpr), ph = Math.round(ch * dpr);
     if (cv.width !== pw) cv.width = pw;
     if (cv.height !== ph) cv.height = ph;
+    if (!st.W) { draw(); return; }        // a model opened again without its photo
     var pad = 14; view.k = Math.min((cw - 2 * pad) / st.W, (ch - 2 * pad) / st.H);
     view.ox = (cw - st.W * view.k) / 2; view.oy = (ch - st.H * view.k) / 2;
     draw();
@@ -35,6 +38,21 @@
     var a = o.pts[k], b = o.pts[(k + 1) % o.pts.length], sw = o.sweep[k], arc = sw ? P.arcOf(a, b, sw) : null;
     if (!arc) return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     return [arc.c[0] + arc.r * Math.cos(arc.a0 + sw / 2), arc.c[1] + arc.r * Math.sin(arc.a0 + sw / 2)];
+  }
+
+  /* Holes are kept where the photo has them. Squaring up turns the outline a little, and the holes are shown and used turned with it. */
+  function shown(h) { return st.turns.reduce(function (o, t) { return P.turn(o, t.by, t.about); }, h.o); }
+  function onPhoto(o) { for (var i = st.turns.length - 1; i >= 0; i--) o = P.turn(o, -st.turns[i].by, st.turns[i].about); return o; }
+  function holesOn() { return st.holes.filter(function (h) { return h.on; }); }
+  function holeAt(p) { for (var i = 0; i < st.holes.length; i++) if (F.inside(P.sample(shown(st.holes[i]), 48), p[0], p[1])) return i; return -1; }
+  /* The holes found in an object. From the holes before, those put in by hand stay, and one that was left out stays left out. */
+  function holesOf(obj, was) {
+    var out = (obj.rings || []).map(function (o) { return { o: copy(o), on: true, own: false }; });
+    (was || []).forEach(function (h) {
+      var c = F.middle(h.o), twin = out.filter(function (q) { return F.inside(P.sample(q.o, 48), c[0], c[1]); })[0];
+      if (twin) twin.on = h.on; else if (h.own) out.push(h);
+    });
+    return out;
   }
 
   /* ---------- opening ---------- */
@@ -65,10 +83,10 @@
       setTimeout(function () { if (st === job) open(img, c); }, 30);      // the busy line shows before the search starts
     }).catch(function () { if (st === job) { close(); say('That file could not be read as a picture.'); } });
   }
-  function say(msg) { var x = window.FEMSketch && window.FEMSketch.x; if (x && x.toast) x.toast(msg, null, null, 'warn', 5000); }
+  function say(msg, kind) { var x = window.FEMSketch && window.FEMSketch.x; if (x && x.toast) x.toast(msg, null, null, kind === undefined ? 'warn' : kind, 5000); }
   /* img = { data, width, height }; pic = something to draw as the backdrop (a canvas), or nothing */
   function open(img, pic) {
-    st = { step: 'pick', W: img.width, H: img.height, pic: pic || null, scan: P.scan(img), obj: null, tap: null, o: null, hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm' };
+    st = { step: 'pick', W: img.width, H: img.height, pic: pic || null, scan: P.scan(img), obj: null, tap: null, o: null, holes: [], turns: [], hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm' };
     $('photo').hidden = false; $('phLen').value = ''; $('phUnit').value = 'm';
     cv = $('phCv'); g = cv.getContext('2d');
     var mid = st.scan.objects.length ? null : P.at(st.scan, st.W / 2, st.H / 2);   // nothing stood out: most photos have the object in the middle
@@ -76,10 +94,11 @@
     else if (st.scan.objects.length === 1) choose(st.scan.objects[0], null); else go('pick');
     resize();
   }
-  function close() { st = null; $('photo').hidden = true; }
+  function close() { st = null; if (M) M.stop(); $('photo').hidden = true; }
   function choose(obj, tap, more) {   // more: the same object grown or joined, so Undo leads back to what it was
     if (more) keep(); else st.hist = [];
-    st.obj = obj; st.tap = tap; st.o = copy(obj.outline); st.tol = obj.tol; st.sel = -1; st.msg = ''; st.adding = false;
+    st.obj = obj; st.tap = tap; st.o = copy(obj.outline); st.tol = obj.tol; st.sel = -1; st.msg = ''; st.adding = st.holing = false; if (!more) st.made = null;
+    st.holes = holesOf(obj, more ? st.holes : null); st.turns = [];
     st.A = st.B = null; st.marked = false; $('phLen').value = ''; go('correct');
   }
   /* The known length starts on the longest straight side, or right across where there is none. Markers that the user has not placed
@@ -93,9 +112,10 @@
     if (st.A && Math.max(dist(A, st.A), dist(B, st.B)) > 0.05 * len) $('phLen').value = '';
     st.A = A; st.B = B;
   }
-  function go(step) { st.step = step; if (step !== 'build') st.msg3 = ''; if (step !== 'correct') st.adding = false; fresh(); }
+  function go(step) { st.step = step; if (step !== 'build') st.msg3 = ''; if (step !== 'correct') st.adding = st.holing = false; if (step !== 'model') M.stop(); fresh(); $('phPanel').scrollTop = 0; }
   /* the panel's height changes with its words and buttons, and the picture takes what is left: measure again after each change */
   function fresh() { sync(); resize(); }
+  function redo() { st.msg = ''; fresh(); }      // after a size, a chip or an arrow of the 3D model
 
   /* ---------- what the panel says ---------- */
   function fmt(v) { return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v >= 1 ? v.toFixed(2) : v.toFixed(3); }
@@ -110,34 +130,40 @@
     if (s === 'busy') hint = 'Looking for the object in the photo...';
     if (s === 'pick') hint = n > 1 ? 'This photo shows ' + n + ' objects. Tap the one to use.' : n === 1 ? 'Tap the object to use, or another spot to look for an object there.' : 'No object stood out in this photo. Tap the object to look for it there.';
     if (s === 'correct') {
-      hint = st.adding ? 'Tap another part of the object, such as a lid or a base, to add it to the outline.' : (st.obj.grown ? 'If the outline misses a part, such as a lid or a base, press Add a part and tap it. ' : '') + 'Drag a corner to move it. Drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
+      hint = st.holing ? 'Tap a hole of the object to take it in. A tap on a hole that is marked leaves it out.' : st.adding ? 'Tap another part of the object, such as a lid or a base, to add it to the outline.' : (st.obj.grown ? 'If the outline misses a part, such as a lid or a base, press Add a part and tap it. ' : '') + 'Drag a corner to move it. Drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
       note = o.pts.length + ' sides, ' + arcsIn(o) + (arcsIn(o) === 1 ? ' arc.' : ' arcs.');
       if (st.obj.cut) note += ' The edge of the photo cuts this object.';
-      if (st.obj.holes) note += ' ' + (st.obj.holes === 1 ? 'A hole was seen; it is' : st.obj.holes + ' holes were seen; they are') + ' not taken into the outline.';
+      if (st.holes.length) {
+        var on = holesOn().length;
+        note += ' ' + (on === st.holes.length ? (on === 1 ? '1 hole' : on + ' holes') : on + ' of ' + st.holes.length + ' holes') + ' marked in blue for the 3D model. Tap one to leave it out or take it in again.';
+      }
     }
     if (s === 'size') hint = 'Drag the two markers onto a length you know, then type that length. It sets the size in both directions, so the photo should be taken straight on.';
     if (s === 'build') {
       var m = metres(), S = P.sample(m, 64), x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
       S.forEach(function (p) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; });
-      hint = 'The outline is ' + fmt(x1 - x0) + ' m wide and ' + fmt(y1 - y0) + ' m high.';
+      hint = 'The outline is ' + fmt(x1 - x0) + ' m wide and ' + fmt(y1 - y0) + ' m high' + (F.lean(st.o) ? ', leaning as it does in the photo.' : '.');
       var ring = m.pts.length === 2 && Math.abs(Math.abs(m.sweep[0]) - PI) < 1e-6 && Math.abs(m.sweep[0] - m.sweep[1]) < 1e-6;
-      note = st.msg3 || 'In the 2D sketch it becomes ' + (ring ? 'one ring' : 'a frame of ' + m.pts.length + ' members') + ' along its edge, ready for supports and loads. It is not a filled plate.';
+      note = st.msg3 || 'The 3D model gets a depth that you type' + (holesOn().length ? ', and its ' + (holesOn().length === 1 ? 'hole' : holesOn().length + ' holes') : '') + '. In the 2D sketch the outline becomes ' + (ring ? 'one ring' : 'a frame of ' + m.pts.length + ' members') + ' along its edge, ready for supports and loads. It is not a filled plate.';
     }
+    if (s === 'model') { var said = M.note(); hint = M.hint(); note = said[0]; }
     if (st.msg) note = st.msg;
     $('phHint').textContent = hint;
-    $('phNote').textContent = note; $('phNote').hidden = !note; $('phNote').classList.toggle('warn', !!st.msg || !!st.msg3);
+    $('phNote').textContent = note; $('phNote').hidden = !note; $('phNote').classList.toggle('warn', !!st.msg || !!st.msg3 || (s === 'model' && said[1]));
     $('phTools').hidden = s !== 'correct';
     $('phSize').hidden = s !== 'size';
     $('phBuild').hidden = s !== 'build';
-    $('phBack').hidden = s === 'busy' || s === 'pick';
+    $('phModel').hidden = s !== 'model'; if (s === 'model') M.sync();
+    $('phBack').hidden = s === 'busy' || s === 'pick' || (s === 'model' && !st.o);
     $('phOther').hidden = !(s === 'pick' || s === 'correct');
-    $('phNext').hidden = !(s === 'correct' || s === 'size');
+    $('phNext').hidden = !(s === 'correct' || s === 'size' || s === 'model'); $('phNext').textContent = s === 'model' ? 'Done' : 'Next';
     if (s === 'correct') {
       $('phUndo').disabled = !st.hist.length;
       $('phDrop').disabled = !(st.sel >= 0 && o.pts.length > 3);
       $('phColor').hidden = !st.tap;
       var gr = st.obj.grown;
       $('phAdd').textContent = st.adding ? 'Stop adding' : 'Add a part';
+      $('phHole').textContent = st.holing ? 'Stop holes' : 'Add a hole';
       $('phWider').hidden = !(gr && gr.k < gr.n - 1);
       $('phLess').hidden = !(gr && gr.k > 0);
     }
@@ -148,11 +174,8 @@
     g.fillStyle = '#14171c'; g.fillRect(view.ox, view.oy, st.W * view.k, st.H * view.k);
     if (st.pic) { try { g.drawImage(st.pic, view.ox, view.oy, st.W * view.k, st.H * view.k); } catch (err) { /* the picture stays hidden, the outline still shows */ } }
   }
-  function trace(o) {
-    var S = P.sample(o, 72); g.beginPath();
-    S.forEach(function (p, i) { var s = toScr(p); if (i) g.lineTo(s[0], s[1]); else g.moveTo(s[0], s[1]); });
-    g.closePath();
-  }
+  function lay(o) { P.sample(o, 72).forEach(function (p, i) { var s = toScr(p); if (i) g.lineTo(s[0], s[1]); else g.moveTo(s[0], s[1]); }); g.closePath(); }
+  function trace(o) { g.beginPath(); lay(o); }
   function line2(o, color, w) {
     g.lineJoin = 'round'; trace(o); g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = w + 2.5; g.stroke();
     trace(o); g.strokeStyle = color; g.lineWidth = w; g.stroke();
@@ -170,7 +193,12 @@
     });
     if (!o || s === 'pick' || s === 'busy') return;
     g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(view.ox, view.oy, st.W * view.k, st.H * view.k);
-    trace(o); g.fillStyle = 'rgba(255,45,149,.14)'; g.fill(); line2(o, COLORS[0], s === 'correct' ? 2.5 : 2);
+    trace(o); holesOn().forEach(function (h) { lay(shown(h)); }); g.fillStyle = 'rgba(255,45,149,.14)'; g.fill('evenodd'); line2(o, COLORS[0], s === 'correct' ? 2.5 : 2);
+    st.holes.forEach(function (h) {     // taken in: blue all round; left out: a thin broken line
+      if (h.on) { line2(shown(h), HOLE, 2.5); return; }
+      if (s !== 'correct') return;
+      trace(shown(h)); if (g.setLineDash) g.setLineDash([5, 5]); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 1.5; g.stroke(); if (g.setLineDash) g.setLineDash([]);
+    });
     if (s === 'correct') {
       for (k = 0; k < o.pts.length; k++) dot(midOf(o, k), 4.5, 'rgba(255,255,255,.85)', COLORS[0]);
       for (k = 0; k < o.pts.length; k++) dot(o.pts[k], k === st.sel ? 9 : 7, k === st.sel ? COLORS[0] : '#fff', k === st.sel ? '#fff' : '#111');
@@ -192,6 +220,7 @@
     if (!st || !g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#0b0d10'; g.fillRect(0, 0, cw, ch);
     if (st.step === 'busy') return;
+    if (st.step === 'model') return M.draw(g, cw, ch, dpr);
     scene(false);
     var d = st.drag;
     if (d && d.moved) {       // a closer look at the spot under the finger, which the finger hides
@@ -208,7 +237,7 @@
 
   /* ---------- fingers ---------- */
   function where(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  function keep() { st.hist.push({ s: JSON.stringify({ o: st.o, tol: st.tol }), obj: st.obj }); if (st.hist.length > 40) st.hist.shift(); }
+  function keep() { st.hist.push({ s: JSON.stringify({ o: st.o, tol: st.tol, holes: st.holes, turns: st.turns }), obj: st.obj }); if (st.hist.length > 40) st.hist.shift(); }
   function grab(x, y) {
     var o = st.o, best = null, k, s, d;
     if (st.step === 'correct') {
@@ -232,13 +261,21 @@
     var best = null; st.o.pts.forEach(function (q) { var d = dist(p, q) * view.k; if (d < 16 && (!best || d < best.d)) best = { d: d, q: q }; });
     return best ? best.q.slice() : p;
   }
+  /* a model that is being turned is drawn once for each picture the screen shows */
+  function soon() { if (st && !st.due) { var job = st; st.due = true; window.requestAnimationFrame(function () { job.due = false; if (st === job) draw(); }); } }
   function down(e) {
     if (!st || st.step === 'busy' || st.drag) return;
     var p = where(e); e.preventDefault();
-    st.drag = { x: p[0], y: p[1], x0: p[0], y0: p[1], moved: false, h: st.step === 'correct' && st.adding ? null : grab(p[0], p[1]), id: e.pointerId };
+    if (st.step === 'model') {
+      M.down(e.pointerId, p[0], p[1], M.refused());
+      try { if (cv.setPointerCapture && e.pointerId !== undefined) cv.setPointerCapture(e.pointerId); } catch (err) { /* as below */ }
+      return;
+    }
+    st.drag = { x: p[0], y: p[1], x0: p[0], y0: p[1], moved: false, h: st.step === 'correct' && (st.adding || st.holing) ? null : grab(p[0], p[1]), id: e.pointerId };
     try { if (cv.setPointerCapture && e.pointerId !== undefined) cv.setPointerCapture(e.pointerId); } catch (err) { /* not every browser holds a finger for a canvas */ }
   }
   function move(e) {
+    if (st && st.step === 'model') { var at = where(e); if (M.move(e.pointerId, at[0], at[1])) { e.preventDefault(); soon(); } return; }
     var d = st && st.drag; if (!d || (e.pointerId !== undefined && d.id !== undefined && e.pointerId !== d.id)) return;
     var p = where(e), h = d.h; e.preventDefault();
     d.x = p[0]; d.y = p[1];
@@ -249,11 +286,17 @@
     draw();
   }
   function up(e) {
+    if (st && st.step === 'model') { if (M.up(e.pointerId)) redo(); return; }
     var d = st && st.drag; if (!d || (e.pointerId !== undefined && d.id !== undefined && e.pointerId !== d.id)) return;
     st.drag = null; var h = d.h, o = st.o;
     if (!d.moved) {
       if (st.step === 'pick') return tapPick(d.x0, d.y0);
       if (st.step === 'correct' && st.adding) return addPart(d.x0, d.y0);
+      if (st.step === 'correct') {
+        var hi = holeAt(toPic(d.x0, d.y0));
+        if (hi >= 0 && !(h && h.d < 13)) { keep(); st.holes[hi].on = !st.holes[hi].on; st.sel = -1; st.msg = ''; return fresh(); }
+        if (st.holing) return addHole(d.x0, d.y0);
+      }
       if (st.step === 'correct' && h && h.kind === 'pt') st.sel = st.sel === h.k ? -1 : h.k;
       else if (st.step === 'correct' && h && h.kind === 'mid') {       // a tap on the small dot of a side puts a corner there
         keep(); var m = midOf(o, h.k), sw = o.sweep[h.k];
@@ -280,6 +323,58 @@
     st.adding = true; st.msg = msg; fresh();
   }
 
+  /* how far a point lies from a closed run of points */
+  function away(S, p) {
+    return S.reduce(function (d, a, i) { var b = S[(i + 1) % S.length], x = b[0] - a[0], y = b[1] - a[1], l = x * x + y * y, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * x + (p[1] - a[1]) * y) / l)) : 0; return Math.min(d, hyp(p[0] - a[0] - t * x, p[1] - a[1] - t * y)); }, Infinity);
+  }
+  /* A hole at a tapped spot: the find there, or where the photo shows no edge a round hole that gets its size in the 3D model. */
+  function addHole(x, y) {
+    var q = toPic(x, y), S = P.sample(st.o, 72), o, msg = 'Hole added. Tap another one, or go on with Stop holes.';
+    if (!F.inside(S, q[0], q[1])) { st.msg = 'That spot lies outside the outline. Tap a hole inside it.'; return fresh(); }
+    var raw = onPhoto(st.o), c = onPhoto({ pts: [q], sweep: [0] }).pts[0]; o = P.hole(st.scan, raw, c[0], c[1]);
+    if (o && st.holes.some(function (h) { var m = F.middle(o), n = F.middle(h.o); return F.inside(P.sample(h.o, 48), m[0], m[1]) || F.inside(P.sample(o, 48), n[0], n[1]); })) { st.msg = 'That hole is marked already. Tap it itself to leave it out or take it in.'; return fresh(); }
+    if (!o) {
+      var b = F.box(raw), r = 0.06 * Math.min(b.w, b.h);
+      [raw].concat(st.holes.map(function (h) { return h.o; })).forEach(function (q) { r = Math.min(r, 0.7 * away(P.sample(q, 48), c)); });
+      o = r > 1 ? { pts: [[c[0] - r, c[1]], [c[0] + r, c[1]]], sweep: [PI, PI] } : null;
+      msg = 'No edge was found there, so a round hole was put in. Its size and place can be typed in the 3D model.';
+    }
+    if (o === null) { st.msg = 'That spot is too close to the edge or to another hole.'; return fresh(); }
+    keep(); st.holes.push({ o: copy(o), on: true, own: true }); st.msg = msg; fresh();
+  }
+  /* The solid of the outline and the holes taken in. A photo is seldom held quite level: the whole is turned until most of its straight sides
+     are level and plumb, so that its width and height are the ones of the object. A hole that does not fit inside is left out, and said. */
+  function solid() {
+    var by = -F.lean(st.o), about = F.middle(st.o), k = scale(), o = level(st.o), p = F.fromPhoto(o, [], k), why = F.check(p), out = 0, use = [];
+    function level(q) { return by ? P.turn(q, by, about) : q; }
+    if (why) return { why: why + ' Go Back to Check the outline and correct it there.' };
+    var all = holesOn().map(function (h) { return level(shown(h)); }), whole = F.fromPhoto(o, all, k);
+    if (!F.check(whole)) p = whole;
+    else all.forEach(function (a) { var q = F.fromPhoto(o, use.concat([a]), k); if (F.check(q)) out++; else { use.push(a); p = q; } });
+    return { part: p, out: out, by: by, box: F.box(o), turns: by ? st.turns.concat([{ by: by, about: about }]) : st.turns.slice() };
+  }
+  function toModel() {
+    var q = solid(), key; if (q.why) { st.msg3 = q.why; return; }
+    key = JSON.stringify([q.part, $('phUnit').value]);
+    if (st.made && st.made.key === key) M.resume(st.made.m);        // back from the outline with nothing changed there: the typed sizes are still good
+    else {
+      var was = st.made && st.made.m, deg = Math.abs(q.by) * 180 / PI, said = deg >= 0.5 ? 'Turned by ' + deg.toFixed(0) + (deg.toFixed(0) === '1' ? ' degree' : ' degrees') + ' to stand level. ' : '', lost = was && M.shape(was.p) !== was.from;
+      if (was) q.part.depth = was.p.depth;            // the depth does not hang on the outline
+      try { M.start(q.part, { said: said, unit: $('phUnit').value, fresh: redo, pic: st.pic ? { img: st.pic, W: st.W, H: st.H, box: q.box, turns: q.turns } : null }); } catch (e) { M.stop(); st.msg3 = 'This outline cannot be made into a solid. Go Back to Check the outline and try Simpler.'; return; }
+      st.made = { key: key, m: M.state() };
+    }
+    go('model');
+    if (lost) { st.msg = 'The outline or its scale changed, so the sizes typed before are gone. The depth is still there.'; fresh(); }
+    if (q.out) { st.msg = q.out === 1 ? 'One hole runs over the edge or into another hole, so it is left out.' : q.out + ' holes run over the edge or into another hole, so they are left out.'; fresh(); }
+  }
+  /* the model kept from last time, without a photo */
+  function again() {
+    var d = M.saved(); if (!d) { kept(); return; }
+    st = { step: 'model', o: null, hist: [], drag: null, msg: '' }; $('photo').hidden = false; cv = $('phCv'); g = cv.getContext('2d');
+    M.start(d.part, { unit: d.unit, fresh: redo }); go('model');
+  }
+  function kept() { $('bModel3').hidden = !M.saved(); }
+
   /* ---------- buttons ---------- */
   function refit(f) {
     var C = st.obj.contour, fine = st.scan.work ? st.scan.work.p.f : 1, B = st.obj.box, diag = hyp(B[2] - B[0], B[3] - B[1]), was = st.o.pts.length, t = st.tol, o = null;
@@ -288,23 +383,24 @@
       if (o.pts.length !== was) break;
     }
     if (st.hist.length) st.msg = 'Fitted again from the photo. Undo brings your own changes back.';
-    keep(); st.tol = t; st.o = o; st.sel = -1;
+    keep(); st.tol = t; st.o = o; st.turns = []; st.sel = -1;
   }
   var ACT = {
     phCancel: function () { close(); },
     phUndo: function () {
       var h = st.hist.pop(); if (!h) return;
-      var was = JSON.parse(h.s); st.o = was.o; st.tol = was.tol; st.sel = -1;
-      if (h.obj !== st.obj) { drop(st.obj); st.obj = h.obj; st.A = st.B = null; st.marked = false; if (st.scan.objects.indexOf(h.obj) < 0) st.scan.objects.push(h.obj); }
+      var was = JSON.parse(h.s); st.o = was.o; st.tol = was.tol; st.holes = was.holes; st.turns = was.turns; st.sel = -1;
+      if (h.obj !== st.obj) { drop(st.obj); st.obj = h.obj; st.A = st.B = null; st.marked = false; $('phLen').value = ''; if (st.scan.objects.indexOf(h.obj) < 0) st.scan.objects.push(h.obj); }
     },
     phSimpler: function () { refit(1.6); },
     phMore: function () { refit(1 / 1.6); },
-    phSquare: function () { keep(); st.o = P.square(st.o); },
+    phSquare: function () { keep(); st.o = P.square(st.o); if (st.o.turn && st.o.turn.by) st.turns.push(st.o.turn); },
     phDrop: function () {
       var o = st.o, k = st.sel, n = o.pts.length; if (k < 0 || n <= 3) return;
       keep(); o.pts.splice(k, 1); o.sweep.splice(k, 1); o.sweep[(k - 1 + n - 1) % (n - 1)] = 0; st.sel = -1;
     },
-    phAdd: function () { st.adding = !st.adding; st.sel = -1; },
+    phAdd: function () { st.adding = !st.adding; st.holing = false; st.sel = -1; },
+    phHole: function () { st.holing = !st.holing; st.adding = false; st.sel = -1; },
     phWider: function () { var ob = P.wider(st.scan, st.obj, 1); if (ob) choose(ob, null, true); else st.msg = 'There is no wider find at this spot.'; },
     phLess: function () { var ob = P.wider(st.scan, st.obj, -1); if (ob) choose(ob, null, true); else st.msg = 'There is no narrower find at this spot.'; },
     phColor: function () {
@@ -314,6 +410,7 @@
     },
     phBack: function () {
       st.msg = '';
+      if (st.step === 'model') return go('build');
       if (st.step === 'build') return go('size');
       if (st.step === 'size') return go('correct');
       if (st.obj && st.obj.picked) { drop(st.obj); st.hist.forEach(function (h) { if (h.obj.picked) drop(h.obj); }); }   // a find from a tap is given up, so a new tap searches afresh
@@ -321,6 +418,11 @@
     },
     phNext: function () {
       if (st.step === 'correct') { st.sel = -1; markers(); return go('size'); }
+      if (st.step === 'model') {
+        if (!M.state().p.depth) { M.state().sel = 'all'; st.msg = 'Type the depth first: measure it on the object.'; fresh(); $('pmD').focus(); return; }
+        if (!M.save()) { st.msg = 'This browser did not let the app keep the model. It stays open here; Cancel closes it.'; return; }
+        close(); kept(); say('The 3D model is kept on this device. My 3D model opens it again.', ''); return;
+      }
       if (!(scale() > 0)) { st.msg = dist(st.A, st.B) > 2 ? 'Type the length between the two markers first.' : 'Move the two markers apart first.'; return; }
       st.msg = ''; return go('build');
     },
@@ -328,16 +430,18 @@
       var x = window.FEMSketch && window.FEMSketch.x, m = metres();
       close(); if (x && x.addOutline) x.addOutline(m);
     },
-    ph3d: function () { st.msg3 = 'A 3D solid from a photo is not built yet. It needs one more size from you, a depth or a turn round an axis, and a solid mesh of this outline. For now, choose the 2D sketch.'; }
+    ph3d: toModel
   };
   function bind() {
-    cv = $('phCv'); if (!cv || !P) return;
+    cv = $('phCv'); if (!cv || !P || !F || !M) return;
     g = cv.getContext('2d');
     $('phFile').addEventListener('change', onFile);
-    Object.keys(ACT).forEach(function (id) { $(id).addEventListener('click', function () { if (!st || st.drag) return; st.msg = ''; ACT[id](); if (st) fresh(); }); });
+    Object.keys(ACT).forEach(function (id) { $(id).addEventListener('click', function () { if (!st || st.drag) return; st.msg = ''; if (st.step === 'model' && M.refused() && id === 'phNext') return fresh(); ACT[id](); if (st) fresh(); }); });
     ['phLen', 'phUnit'].forEach(function (id) { $(id).addEventListener('input', function () { if (st) { st.msg = ''; fresh(); } }); $(id).addEventListener('change', function () { if (st) draw(); }); });
     cv.addEventListener('pointerdown', down); cv.addEventListener('pointermove', move); cv.addEventListener('pointerup', up);
-    cv.addEventListener('pointercancel', function () { if (st) { st.drag = null; draw(); } });
+    cv.addEventListener('pointercancel', function () { if (st) { st.drag = null; if (st.step === 'model') M.cancel(); draw(); } });
+    cv.addEventListener('wheel', function (e) { if (!st || st.step !== 'model') return; var p = where(e); e.preventDefault(); M.wheel(p[0], p[1], Math.exp(-e.deltaY * 0.0015)); soon(); }, { passive: false });
+    $('bModel3').addEventListener('click', again); kept();
     window.addEventListener('resize', resize);
     if (window.ResizeObserver) new window.ResizeObserver(function () { if (st) resize(); }).observe($('phStage'));
     var x = window.FEMSketch && window.FEMSketch.x;

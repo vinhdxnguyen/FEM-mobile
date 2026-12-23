@@ -42,6 +42,7 @@
       <button id="tSnap" class="chip">Grid snap</button>
       <button id="bParams" class="chip">Parameters</button>
       <label id="bPhoto" class="chip" for="phFile">Add photo</label><input id="phFile" class="phfile" type="file" accept="image/*">
+      <button id="bModel3" class="chip" hidden>My 3D model</button>
     </div>
     <div id="oSelect" class="orow" hidden>
       <div class="seg" role="group" aria-label="What to select"><button data-sel="point">Point</button><button data-sel="member">Member</button><button data-sel="span">Span</button></div>
@@ -117,7 +118,8 @@
   <h3>How to use</h3>
   <ol>
     <li><b>Draw</b> lines and circles with a finger. The app offers to straighten each one.</li>
-    <li><b>Add photo</b> (optional): take or choose a picture of a flat object, taken straight on. Pick the object, check its outline, give one length you know, and its outline joins the sketch as members. On a cluttered background, tap an evenly coloured part of the object and use <b>Add a part</b> for the rest; the parts are joined into one outline. The picture stays on this device.</li>
+    <li><b>Add photo</b> (optional): take or choose a picture of an object, taken straight on. Pick the object, check its outline and its holes, and give one length you know. Then choose <b>3D model</b> or <b>2D sketch</b>. On a cluttered background, tap an evenly coloured part of the object and use <b>Add a part</b> for the rest; the parts are joined into one outline. The picture stays on this device.</li>
+    <li><b>3D model</b>: type the depth, which a photo cannot show, then turn the model with a finger. Every size can be changed: type the width, height or depth, or tap a side or a hole for its own sizes. The straight parts take up a change, and round corners and holes keep their size, unless Keep proportions is on. The model is solid all through. Done keeps it on this device, and <b>My 3D model</b> opens it again. The app cannot solve it yet. In the <b>2D sketch</b> the outline joins as members, without its holes.</li>
     <li><b>Select</b> (optional): pick Point, Member or Span, then tap them one by one or drag a box round them. A box takes only what lies fully inside it, and a second tap drops one again.</li>
     <li><b>Support</b>: pick a type, then tap a point on the structure, or press Put on to place it on every selected point.</li>
     <li><b>Load</b>: tap a point for a point load, or a member for a surface load along it. With a selection, set the value and direction and press Put on. <b>Temperature</b> warms or cools a member by the degrees you type (minus to cool), or all of them with All members.</li>
@@ -219,6 +221,7 @@
       <button id="phAdd" class="chip">Add a part</button>
       <button id="phWider" class="chip" hidden>Take more</button>
       <button id="phLess" class="chip" hidden>Take less</button>
+      <button id="phHole" class="chip">Add a hole</button>
     </div>
     <div id="phSize" class="orow" hidden>
       <label for="phLen">Length between the markers</label>
@@ -226,8 +229,32 @@
       <select id="phUnit" aria-label="Unit"><option value="mm">mm</option><option value="cm">cm</option><option value="m" selected>m</option></select>
     </div>
     <div id="phBuild" class="orow" hidden>
-      <button id="ph2d" class="btn primary">2D sketch</button>
-      <button id="ph3d" class="btn">3D solid (not yet)</button>
+      <button id="ph3d" class="btn primary">3D model</button>
+      <button id="ph2d" class="btn">2D sketch</button>
+    </div>
+    <div id="phModel" hidden>
+      <div class="orow">
+        <div class="stepper"><button id="pmPrev" aria-label="Previous side or hole">&#8249;</button><span id="pmName" class="wide"></span><button id="pmNext" aria-label="Next side or hole">&#8250;</button></div>
+        <button id="pmUndo" class="chip">Undo</button>
+      </div>
+      <div id="pmAll" class="pmrow">
+        <label><span>Width</span><input id="pmW" type="number" inputmode="decimal" step="any" min="0"></label>
+        <label><span>Height</span><input id="pmH" type="number" inputmode="decimal" step="any" min="0"></label>
+        <label><span>Depth</span><input id="pmD" type="number" inputmode="decimal" step="any" min="0" placeholder="type it"></label>
+        <label><span>Unit</span><select id="pmUnit"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option></select></label>
+      </div>
+      <div id="pmOne" class="pmrow" hidden>
+        <label id="pmB0" hidden><span></span><input id="pm0" type="number" inputmode="decimal" step="any" min="0"></label>
+        <label id="pmB1" hidden><span></span><input id="pm1" type="number" inputmode="decimal" step="any" min="0"></label>
+        <label id="pmB2" hidden><span></span><input id="pm2" type="number" inputmode="decimal" step="any" min="0"></label>
+        <label id="pmB3" hidden><span></span><input id="pm3" type="number" inputmode="decimal" step="any" min="0"></label>
+      </div>
+      <div class="orow">
+        <button id="pmKeep" class="chip" aria-pressed="false">Keep proportions</button>
+        <button id="pmFront" class="chip" aria-pressed="false">Front view</button>
+        <button id="pmPhoto" class="chip" aria-pressed="false">Photo</button>
+      </div>
+      <p id="pmStage">Next stage: meshing and solving this model. It is not in the app yet. Done keeps the model on this device.</p>
     </div>
     <div id="phNav" class="orow">
       <button id="phBack" class="btn ghost" hidden>Back</button>

@@ -3,8 +3,10 @@
    Picture coordinates: x to the right, y down, in pixels of the picture that was given, (0, 0) at its top left corner.
 
    scan(img)            img = { data: RGBA bytes, width, height }. Returns { version, unit: 'px', width, height, objects }.
-                        Each object: { id, area, box, cut, holes, tol, contour, outline, err }.
+                        Each object: { id, area, box, cut, holes, rings, tol, contour, outline, err }. holes is how many were seen, rings
+                        the outline of each.
    at(scan, x, y)       the object under a point; where none was found there, the object is searched from that point's colour.
+   hole(scan, o, x, y)  the outline of what lies round a point inside the outline o: a hole that a busy picture did not show by itself.
    part(scan, x, y)     always that search from the point's colour: one of two objects that touch and differ in colour.
    fit(contour, tol)    lines and arcs through a traced contour: { pts, sweep }. Side k runs from pts[k] to pts[k + 1] (the last one
                         back to pts[0]). sweep[k] is 0 for a straight side, else the angle in radians that the arc turns through,
@@ -255,8 +257,8 @@ var FEMPhoto = (function () {
     }
     var holeM = new Uint8Array(w * h), filled = 0;
     for (i = 0; i < w * h; i++) if (!M[i] && !out[i]) { holeM[i] = 1; filled++; }
-    var holes = 0;
-    if (filled) pieces(holeM, w, h).forEach(function (hp) { if (hp.area >= Math.max(12, 0.004 * pc.area)) holes++; });
+    var holes = [];
+    if (filled) holes = pieces(holeM, w, h).filter(function (hp) { return hp.area >= Math.max(12, 0.004 * pc.area); });
     for (i = 0; i < w * h; i++) if (holeM[i]) M[i] = 1;
     return { M: M, w: w, h: h, holes: holes, area: pc.area + filled };
   }
@@ -494,8 +496,9 @@ var FEMPhoto = (function () {
       var b = P[(k + 1) % n], L = hyp(b[0] - P[k][0], b[1] - P[k][1]), a4 = 4 * Math.atan2(b[1] - P[k][1], b[0] - P[k][0]);
       sx += L * Math.cos(a4); sy += L * Math.sin(a4);
     }
-    var rot = Math.atan2(sy, sx) / 4;   // the way most straight sides lean from level or plumb, between -45 and 45 degrees
+    var rot = Math.atan2(sy, sx) / 4, by = 0;   // the way most straight sides lean from level or plumb, between -45 and 45 degrees
     if (Math.abs(rot) <= 0.26 && (sx || sy)) {
+      by = -rot;
       var c = Math.cos(-rot), s = Math.sin(-rot);
       P = P.map(function (p) { var x = p[0] - cx, y = p[1] - cy; return [cx + c * x - s * y, cy + s * x + c * y]; });
     }
@@ -505,19 +508,48 @@ var FEMPhoto = (function () {
       if (Math.abs(dy) <= 0.105 * Math.abs(dx)) { var my = (A[1] + B[1]) / 2; A[1] = my; B[1] = my; }
       else if (Math.abs(dx) <= 0.105 * Math.abs(dy)) { var mx = (A[0] + B[0]) / 2; A[0] = mx; B[0] = mx; }
     }
-    return { pts: P, sweep: o.sweep.slice() };
+    var out = { pts: P, sweep: o.sweep.slice() };
+    Object.defineProperty(out, 'turn', { value: { by: by, about: [cx, cy] }, enumerable: false });   // how it was turned, so that what lies in it can be turned along
+    return out;
   }
+  /* an outline turned by an angle about a point */
+  function turn(o, by, c) { var a = Math.cos(by), b = Math.sin(by); return { pts: o.pts.map(function (p) { var x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + a * x - b * y, c[1] + b * x + a * y]; }), sweep: o.sweep.slice() }; }
   function toMetres(o, k) {
     var B = boxOf(sample(o, 64));
     return { version: VERSION, unit: 'm', pts: o.pts.map(function (p) { return [(p[0] - B[0]) * k, (B[3] - p[1]) * k]; }), sweep: o.sweep.map(function (s) { return -s; }) };
   }
 
   /* ---------- the whole search ---------- */
+  /* The rim of a hole, set anew. What shows through a hole mostly lies in the shadow of the object, so half the way from the background to the
+     object is not the middle of that edge. Here it is half the way from the colour in the hole to the colour of the object round it.
+     hp: the hole as a piece on the grid s of the object pc; returned as such a piece again. */
+  function rim(p, pc, s, hp) {
+    var w = s.w, h = s.h, H = new Uint8Array(w * h), i, c; for (i = 0; i < hp.area; i++) H[hp.px[i]] = 1;
+    function wide(M, n) { for (var k = 0; k < n; k++) M = swell(M, w, h, 1); return M; }
+    function colour(on) {   // the middle value of each colour
+      var V = [[], [], []]; for (i = 0; i < w * h; i++) if (on(i)) { var q = at(i); if (q >= 0) for (c = 0; c < 3; c++) V[c].push(p.ch[c][q]); }
+      return V[0].length < 4 ? null : V.map(function (v) { v.sort(function (a, b) { return a - b; }); return v[v.length >> 1]; });
+    }
+    function at(i) { var x = i % w + pc.x0 - 1, y = Math.floor(i / w) + pc.y0 - 1; return x < 0 || y < 0 || x >= p.w || y >= p.h ? -1 : y * p.w + x; }
+    var In = swell(swell(H, w, h, 0), w, h, 0), near = wide(H, 2), W3 = wide(near, 1), W5 = wide(W3, 2), a = colour(function (i) { return In[i]; }), b = colour(function (i) { return W5[i] && !W3[i] && s.M[i]; });
+    if (!a || !b) return hp;
+    var d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], L = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]; if (L < 400) return hp;   // too much alike to tell the two apart
+    for (i = 0; i < w * h; i++) if (near[i]) { var q = at(i); if (q >= 0) H[i] = (p.ch[0][q] - a[0]) * d[0] + (p.ch[1][q] - a[1]) * d[1] + (p.ch[2][q] - a[2]) * d[2] < 0.5 * L ? 1 : 0; }
+    var best = null; pieces(tidy(H, w, h), w, h).forEach(function (q) { if (!best || q.area > best.area) best = q; });
+    return best && best.area > 0.5 * hp.area && best.area < 2.5 * hp.area && best.edges === 0 ? best : hp;
+  }
   function describe(p, pc, id) {
-    var s = solid(p, pc), raw = trace(s); if (raw.length < 8) return null;
+    var s = solid(p, pc), raw = trace(s), rings = []; if (raw.length < 8) return null;
     var f = p.f, C = smooth(raw).map(function (q) { return [(q[0] + pc.x0 - 1) * f, (q[1] + pc.y0 - 1) * f]; });
     var B = boxOf(C), tol = Math.max(1.6 * f, 0.012 * hyp(B[2] - B[0], B[3] - B[1])), o = fit(C, tol, f);
-    var d = { id: id, area: s.area * f * f, box: B, cut: pc.edges > 0, holes: s.holes, tol: tol, contour: C, outline: o, err: misfit(C, o).rms };
+    var d = { id: id, area: s.area * f * f, box: B, cut: pc.edges > 0, holes: s.holes.length, tol: tol, contour: C, outline: o, err: misfit(C, o).rms };
+    /* each hole is traced and fitted in the same way, on the small grid of the piece */
+    s.holes.forEach(function (hp) {
+      hp = rim(p, pc, s, hp); var hr = trace(solid(s, hp)); if (hr.length < 8) return;
+      var hc = smooth(hr).map(function (q) { return [(q[0] + hp.x0 + pc.x0 - 2) * f, (q[1] + hp.y0 + pc.y0 - 2) * f]; }), hb = boxOf(hc);
+      rings.push(fit(hc, Math.max(1.6 * f, 0.012 * hyp(hb[2] - hb[0], hb[3] - hb[1])), f));
+    });
+    Object.defineProperty(d, 'rings', { value: rings, enumerable: false });
     Object.defineProperty(d, 'px', { value: pc.px, enumerable: false });
     return d;
   }
@@ -787,6 +819,15 @@ var FEMPhoto = (function () {
     if (o) sc.objects.push(o);
     return o;
   }
+  /* What lies round a spot inside the outline o, as an outline of its own: a hole in an object that was found whole. Null where no closed edge
+     or even colour stands round the spot, or where it runs out of the outline or takes up most of it. The list of objects stays as it was. */
+  function hole(sc, o, x, y) {
+    var S = sample(o, 96), B = boxOf(S), n = sc.objects.length, ob = inside(S, x, y) ? grow(sc, x, y) : null;
+    if (sc.objects.length > n) sc.objects.splice(n);
+    function fits(q) { return q.area <= 0.4 * (B[2] - B[0]) * (B[3] - B[1]) && q.contour.every(function (c) { return inside(S, c[0], c[1]); }); }
+    while (ob && !fits(ob)) ob = ob.grown && ob.grown.k > 0 ? grown(sc, ob.grown, ob.grown.k - 1) : null;   // the first find may be the whole object: on to the narrower ones
+    return ob ? ob.outline : null;
+  }
   /* The next wider find at the spot (dir > 0) or the next narrower one (dir < 0): for a find that stopped short or ran too far.
      Returns the new object, which takes the place of the old one in the list, or null where there is none. */
   function wider(sc, o, dir) {
@@ -895,6 +936,6 @@ var FEMPhoto = (function () {
     return o;
   }
 
-  return { VERSION: VERSION, scan: scan, at: at, part: part, grow: grow, wider: wider, join: join, fit: fit, square: square, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
+  return { VERSION: VERSION, scan: scan, at: at, part: part, grow: grow, wider: wider, join: join, hole: hole, fit: fit, square: square, turn: turn, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMPhoto;

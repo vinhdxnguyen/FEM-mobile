@@ -46,7 +46,7 @@ async function until(f, ms) { const t0 = Date.now(); while (Date.now() - t0 < (m
 
   /* ---------- the app as published: that core is a file beside the page, which only an older browser asks for ---------- */
   const html = fs.readFileSync(path.join(PWA, 'index.html'), 'utf8'), file = fs.readFileSync(path.join(PWA, 'femcore-basic.js'), 'utf8');
-  ok(html.indexOf('id="femCoreBasic"') < 0 && html.length < 1400000, 'the published page does not carry the second core', html.length);
+  ok(html.indexOf('id="femCoreBasic"') < 0 && html.length < 1500000, 'the published page does not carry the second core', html.length);
   const pick = fs.readFileSync(path.join(__dirname, '..', 'src', 'femcore-pick.js'), 'utf8');
   const wrote = (simd) => { const w = [], ctx = { WebAssembly: { validate: () => simd }, Uint8Array, document: { getElementById: () => null, write: (s) => w.push(s) } }; ctx.window = ctx; vm.runInNewContext(pick, ctx); return w.join(); };
   ok(wrote(true) === '' && wrote(false) === '<script src="femcore-basic.js"></script>', 'the published page loads it only where it is needed', wrote(false));

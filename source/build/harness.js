@@ -19,6 +19,18 @@ function open(opts) {
   vc.on('jsdomError', (e) => errors.push('jsdomError: ' + (e && e.stack || e)));
   vc.on('error', (e) => errors.push('console.error: ' + e));
   let surface = null;
+  // opts.each: every canvas of the page has a surface of its own, and one can be drawn on another. Without it all share one, which is enough for a page that shows one canvas at a time.
+  const own = new Map();
+  function surfaceOf(el) {
+    let c = own.get(el);
+    if (!c) {
+      c = createCanvas(el.width || 300, el.height || 150); own.set(el, c);
+      Object.defineProperty(el, 'width', { get: () => c.width, set: (v) => { c.width = v; }, configurable: true });
+      Object.defineProperty(el, 'height', { get: () => c.height, set: (v) => { c.height = v; }, configurable: true });
+      const g = c.getContext('2d'), put = g.drawImage; g.drawImage = function (im) { return put.apply(g, [own.get(im) || im].concat(Array.prototype.slice.call(arguments, 1))); };
+    }
+    return c;
+  }
   const dom = new JSDOM(html, {
     runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://app.test/', virtualConsole: vc,
     beforeParse(window) {
@@ -31,6 +43,7 @@ function open(opts) {
         return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 };
       };
       window.HTMLCanvasElement.prototype.getContext = function () {
+        if (opts.each) return logText(surfaceOf(this).getContext('2d'));
         if (!surface) {
           surface = createCanvas(300, 150);
           const el = this;
@@ -73,7 +86,8 @@ function open(opts) {
     text(id) { return doc.getElementById(id).textContent; },
     hidden(id) { return doc.getElementById(id).hidden; },
     buttons(scope) { return Array.from(doc.querySelectorAll(scope + ' button')).filter((b) => !b.hidden).map((b) => b.textContent.trim()); },
-    png(file) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, surface.toBuffer('image/png')); },
+    canvas(id) { return opts.each ? surfaceOf(doc.getElementById(id)) : surface; },
+    png(file, id) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, t.canvas(id || 'cv').toBuffer('image/png')); },
     wait(ms) { return new Promise((r) => setTimeout(r, ms)); },
     close() { win.close(); }
   };

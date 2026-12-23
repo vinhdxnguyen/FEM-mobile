@@ -60,7 +60,8 @@ function grainAt(x, y) { return 0.55 * Math.sin(y * 0.33 + 3 * Math.sin(x * 0.01
 
 function fillPath(g, P, hole) {
   g.beginPath(); P.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath();
-  if (hole) { for (let i = hole.length - 1; i >= 0; i--) { if (i === hole.length - 1) g.moveTo(hole[i][0], hole[i][1]); else g.lineTo(hole[i][0], hole[i][1]); } g.closePath(); }
+  const all = !hole ? [] : typeof hole[0][0] === 'number' ? [hole] : hole;   // one hole, or a list of them
+  all.forEach((q) => { for (let i = q.length - 1; i >= 0; i--) { if (i === q.length - 1) g.moveTo(q[i][0], q[i][1]); else g.lineTo(q[i][0], q[i][1]); } g.closePath(); });
   g.fill('evenodd');
 }
 function boxBlur(a, w, h, r) {
@@ -80,7 +81,7 @@ function mask(P, hole, dx, dy) {
 }
 
 const truth = {};
-PICS.forEach((pic) => {
+function picture(pic) {
   const R = new Float32Array(W * H), G = new Float32Array(W * H), B = new Float32Array(W * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const q = y * W + x, on = pic.stripes && Math.floor((x + 0.6 * y) / 22) % 2 === 0;
@@ -109,7 +110,9 @@ PICS.forEach((pic) => {
   g.putImageData(id, 0, 0);
   fs.writeFileSync(path.join(out, pic.name + '.jpg'), c.toBuffer('image/jpeg', 84));
   truth[pic.name] = { width: W, height: H, expect: pic.expect, objects: pic.objs.map((o) => o.P.map((p) => [+p[0].toFixed(2), +p[1].toFixed(2)])) };
-});
+  if (pic.expect.rings) truth[pic.name].holes = pic.objs[0].hole.map((q) => q.map((p) => [+p[0].toFixed(2), +p[1].toFixed(2)]));
+}
+PICS.forEach(picture);
 
 // ---- a busy picture: a two-part mug on a wooden table in a room, shaded like a round body, with a pale lid against a pale wall ----
 (function () {
@@ -143,5 +146,9 @@ PICS.forEach((pic) => {
   fs.writeFileSync(path.join(out, 'room.jpg'), c.toBuffer('image/jpeg', 84));
   truth.room = { width: W, height: H, expect: { busy: true }, objects: [body, base, both] };
 })();
+
+// ---- drawn last, so that the pictures above stay as they were: a plate with rounded corners, three round holes and a slot ----
+picture({ name: 'flange', bg: [228, 225, 218], light: 0.15, vig: 0.12, noise: 5, blur: 1, expect: { objects: 1, sides: 8, holes: 4, rings: true },
+  objs: [{ col: [66, 82, 104], P: rot(rounded(140, 120, 360, 240, 40), 3, [320, 240]), hole: [circle(210, 180, 24), circle(210, 300, 24), circle(330, 240, 45), rot(slot(440, 240, 60, 18), 90, [440, 240])].map((q) => rot(q, 3, [320, 240])), shadow: 0.2 }] });
 fs.writeFileSync(path.join(out, 'truth.json'), JSON.stringify(truth));
-console.log('wrote', PICS.length + 1, 'pictures');
+console.log('wrote', PICS.length + 2, 'pictures');

@@ -16,7 +16,7 @@ async function picture(name) {
   return { img: { data: d.data, width: im.width, height: im.height }, pic: c, image: im };
 }
 function start(opts) {
-  const t = open(opts);
+  const t = open(Object.assign({ each: true }, opts));
   const was = t.win.Element.prototype.getBoundingClientRect;
   t.win.Element.prototype.getBoundingClientRect = function () { return this.id === 'phCv' || this.id === 'phStage' ? RECT : was.call(this); };
   const cv = t.doc.getElementById('phCv');
@@ -84,7 +84,7 @@ function off(p, S) {
   ok(near(t.ph().view.k, k0, 1e-12), 'and back');
   ok(/^6 sides, 0 arcs\./.test(t.text('phNote')), 'the note counts sides and arcs', t.text('phNote'));
   ok(t.doc.getElementById('phUndo').disabled && t.doc.getElementById('phDrop').disabled, 'nothing to undo or remove yet');
-  t.png(path.join(__dirname, 'out/photo-correct.png'));
+  t.png(path.join(__dirname, 'out/photo-correct.png'), 'phCv');
   let o0 = JSON.stringify(t.st().o);
   // move a corner, then undo
   let c0 = t.st().o.pts[0].slice();
@@ -154,19 +154,19 @@ function off(p, S) {
   t.click('#phBack'); t.click('#phUndo'); t.click('#phNext');
   ok(near(t.st().A[0], A[0], 1e-9) && near(t.st().B[1], B[1], 1e-9), 'the markers follow the outline until they are placed by hand');
   t.setInput('phLen', '300'); t.doc.getElementById('phUnit').value = 'mm'; t.doc.getElementById('phUnit').dispatchEvent(new t.win.Event('input', { bubbles: true }));
-  t.png(path.join(__dirname, 'out/photo-size.png'));
+  t.png(path.join(__dirname, 'out/photo-size.png'), 'phCv');
   t.click('#phNext');
   ok(t.st().step === 'build' && t.shown('phBuild') && t.hidden('phNext'), 'with a length, the choice of 2D or 3D comes');
   const k = 0.3 / longest, bb = box(P.sample(t.st().o, 64));
-  ok(t.text('phHint') === 'The outline is ' + (bb.w * k).toFixed(3) + ' m wide and ' + (bb.h * k).toFixed(3) + ' m high.', 'the size is told in metres', t.text('phHint'));
+  ok(t.text('phHint') === 'The outline is ' + (bb.w * k).toFixed(3) + ' m wide and ' + (bb.h * k).toFixed(3) + ' m high, leaning as it does in the photo.', 'the size is told in metres', t.text('phHint'));
   ok(/a frame of 6 members/.test(t.text('phNote')) && /not a filled plate/.test(t.text('phNote')), 'it says what the 2D sketch makes of it', t.text('phNote'));
-  t.png(path.join(__dirname, 'out/photo-build.png'));
+  t.png(path.join(__dirname, 'out/photo-build.png'), 'phCv');
   t.click('#ph3d');
-  ok(t.st().step === 'build' && /not built yet/.test(t.text('phNote')), '3D says plainly that it is not built yet', t.text('phNote'));
+  ok(t.st().step === 'model' && t.shown('phModel') && t.text('phTitle') === 'Your 3D model', '3D model opens the model of the outline (test-ui-model.js has the rest)', t.st().step);
+  t.click('#phBack'); ok(t.st().step === 'build' && t.hidden('phModel') && t.shown('phBuild'), 'Back leads to the choice again', t.st().step);
   t.click('#phBack');
   ok(t.st().step === 'size', 'Back goes to the length');
   t.click('#phNext');
-  ok(!/not built yet/.test(t.text('phNote')), 'the 3D note is gone on the way back in');
   const want = P.toMetres(t.st().o, k);
   t.click('#ph2d');
   ok(t.hidden('photo') && t.st() === null, 'the photo screen closes');
@@ -199,7 +199,7 @@ function off(p, S) {
   ok(t.text('phHint') === 'This photo shows 2 objects. Tap the one to use.', 'it says how many it sees', t.text('phHint'));
   ok(t.hidden('phTools') && t.hidden('phNext') && t.hidden('phBack') && t.shown('phOther'), 'nothing to press but the photo, Other photo and Cancel');
   ok(['1', '2'].every((n) => t.texts.slice(-20).indexOf(n) >= 0), 'each object carries its number');
-  t.png(path.join(__dirname, 'out/photo-pick.png'));
+  t.png(path.join(__dirname, 'out/photo-pick.png'), 'phCv');
   t.ptap([8, 8]);
   ok(t.st().step === 'pick' && /Nothing was found at that spot/.test(t.text('phNote')), 'a tap on the background picks nothing', t.text('phNote'));
   const objs = t.st().scan.objects, second = objs[1], cx = (second.box[0] + second.box[2]) / 2, cy = (second.box[1] + second.box[3]) / 2;

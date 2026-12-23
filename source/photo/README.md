@@ -1,4 +1,4 @@
-# Outline from a photo
+# Outline from a photo, and a solid from the outline
 
 `outline.js` finds the objects in a picture and fits each outline with straight sides and arcs. It takes pixels and gives data. It knows nothing of the page or the app, and runs the same in a browser and in Node.
 
@@ -11,7 +11,7 @@ scan.objects[0].outline                               // { pts: [[x, y], ...], s
 
 `pts` are the corners in picture pixels (x to the right, y down). Side `k` runs from `pts[k]` to `pts[k + 1]`, and the last side runs back to `pts[0]`. `sweep[k]` is 0 for a straight side. Any other value is the angle in radians that an arc turns through from the start of the side to its end, positive when the angle about its centre grows. A full circle is two points with two half-turn arcs.
 
-`scan` returns `{ version: 1, unit: 'px', width, height, objects }`. Each object has `id`, `area`, `box` (`[x0, y0, x1, y1]`), `cut` (the edge of the picture cuts it), `holes` (how many holes were seen; they are not in the outline), `tol` (the fitting tolerance in pixels), `contour` (the traced edge) and `outline`. Whole objects come first, then by size, eight at most.
+`scan` returns `{ version: 1, unit: 'px', width, height, objects }`. Each object has `id`, `area`, `box` (`[x0, y0, x1, y1]`), `cut` (the edge of the picture cuts it), `holes` (how many holes were seen; they are not in the outline), `rings` (the outline of each of those holes, in the same form; not listed when the object is printed or saved), `tol` (the fitting tolerance in pixels), `contour` (the traced edge) and `outline`. Whole objects come first, then by size, eight at most.
 
 ## The other calls
 
@@ -21,7 +21,9 @@ scan.objects[0].outline                               // { pts: [[x, y], ...], s
 - `join(scan, a, b)`: two objects as one. They must touch, or face each other, one above the other or side by side, no further apart than a tenth of the picture; that gap is filled straight across and the result has `bridged` set. A part joined later against one side of such a gap widens the fill. The new object takes their place in the list. `null` when they lie further apart.
 - `part(scan, x, y)`: the piece that has the colour under the point. It parts two touching objects of different colours.
 - `fit(contour, tol, fine)`: fits a traced edge again, coarser or finer.
-- `square(outline)`: turns an outline that lies a little askew and sets nearly level or plumb sides exactly so.
+- `hole(scan, outline, x, y)`: the outline of a hole round a touched spot inside an outline, or `null` where the picture shows no closed edge there. It leaves `scan.objects` as it is.
+- `square(outline)`: turns an outline that lies a little askew and sets nearly level or plumb sides exactly so. The result has `turn: { by, about }`, the turn that was made.
+- `turn(outline, by, about)`: an outline turned by an angle about a point.
 - `sample(outline, perTurn)`: the outline as a run of points, for drawing or measuring.
 - `toMetres(outline, metresPerPixel)`: the outline in metres with y up and its lower left corner at the origin: `{ version: 1, unit: 'm', pts, sweep }`, with the sweeps turned to match.
 
@@ -33,9 +35,24 @@ A busy picture has no background to take. There the search starts from a touched
 
 Before that search, another is tried from the other side. The steepness of the picture is spread inward from its frame, cheapest pixels first, so each pixel gets the lowest wall that must be crossed to reach it from outside. Round the touched spot, the piece that is not reached is looked at for rising walls. Where it keeps the same size over a long run, one closed edge stands all the way round it, and what lies inside is taken as the whole object, whatever its colours. A cluttered picture has no such run, and the search from the spot is used.
 
+The rim of a hole is set anew once it is found. What shows through a hole mostly lies in the shadow of the object, so the edge is put half way between the colour in the hole and the colour of the object round it.
+
+## The solid
+
+`solid.js` (`FEMSolid`) gives an outline with its holes a depth. It is as free of the page as `outline.js`. A part is data only: `{ v: 1, kind: 'extrude', unit: 'm', o, holes, depth }`, with `depth` `null` until it is typed.
+
+- `fromPhoto(outline, holes, metresPerPixel)`: the part, with y up and the lower left corner of the outline at the origin.
+- `lean(outline)`: how far an outline leans, taken from the way of most of its straight sides.
+- `sizes(part)`: every size that can be changed, each with a `key`, a `name`, what it belongs to (`of`) and its value.
+- `change(part, key, value, keep)`: `{ part }` with that size changed, or `{ why }` when it cannot be. What lies before the changed length stays, what lies beyond moves along, the straight parts take up the change, and arcs and holes keep their size. With `keep` the whole outline is scaled.
+- `surface(part)`: the closed surface as triangles, `{ X, tri, face, faces }`: three coordinates a point (x to the right, y into the depth, z up), three points a triangle, anticlockwise seen from outside, and for each triangle the face it lies on. A mesh starts from this, and a surface from anywhere else can take its place.
+- `measure(surface)`: `{ volume, area, closed }` of any such surface.
+- `volume(part)`, `area(part)`, `check(part)`, `read(data)`: the exact volume and area, what is wrong with a part (an empty text when it is sound), and a part from what was saved.
+
 ## Tests
 
 The tools come from `source/build` (`npm install` there once).
 
-- `node make-pictures.js` draws the 17 test pictures in `pictures/` and writes `pictures/truth.json` with the true outlines. The pictures are drawn by the script. None is a real photo. `room.jpg` is a busy scene with a shaded mug of three colours, for the search from a touched spot.
-- `node test-outline.js` checks the fit on exact shapes and on every picture: how many objects, how far the outline lies from the true one, sides, arcs, holes, cut flags, picking by a point, the search from a touched spot, joining parts and the change to metres.
+- `node make-pictures.js` draws the 18 test pictures in `pictures/` and writes `pictures/truth.json` with the true outlines. The pictures are drawn by the script. None is a real photo. `room.jpg` is a busy scene with a shaded mug of three colours, for the search from a touched spot, and `flange.jpg` a plate with four holes.
+- `node test-outline.js` checks the fit on exact shapes and on every picture: how many objects, how far the outline lies from the true one, sides, arcs, holes, cut flags, picking by a point, the search from a touched spot, joining parts, the outlines of holes and the change to metres.
+- `node test-solid.js` checks the solid against shapes with a known volume, the rule for a changed size, what is refused, that every surface is closed, and the models of nine pictures against the true drawings.
