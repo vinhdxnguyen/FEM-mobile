@@ -17,7 +17,7 @@ var FEMToMesh = (function () {
      A wall is met well by cells as wide as it is thick. Up to twice as wide they still bend right where the wall lies along the axes, as the depth of a flat part does (`flat`),
      but not where it is curved or slanted, as the side of a cup: there they leave out most of it. Wider ones tear it, and the answer is worth nothing. So a thin model starts
      finer, as far as a phone can take it. weak: even then the cells are too wide. */
-  var WHOLE = 14000, EASY = 8000, MOST = 21000, WIDE = 1.9, NODES = 80000;
+  var WHOLE = 14000, EASY = 8000, MOST = 21000, WIDE = 1.9, NODES = 80000, FULL = 32000, HELD = 110000, LIMIT = 60000;       // FULL and HELD where a whole part would be missing otherwise, LIMIT: the mesher's own
   function cells(s, h) { return Math.max(s.volume / (h * h * h), s.area / (2 * h * h)); }      // about how many
   function size(s, flat) {
     var wide = flat ? WIDE : 1, a = 1e-9, b = 1e9, i, h, own; for (i = 0; i < 90; i++) { h = Math.sqrt(a * b); if (s.volume / (h * h * h) + 2 * s.area / (h * h) > WHOLE) a = h; else b = h; } own = h = b;   // as Normal has it for a shape
@@ -32,13 +32,38 @@ var FEMToMesh = (function () {
     for (i = 0; i < conn.length; i++) { on[conn[i]] = 1; a = top(conn[i - i % 8]); b = top(conn[i]); if (a !== b) up[b] = a; }
     for (i = 0; i < up.length; i++) if (on[i] && up[i] === i) n++; return n;
   }
-  /* The mesh tried out: where more than 3% of the model is left out, or a thin link is lost and it comes apart, the cells are made smaller, as far as a phone can take it.
-     Gives what size() does with lost, apart and shut (narrow gaps are closed), or { why } where there is no mesh. */
+  /* How much of the surface s lies more than two cells of size h away from every node X of its mesh, as a part of its area: a leg, a rod or a foot that is missing. It can be the whole
+     leg of a chair and still be a small part of its volume. */
+  function gone(s, X, h) {
+    var r = 2 * h, q = 4 * h * h, M = new Map(), n = [0, 0, 0], all = 0, out = 0, i, c, k, a, b, o = s.lo;
+    for (c = 0; c < 3; c++) n[c] = Math.floor((s.hi[c] - o[c]) / r) + 5;
+    function at(v, c) { return Math.floor((v - o[c]) / r) + 2; }
+    for (i = 0; i < X.length; i += 3) { k = (at(X[i + 2], 2) * n[1] + at(X[i + 1], 1)) * n[0] + at(X[i], 0); a = M.get(k); if (a) a.push(i); else M.set(k, [i]); }
+    function met(x, y, z) {
+      var u = at(x, 0), v = at(y, 1), w = at(z, 2), d, e, f, g, l, j; for (d = 0; d < 27; d++) {
+        j = (d + 13) % 27; g = M.get(((w + (j / 9 | 0) - 1) * n[1] + v + (j / 3 | 0) % 3 - 1) * n[0] + u + j % 3 - 1); if (!g) continue;      // its own place first
+        for (l = 0; l < g.length; l++) { e = X[g[l]] - x; f = X[g[l] + 1] - y; j = X[g[l] + 2] - z; if (e * e + f * f + j * j <= q) return true; }
+      } return false;
+    }
+    for (i = 0; i < s.t.length; i += 3) {
+      var A = 3 * s.t[i], B = 3 * s.t[i + 1], C = 3 * s.t[i + 2], V = s.v, p = [0, 0, 0], w = [0, 0, 0], N = [0, 0, 0], big = 0, area, m;
+      for (c = 0; c < 3; c++) { p[c] = V[B + c] - V[A + c]; w[c] = V[C + c] - V[A + c]; } for (c = 0; c < 3; c++) N[c] = p[(c + 1) % 3] * w[(c + 2) % 3] - p[(c + 2) % 3] * w[(c + 1) % 3];
+      area = Math.hypot(N[0], N[1], N[2]) / 2; all += area; big = Math.max(Math.hypot(p[0], p[1], p[2]), Math.hypot(w[0], w[1], w[2]), Math.hypot(w[0] - p[0], w[1] - p[1], w[2] - p[2]));
+      m = Math.max(1, Math.ceil(big / r));       // a large triangle is looked at in m x m small ones
+      for (a = 0; a < m; a++) for (b = 0; b < 2 * (m - a) - 1; b++) {
+        var e1 = (a + (b % 2 ? 2 : 1) / 3) / m, e2 = ((b >> 1) + (b % 2 ? 2 : 1) / 3) / m; if (!met(V[A] + e1 * p[0] + e2 * w[0], V[A + 1] + e1 * p[1] + e2 * w[1], V[A + 2] + e1 * p[2] + e2 * w[2])) out += area / (m * m);
+      }
+    }
+    return all ? out / all : 0;
+  }
+  /* The mesh tried out: where more than 3% of the model is left out, a thin part such as a leg is missing, or a thin link is lost and it comes apart, the cells are made smaller, as far as
+     a phone can take it. Gives what size() does with lost, gone, apart, part (one is missing) and shut (narrow gaps are closed), or { why } where there is no mesh. */
   function plan(s, flat, turn) {
     var z = size(s, flat), k, f; for (k = 0; ; k++) {
       f = FSH.fill(z.at, 2000000, turn); if (f.why) return { why: f.why };
-      z.lost = 1 - f.info.volume / s.volume; z.apart = bodies(f.conn) > s.parts; z.shut = f.info.bridged > 0.02 * f.info.cells; z.cells = f.info.cells;
-      if (!(z.lost > 0.03 || z.apart) || k > 4 || cells(s, z.at / 1.2) > MOST || f.X.length / 3 * 1.5 > NODES) return z;
+      z.lost = 1 - f.info.volume / s.volume; z.gone = gone(s, f.X, z.at); z.apart = bodies(f.conn) > s.parts; z.shut = f.info.bridged > 0.02 * f.info.cells; z.cells = f.info.cells;
+      z.part = z.apart || (z.gone > 1e-4 && (!flat || z.lost > 5e-3));       // the sharp tip of a flat part is next to nothing of its volume, and no part of its own
+      if (!(z.lost > 0.03 || z.part) || k > 4 || cells(s, z.at / 1.2) > (z.part ? FULL : MOST) || f.X.length / 3 * 1.5 > (z.part ? HELD : NODES) || z.cells * 1.8 > LIMIT) return z;
       z.h = z.at = z.at / 1.2;
     }
   }
@@ -62,6 +87,7 @@ var FEMToMesh = (function () {
       now = ' in Parameters. It is ' + +(ex.shape.size / MM).toPrecision(2) + ' mm now.';
       if (z.weak) x.toast('This model is very thin for its size, and cells that a phone can take are too wide for it. Do not rely on its results.', 'warn', 12000);
       else if (z.apart) x.toast('A thin link of this model got lost between the cells, and it came apart. Make the link thicker, or type a smaller Cell size' + now, 'warn', 12000);
+      else if (z.part) x.toast('A thin part of this model, such as a leg, is too narrow for the cells and is missing, whole or in part. Make it thicker, or type a smaller Cell size' + now, 'warn', 12000);
       else if (z.lost > 0.03) x.toast(Math.round(100 * z.lost) + ' % of this model is too narrow for the cells and was left out. Type a smaller Cell size' + now, 'warn', 12000);
       else if (z.shut) x.toast('Some gaps in this model are too narrow for the cells and are closed. To open them, type a smaller Cell size' + now, 'warn', 12000);
       else if (ex.note) x.toast(ex.note, 'warn', 12000);
@@ -70,6 +96,6 @@ var FEMToMesh = (function () {
     say('Meshing the model...');
     setTimeout(function () { try { if (!FEMSX.mesher('shape', function (ok) { if (ok) go(); else { busy = false; if (!still || still()) refused('The mesher could not be read. Check the connection and try again.'); } })) go(); } catch (e) { busy = false; refused('This model could not be meshed on this device. ' + (e && e.message || '')); } }, 40);   // the words come first
   }
-  return { stl: stl, size: size, plan: plan, bodies: bodies, open: open };
+  return { stl: stl, size: size, plan: plan, gone: gone, bodies: bodies, open: open };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMToMesh;
