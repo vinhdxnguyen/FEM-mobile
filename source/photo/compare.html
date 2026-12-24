@@ -96,7 +96,7 @@ iframe{width:400px;height:700px;border:1px solid #ccc}
     say(list[n].name + ', ' + W + ' x ' + H); var a = await test(file), b = await app(file), i;
     figure(function () { var c = canvas(256, 256), k = 256 / Math.max(W, H); c.getContext('2d').drawImage(src, (256 - W * k) / 2, (256 - H * k) / 2, W * k, H * k); return c; }(), list[n].name); [[a, 'test page'], [b, 'app, found by ' + b.by]].forEach(function (r) { if (!r[0].see) return; var c = canvas(512, 512); c.getContext('2d').putImageData(r[0].see, 0, 0); figure(c, r[1] + ': what the network sees'); });
     if (b.photo) {   // how much of each dot belongs to the object: the finder's own answer, as the test page uses it, against the app's
-      var w = b.photo.w, h = b.photo.h, url = URL.createObjectURL(file), im = await photo(url), m = (await find(drawn(im, 320, 320))).m, px = drawn(im, w, h), sum = 0, less = 0, more = 0, off = 0, side = 320; for (i = 0; i < w * h; i++) {
+      var w = b.photo.w, h = b.photo.h, url = URL.createObjectURL(file), im = await photo(url), px = drawn(im, w, h), m = (await find(drawn(im, 320, 320))).m, sum = 0, less = 0, more = 0, off = 0, side = 320; for (i = 0; i < w * h; i++) {
         var u = Math.max(0, Math.min(side - 1.001, (i % w + 0.5) * side / w - 0.5)), v = Math.max(0, Math.min(side - 1.001, (Math.floor(i / w) + 0.5) * side / h - 0.5)), x = Math.floor(u), y = Math.floor(v), fu = u - x, fv = v - y, o = y * side + x;
         var A = Math.floor(255 * ((m[o] * (1 - fu) + m[o + 1] * fu) * (1 - fv) + (m[o + side] * (1 - fu) + m[o + side + 1] * fu) * fv) + 0.5) / 255, B = b.photo.px[4 * i + 3] / 255; px[4 * i + 3] = 255 * A; sum += A; if (A > B) less += A - B; else more += B - A;
       }

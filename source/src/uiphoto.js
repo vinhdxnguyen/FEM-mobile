@@ -79,11 +79,12 @@
       if (st !== job) { if (src.close) src.close(); return; }      // cancelled, or another photo was chosen meanwhile
       var W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
       if (!(W > 0 && H > 0)) throw new Error('empty picture');
+      var small, q = Math.min(1, SHARP / Math.max(W, H));       // these two first and in this order, as on the test page: a browser may draw a later one from the smaller copy it made before
+      if (FULL) { job.sharp = drawn(src, Math.max(1, Math.round(W * q)), Math.max(1, Math.round(H * q))); small = drawn(src, SIDE, SIDE).getContext('2d').getImageData(0, 0, SIDE, SIDE).data; }
       var k = Math.min(1, MAXSIDE / Math.max(W, H)), c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
       var x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(src, 0, 0, c.width, c.height);
-      var img = x.getImageData(0, 0, c.width, c.height), q = Math.min(1, SHARP / Math.max(W, H)), small;
-      if (FULL) { small = drawn(src, SIDE, SIDE).getContext('2d').getImageData(0, 0, SIDE, SIDE).data; job.sharp = drawn(src, Math.max(1, Math.round(W * q)), Math.max(1, Math.round(H * q))); }
+      var img = x.getImageData(0, 0, c.width, c.height);
       if (src.close) src.close();
       if (src.blobUrl) URL.revokeObjectURL(src.blobUrl);
       return look(job, img, c, small);
