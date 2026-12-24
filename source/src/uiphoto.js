@@ -91,7 +91,7 @@
     }).catch(function () { if (st === job) { close(); say('That file could not be read as a picture.', 'warn'); } });
   }
   /* the whole picture as the networks take it, drawn straight from the photo */
-  function drawn(src, w, h) { var s = document.createElement('canvas'), g2; s.width = w; s.height = h; g2 = s.getContext('2d', { willReadFrequently: true }); g2.imageSmoothingQuality = 'high'; g2.drawImage(src, 0, 0, w, h); return s; }
+  function drawn(src, w, h) { var s = document.createElement('canvas'), g2; s.width = w; s.height = h; g2 = s.getContext('2d', { willReadFrequently: true }); g2.imageSmoothingQuality = 'high'; g2.drawImage(src, 0, 0, w, h); g2.getImageData(0, 0, 1, 1); return s; }       // reading a dot has it drawn now and not later
   function look(job, img, c, small) {
     job.pic = c; job.W = img.width; job.H = img.height; setTimeout(function () { if (st === job && job.skip) { job.slow = true; sync(); } }, 10000); fresh();
     job.again = function () { var next = st = { step: 'busy', sharp: job.sharp }; fresh(); look(next, img, c, small); };
