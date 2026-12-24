@@ -996,29 +996,24 @@ var FEMPhoto = (function () {
       });
       return L;
     });
-    if (!did) return { why: 'same' };
+    if (!did) { on[on.length - 1].forEach(function (v, j) { if (v) T[j] = 1; }); return { why: 'same', touched: T }; }       // the outline stays, though the finger was there
     /* of what hangs together, the piece with the most of the object as it was, and without one the largest */
     function own(pc) { var c = 0; for (var j = 0; j < pc.px.length; j++) c += was[pc.px[j]]; return c; }
     var all = pieces(M, w, h).map(function (pc) { return { pc: pc, own: own(pc) }; }).sort(function (a, b) { return b.own - a.own || b.pc.area - a.pc.area; }), best = all[0] && all[0].pc; if (!best || best.area < 40) return { why: 'nothing' };
     var S = new Uint8Array(n), far; for (i = 0; i < best.px.length; i++) S[best.px[i]] = 1;
     far = strokes.filter(function (s, k) { return add && !on[k].some(function (v, i) { return v && S[i]; }); }); if (far.indexOf(strokes[strokes.length - 1]) >= 0) return { why: 'apart' };
     var d = describe(p, best, 1); if (!d) return { why: 'nothing' }; closer(p, d);
-    for (i = 0; i < n; i++) if (S[i] !== was[i]) T[i] = 1;
+    for (i = 0; i < n; i++) if (S[i] !== was[i] || ((!add || S[i]) && on.some(function (L) { return L[i]; }))) T[i] = 1;
+    if (add) shutIn(S, w, h).forEach(function (pc) { if (pc.px.some(function (j) { return T[j - 1] || T[j + 1] || T[j - w] || T[j + w]; })) pc.px.forEach(function (j) { T[j] = 1; }); });       // a slit that strokes left between them was missed, and the outline goes round it
     d.loose = far; Object.defineProperty(d, 'touched', { value: T, enumerable: false });
     sc.objects = [d].concat(sc.objects.filter(function (q) { return q !== ob; })); sc.objects.forEach(function (q, j) { q.id = j + 1; }); return d;
   }
-  /* The gaps inside an object, those too small to be shown as holes too: where in the working picture they are. A small one that strokes of a brush left between them is none:
-     it was missed, and the outline goes round it. */
-  function gaps(sc, ob) {
-    var p = sc.work.p, w = p.w, h = p.h, M = dots(sc, ob), S = [], i, x, y, q, out = []; function go(j) { if (!M[j]) { M[j] = 2; S.push(j); } }
+  /* the pieces of a mask's outside that it closes in all round */
+  function shutIn(S, w, h) {
+    var M = Uint8Array.from(S), Q = [], x, y, q; function go(j) { if (!M[j]) { M[j] = 2; Q.push(j); } }
     for (x = 0; x < w; x++) { go(x); go((h - 1) * w + x); } for (y = 0; y < h; y++) { go(y * w); go(y * w + w - 1); }
-    for (q = 0; q < S.length; q++) { x = S[q] % w; y = (S[q] - x) / w; if (x) go(S[q] - 1); if (x < w - 1) go(S[q] + 1); if (y) go(S[q] - w); if (y < h - 1) go(S[q] + w); }
-    for (i = 0; i < w * h; i++) M[i] = M[i] ? 0 : 1;
-    pieces(M, w, h).forEach(function (pc) {
-      var T = ob.touched; if (T && pc.px.some(function (j) { return T[j] || (j % w && T[j - 1]) || (j % w < w - 1 && T[j + 1]) || (j >= w && T[j - w]) || (j < w * (h - 1) && T[j + w]); })) return;
-      out = out.concat(pc.px);
-    });
-    return { w: w, h: h, f: p.f, at: out };
+    for (q = 0; q < Q.length; q++) { x = Q[q] % w; y = (Q[q] - x) / w; if (x) go(Q[q] - 1); if (x < w - 1) go(Q[q] + 1); if (y) go(Q[q] - w); if (y < h - 1) go(Q[q] + w); }
+    return pieces(M.map(function (v) { return v ? 0 : 1; }), w, h);
   }
   /* legs and handles thinner than the fit allows for would be cut short: then a closer fit is looked for, and the closest one taken */
   function closer(p, o) {
@@ -1075,6 +1070,6 @@ var FEMPhoto = (function () {
     return o;
   }
 
-  return { VERSION: VERSION, scan: scan, at: at, part: part, cutout: cutout, paint: paint, gaps: gaps, grow: grow, wider: wider, join: join, hole: hole, fit: fit, square: square, turn: turn, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
+  return { VERSION: VERSION, scan: scan, at: at, part: part, cutout: cutout, paint: paint, grow: grow, wider: wider, join: join, hole: hole, fit: fit, square: square, turn: turn, sample: sample, toMetres: toMetres, misfit: misfit, arcOf: arcOf };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMPhoto;

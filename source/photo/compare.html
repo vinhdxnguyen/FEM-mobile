@@ -15,7 +15,7 @@ iframe{width:400px;height:700px;border:1px solid #ccc}
 </head>
 <body>
 <h1 style="font-size:18px">The same picture through the test page and through the app</h1>
-<p>Works both published pages as a person would and compares what the network gets to see: <code>photo3d/</code>, which puts the finder's soft cut-out straight into the picture, and the app with Photo and <code>full3d/</code>. <code>?things=chair,mug</code> takes drawn things of <code>photo3d/light/lab.js</code>, <code>cup</code> and <code>room</code> are drawn cups with a white lid, and <code>?pic=</code> is the address of a picture whose site allows it; more than one with a <code>|</code> between them. With <code>&amp;build</code> both shapes are built and compared too, which takes minutes and needs the large network on this device. It replaces the shapes that both pages keep.</p>
+<p>Works both published pages as a person would and compares what the network gets to see: <code>photo3d/</code>, which puts the finder's soft cut-out straight into the picture, and the app with Photo and <code>full3d/</code>. <code>?things=chair,mug</code> takes drawn things of <code>photo3d/light/lab.js</code>, <code>cup</code> and <code>room</code> are drawn cups with a white lid, and <code>?pic=</code> is the address of a picture whose site allows it; more than one with a <code>|</code> between them. With <code>&amp;build</code> both shapes are built and compared too, which takes minutes and needs the large network on this device. It replaces the shapes that both pages keep. With <code>&amp;alone</code> the app is not let to run its finder, as on a phone short of memory.</p>
 <pre id="out"></pre>
 <div id="figs"></div>
 <div id="stage"></div>
@@ -29,7 +29,7 @@ iframe{width:400px;height:700px;border:1px solid #ccc}
 <script>
 /* A tool for whoever works on Photo; the app does not use it. */
 (async function () {
-  var whitecup = module.exports, Q = new URLSearchParams(location.search), BUILD = Q.has('build'), S = P3DStore, K = FEMKept, N = 96, out = document.getElementById('out');
+  var whitecup = module.exports, Q = new URLSearchParams(location.search), BUILD = Q.has('build'), ALONE = Q.has('alone'), S = P3DStore, K = FEMKept, N = 96, out = document.getElementById('out');
   function say(t) { out.textContent += t + '\n'; }
   function wait(ms) { return new Promise(function (ok) { setTimeout(ok, ms); }); }
   async function till(what, f, s) { for (var end = Date.now() + 1000 * (s || 60); Date.now() < end; await wait(200)) { try { var v = await f(); if (v) return v; } catch (e) { /* the page is changing */ } } throw new Error('no ' + what); }
@@ -50,10 +50,10 @@ iframe{width:400px;height:700px;border:1px solid #ccc}
     var r = { see: seen(f) }; if (!BUILD) return r; press(f, 'slow'); await till('shape on the test page', function () { return told(f, /DONE|STOPPED.*/); }, 1500); r.log = [told(f, /Field .*/), told(f, /Shape of .*/)].join('; '); await wait(1000); r.M = await S.get('shape'); return r;
   }
   async function app(file) {
-    await K.del('photo'); await K.del('run'); var f = await page('../../'), x = await till('app', function () { return f.contentWindow.FEMSketch.x.photo; }), st; f.contentWindow.FEMSketch.x.go('photo'); hand(f, 'phFile', file);
+    await K.del('photo'); await K.del('run'); var f = await page('../../'), x = await till('app', function () { return f.contentWindow.FEMSketch.x.photo; }), st; f.contentWindow.FEMSketch.x.go('photo'); if (ALONE) f.contentWindow.Worker = (function (Real) { return function (u, o) { if (/cut\.js/.test(u)) throw new Error('left out for this test'); return new Real(u, o); }; })(f.contentWindow.Worker); hand(f, 'phFile', file);
     st = await till('object in the app', function () { var s = x.state(); return s && s.step !== 'busy' && s; }, 120); var r = { by: st.net ? 'finder' : st.obj ? 'colours' : 'nothing' }; if (!st.obj) return r;
     press(f, 'phFull'); await till('cut-out in the app', function () { return /full3d\/$/.test(f.contentWindow.location.pathname) && !f.contentDocument.getElementById('two').hidden && told(f, /^/) !== null; }, 60); await wait(1500);
-    r.see = seen(f); r.photo = await K.get('photo'); if (!BUILD) return r;
+    r.see = seen(f); r.photo = await K.get('photo'); r.by = r.photo.by; if (!BUILD) return r;
     await K.del('shape'); press(f, 'go'); r.M = await till('shape in the app', function () { var bad = told(f, /STOPPED.*/); if (bad) throw new Error(bad); return K.get('shape'); }, 1500); r.log = [told(f, /Field .*/), told(f, /Shape of .*/)].join('; '); return r;
   }
 
@@ -96,7 +96,7 @@ iframe{width:400px;height:700px;border:1px solid #ccc}
     say(list[n].name + ', ' + W + ' x ' + H); var a = await test(file), b = await app(file), i;
     figure(function () { var c = canvas(256, 256), k = 256 / Math.max(W, H); c.getContext('2d').drawImage(src, (256 - W * k) / 2, (256 - H * k) / 2, W * k, H * k); return c; }(), list[n].name); [[a, 'test page'], [b, 'app, found by ' + b.by]].forEach(function (r) { if (!r[0].see) return; var c = canvas(512, 512); c.getContext('2d').putImageData(r[0].see, 0, 0); figure(c, r[1] + ': what the network sees'); });
     if (b.photo) {   // how much of each dot belongs to the object: the finder's own answer, as the test page uses it, against the app's
-      var w = b.photo.w, h = b.photo.h, m = (await find(drawn(src, 320, 320))).m, px = drawn(src, w, h), sum = 0, less = 0, more = 0, off = 0, side = 320; for (i = 0; i < w * h; i++) {
+      var w = b.photo.w, h = b.photo.h, url = URL.createObjectURL(file), im = await photo(url), m = (await find(drawn(im, 320, 320))).m, px = drawn(im, w, h), sum = 0, less = 0, more = 0, off = 0, side = 320; for (i = 0; i < w * h; i++) {
         var u = Math.max(0, Math.min(side - 1.001, (i % w + 0.5) * side / w - 0.5)), v = Math.max(0, Math.min(side - 1.001, (Math.floor(i / w) + 0.5) * side / h - 0.5)), x = Math.floor(u), y = Math.floor(v), fu = u - x, fv = v - y, o = y * side + x;
         var A = Math.floor(255 * ((m[o] * (1 - fu) + m[o + 1] * fu) * (1 - fv) + (m[o + side] * (1 - fu) + m[o + side + 1] * fu) * fv) + 0.5) / 255, B = b.photo.px[4 * i + 3] / 255; px[4 * i + 3] = 255 * A; sum += A; if (A > B) less += A - B; else more += B - A;
       }

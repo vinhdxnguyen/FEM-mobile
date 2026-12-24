@@ -12,6 +12,7 @@
   var K = window.FEMKept, FULL = window.__PWA__ && K ? 'full3d/' : '';      // the folder with the full 3D object, beside the page
   var SIDE = 320;              // the network that finds the object sees the picture squeezed to this
   var MAXSIDE = 1280;          // a photo is made this small before the search: enough for an outline, and light on a phone's memory
+  var SHARP = 1024;            // and the full 3D object gets it this small, drawn straight from the photo
   var COLORS = ['#ff2d95', '#00b7ff', '#ffb400', '#2fd07a', '#b388ff', '#ff7043', '#26c6da', '#d4e157'];
   var TITLE = { busy: 'Add photo', pick: 'Pick the object', kind: 'Your object', correct: 'Check the outline', size: 'Give one length', build: 'Build it as', model: 'Your 3D model' };
   var HOLE = '#00b7ff';
@@ -68,8 +69,7 @@
         im.onload = function () { im.blobUrl = u; res(im); }; im.onerror = function () { URL.revokeObjectURL(u); rej(new Error('not a picture')); }; im.src = u;
       });
     }
-    if (window.createImageBitmap) return window.createImageBitmap(file, { imageOrientation: 'from-image' }).catch(viaImg);   // the photo the way it was held
-    return viaImg();
+    return viaImg().catch(function (e) { if (window.createImageBitmap) return window.createImageBitmap(file, { imageOrientation: 'from-image' }); throw e; });   // the photo the way it was held
   }
   function onFile(e) {
     var f = e.target.files && e.target.files[0]; e.target.value = '';
@@ -82,24 +82,25 @@
       var k = Math.min(1, MAXSIDE / Math.max(W, H)), c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(W * k)); c.height = Math.max(1, Math.round(H * k));
       var x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(src, 0, 0, c.width, c.height);
-      var img = x.getImageData(0, 0, c.width, c.height), small = squeezed(src);
+      var img = x.getImageData(0, 0, c.width, c.height), q = Math.min(1, SHARP / Math.max(W, H)), small;
+      if (FULL) { small = drawn(src, SIDE, SIDE).getContext('2d').getImageData(0, 0, SIDE, SIDE).data; job.sharp = drawn(src, Math.max(1, Math.round(W * q)), Math.max(1, Math.round(H * q))); }
       if (src.close) src.close();
       if (src.blobUrl) URL.revokeObjectURL(src.blobUrl);
       return look(job, img, c, small);
     }).catch(function () { if (st === job) { close(); say('That file could not be read as a picture.', 'warn'); } });
   }
-  /* the whole picture as the network takes it, drawn straight from the photo */
-  function squeezed(src) { var s = document.createElement('canvas'); s.width = s.height = SIDE; var g2 = s.getContext('2d'); g2.imageSmoothingQuality = 'high'; g2.drawImage(src, 0, 0, SIDE, SIDE); return g2.getImageData(0, 0, SIDE, SIDE).data; }
+  /* the whole picture as the networks take it, drawn straight from the photo */
+  function drawn(src, w, h) { var s = document.createElement('canvas'), g2; s.width = w; s.height = h; g2 = s.getContext('2d', { willReadFrequently: true }); g2.imageSmoothingQuality = 'high'; g2.drawImage(src, 0, 0, w, h); return s; }
   function look(job, img, c, small) {
     job.pic = c; job.W = img.width; job.H = img.height; setTimeout(function () { if (st === job && job.skip) { job.slow = true; sync(); } }, 10000); fresh();
-    job.again = function () { var next = st = { step: 'busy' }; fresh(); look(next, img, c, small); };
+    job.again = function () { var next = st = { step: 'busy', sharp: job.sharp }; fresh(); look(next, img, c, small); };
     return find(job, img, small).then(function (cut) { setTimeout(function () { if (st === job) open(img, c, cut, job); }, 30); });      // the busy line shows before the search starts
   }
   /* Where the object is, roughly: { m, w, h }, w x h numbers from 0 to 1 over the whole picture. From the picture itself where it is cut out already, and
      otherwise from the trained network, which works away from the page. Null where that cannot be had: then the search in outline.js finds it alone, and job.lost says why. */
   function find(job, img, small) {
     var n = img.width * img.height, D = img.data, clear = 0, i; for (i = 0; i < n; i++) if (D[4 * i + 3] < 20) clear++;
-    if (clear > 0.02 * n) { var a = new Float32Array(n); for (i = 0; i < n; i++) a[i] = D[4 * i + 3] / 255; return Promise.resolve({ m: a, w: img.width, h: img.height }); }
+    if (clear > 0.02 * n) { var a = new Float32Array(n); for (i = 0; i < n; i++) a[i] = D[4 * i + 3] / 255; return Promise.resolve({ m: a, w: img.width, h: img.height, own: true }); }
     if (!FULL || !window.Worker) return Promise.resolve(null);
     return new Promise(function (ok) {
       var w = null, turn = 0, wait = 0; function over(v) { clearTimeout(wait); job.skip = null; if (w) w.terminate(); w = null; ok(v); }
@@ -132,7 +133,7 @@
   function place(to) { var x = window.FEMSketch && window.FEMSketch.x; if (x && x.go) x.go(to); }
   /* img = { data, width, height }; pic = something to draw as the backdrop (a canvas), or nothing; cut = where the object is, from find(), or nothing */
   function open(img, pic, cut, job) {
-    st = { cut: cut || null, net: null, way: '', step: 'pick', W: img.width, H: img.height, pic: pic || null, scan: P.scan(img), obj: null, tap: null, o: null, holes: [], turns: [], hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm', brush: '', reach: 14, loose: [], own: false, alone: '', why: '', by: '', again: null };
+    st = { cut: cut || null, net: null, way: '', step: 'pick', W: img.width, H: img.height, pic: pic || null, sharp: job && job.sharp || null, veil: null, scan: P.scan(img), obj: null, tap: null, o: null, holes: [], turns: [], hist: [], sel: -1, drag: null, tol: 0, A: null, B: null, msg: '', len: '', unit: 'm', brush: '', reach: 14, loose: [], own: false, ref: null, alone: '', why: '', by: '', again: null };
     $('phReach').value = st.reach;
     $('photo').hidden = false; $('phLen').value = ''; $('phUnit').value = 'm';
     cv = $('phCv'); g = cv.getContext('2d');
@@ -151,7 +152,7 @@
   function choose(obj, tap, more, stay) {   // more: the same object grown or joined, so Undo leads back to what it was; stay: the outline is being checked already
     if (more) keep(); else { st.hist = []; st.loose = []; }
     if (!obj.base) obj.base = { o: copy(obj.outline), holes: (obj.rings || []).map(copy) };       // as it was found, to tell what hands changed
-    st.obj = obj; st.tap = tap; st.o = copy(obj.outline); st.tol = obj.tol; st.sel = -1; st.msg = ''; st.own = st.adding = st.holing = false; if (!more) st.made = null;
+    st.obj = obj; st.tap = tap; st.o = copy(obj.outline); st.tol = obj.tol; st.sel = -1; st.msg = ''; st.ref = null; st.own = st.adding = st.holing = false; if (!more) st.made = null;
     st.holes = holesOf(obj, more ? st.holes : null); st.turns = [];
     st.A = st.B = null; st.marked = false; $('phLen').value = ''; go(more || stay || !FULL ? 'correct' : 'kind');
   }
@@ -166,9 +167,11 @@
     if (st.A && Math.max(dist(A, st.A), dist(B, st.B)) > 0.05 * len) $('phLen').value = '';
     st.A = A; st.B = B;
   }
-  function go(step) { st.step = step; if (step !== 'build') st.msg3 = ''; if (step !== 'correct') { st.adding = st.holing = false; st.brush = ''; st.loose = []; } if (step !== 'model') M.stop(); fresh(); $('phPanel').scrollTop = 0; }
+  function go(step) { st.step = step; st.veil = null; if (step !== 'build') st.msg3 = ''; if (step !== 'correct') { st.adding = st.holing = false; st.brush = ''; st.loose = []; } if (step !== 'model') M.stop(); fresh(); $('phPanel').scrollTop = 0; }
+  /* what is left out of a full 3D object is grey, on the choice as sharp as it is handed over */
+  function look3() { if ((st.step === 'kind' && st.veil) || !FULL || !st.obj || !st.pic || (st.step !== 'kind' && !(st.step === 'correct' && fromNet()))) return; var d = cutOut(st.step === 'kind' ? 0 : 480); st.veil = veil(d); }
   /* the panel's height changes with its words and buttons, and the picture takes what is left: measure again after each change */
-  function fresh() { sync(); resize(); }
+  function fresh() { look3(); sync(); resize(); }
   function redo() { st.msg = ''; fresh(); }      // after a size, a chip or an arrow of the 3D model
 
   /* ---------- what the panel says ---------- */
@@ -182,18 +185,19 @@
     var s = st.step, n = st.scan ? st.scan.objects.length : 0, o = st.o, hint = '', note = '';
     $('phTitle').textContent = st.leaving ? 'Full 3D object' : TITLE[s];
     if (s === 'busy') hint = st.leaving ? 'Opening the full 3D object...' : st.first ? 'Getting the tool that finds the object, about 20 MB. It stays on this device for the next photos. Without it, parts of the object can be missed.' : 'Looking for the object in the photo...' + (st.slow ? ' This takes longer than usual. Without this tool, parts of the object can be missed.' : '');
-    if (s === 'kind') hint = 'This is your object. Tap what to build from it.' + (st.msg || st.alone ? '' : ' If it is the wrong one, go Back and tap yours.') + ' If a part is missing, press Correct the outline and paint it in.';
+    if (s === 'kind') hint = 'This is your object, and what is grey is left out. Tap what to build from it.' + (st.msg || st.alone ? '' : ' If it is the wrong one, go Back and tap yours.') + ' If a part is missing, press Correct the outline and paint it in.';
     var alone = st.alone && (s === 'pick' || (s === 'kind' && !mended()));       // once corrected by hand, it is the user's own outline
     if (alone) note = st.alone + (s === 'kind' ? ' This outline comes from the colours alone and can miss parts of the object.' : '');
     if (s === 'pick') hint = st.brush ? 'Paint over your whole object with a finger. After that you can add to it and rub out.' : n > 1 ? 'This photo shows ' + n + ' objects. Tap the one to use.' : n === 1 ? 'Tap the object to use, or another spot to look for an object there.' : 'No object stood out in this photo. Tap the object to look for it there.';
     if (s === 'correct') {
       hint = st.brush === 'add' ? 'Paint over what is missing, starting on the object. For a thin part, make the brush smaller.' : st.brush ? 'Rub out what does not belong to the object.' : st.holing ? 'Tap a hole of the object to take it in. A tap on a hole that is marked leaves it out.' : st.adding ? 'Tap another part of the object, such as a lid or a base, to add it to the outline.' : 'If a part is missing, press Brush: add and paint it in with a finger. Brush: erase takes a part away. You can also drag a corner to move it, or drag the small dot on a side to bend or straighten it, or tap that dot to add a corner.';
       note = o.pts.length + ' sides, ' + arcsIn(o) + (arcsIn(o) === 1 ? ' arc.' : ' arcs.');
+      if (fromNet() && !st.brush && FULL) note += ' The outline is for a flat part. A full 3D object takes all that is not grey.';
       if (st.loose.length) note = 'What is yellow does not touch the object yet, so it does not count. Paint on until they meet.';
       else if (st.obj.cut) note += ' The edge of the photo cuts this object.';
       if (st.holes.length && !st.brush) {
         var on = holesOn().length;
-        note += ' ' + (on === st.holes.length ? (on === 1 ? '1 hole' : on + ' holes') : on + ' of ' + st.holes.length + ' holes') + ' marked in blue for the 3D model. Tap one to leave it out or take it in again.';
+        note += ' ' + (on === st.holes.length ? (on === 1 ? '1 hole' : on + ' holes') : on + ' of ' + st.holes.length + ' holes') + ' marked in blue for the ' + (FULL ? 'flat part' : '3D model') + '. Tap one to leave it out or take it in again.';
       }
     }
     if (s === 'size') hint = 'Drag the two markers onto a length you know, then type that length. It sets the size in both directions, so the photo should be taken straight on.';
@@ -266,7 +270,8 @@
     });
     if (s === 'pick') smears();
     if (!o || s === 'pick' || s === 'busy') return;
-    g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(view.ox, view.oy, st.W * view.k, st.H * view.k);
+    if (st.veil) g.drawImage(st.veil, view.ox, view.oy, st.W * view.k, st.H * view.k); else { g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(view.ox, view.oy, st.W * view.k, st.H * view.k); }
+    if (s === 'kind' && st.veil && fromNet()) return;       // here the cut-out itself is the object
     trace(o); holesOn().forEach(function (h) { lay(shown(h)); }); g.fillStyle = 'rgba(255,45,149,.14)'; g.fill('evenodd'); line2(o, COLORS[0], s === 'correct' ? 2.5 : 2);
     st.holes.forEach(function (h) {     // taken in: blue all round; left out: a thin broken line
       if (h.on) { line2(shown(h), HOLE, 2.5); return; }
@@ -312,7 +317,7 @@
 
   /* ---------- fingers ---------- */
   function where(e) { var r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  function keep() { st.hist.push({ s: JSON.stringify({ o: st.o, tol: st.tol, holes: st.holes, turns: st.turns, own: st.own, loose: st.loose }), obj: st.obj }); if (st.hist.length > 40) st.hist.shift(); }
+  function keep() { st.hist.push({ s: JSON.stringify({ o: st.o, tol: st.tol, holes: st.holes, turns: st.turns, own: st.own, ref: st.ref, loose: st.loose }), obj: st.obj }); if (st.hist.length > 40) st.hist.shift(); }
   function grab(x, y) {
     var o = st.o, best = null, k, s, d;
     if (st.step === 'correct') {
@@ -392,11 +397,12 @@
   }
   function mended() { return !!st.obj && !!(st.obj.touched || byHand()); }
   /* The outline and holes as hands changed them, beside those that were found. Null where only the brush was used, whose dots the object holds itself. */
-  function byHand() { return st.own || st.holes.some(function (h) { return h.own || !h.on; }) ? { o: st.o, holes: holesOn().map(shown), o0: st.obj.base.o, holes0: st.obj.base.holes } : null; }
+  function first(h) { return h.was === undefined ? !h.own : h.was; }       // was this hole there before a hand came
+  function byHand() { return st.own || st.holes.some(function (h) { return h.on !== first(h); }) ? { o: st.o, holes: holesOn().map(shown), o0: st.ref || (st.own ? st.obj.base.o : st.o), holes0: st.own && !st.ref ? st.obj.base.holes : st.holes.filter(first).map(shown) } : null; }
   /* A stroke of the brush is done: it goes into the object, and the outline is drawn round it anew. */
   function smeared(q) {
     var add = st.brush === 'add', was = st.step === 'pick' ? null : st.obj, tol = was && !st.own && st.tol !== was.tol ? st.tol : 0, d = P.paint(st.scan, was, add ? st.loose.concat([q]) : [q], add, was ? byHand() : null);
-    if (d.why === 'same') return fresh();
+    if (d.why === 'same') { if (was && fromNet() && unsure(q, add)) { keep(); st.obj = touch(was, d.touched); } return fresh(); }
     if (d.why === 'apart') { keep(); st.loose.push(q); st.msg = ''; return fresh(); }
     if (d.why) { st.msg = add ? 'That is too small to become an object. Paint over all of it.' : 'That would rub out the whole object.'; return fresh(); }
     if (was) d.root = was.root || was;
@@ -410,6 +416,12 @@
     if (tol) { st.tol = tol; st.o = P.fit(d.contour, tol, st.scan.work.p.f); }
     fresh();
   }
+  /* Does the finder's soft answer say something else under this stroke than the finger, though the outline does not change? */
+  function unsure(q, add) { var m = st.cut, r = Math.max(1, q.r / st.W * m.w); return q.path.some(function (p) { for (var y = -r; y <= r; y += 1) for (var x = -r; x <= r; x += 1) { var a = Math.floor(p[0] / st.W * m.w + x), b = Math.floor(p[1] / st.H * m.h + y), v; if (x * x + y * y > r * r || a < 0 || b < 0 || a >= m.w || b >= m.h) continue; v = m.m[b * m.w + a]; if (add ? v < 0.95 : v > 0.05) return true; } return false; }); }
+  /* the same object with the dots that a finger went over */
+  function touch(was, T) { var d = Object.getOwnPropertyDescriptors(was), i = st.scan.objects.indexOf(was), o; d.touched = { value: T, enumerable: false }; o = Object.defineProperties({}, d); o.root = was.root || was; if (i >= 0) st.scan.objects[i] = o; return o; }
+  /* which dots of the working picture a joined part brought, and those that were changed before */
+  function marked(ob, was) { var p = st.scan.work.p, T = new Uint8Array(p.w * p.h); ob.px.forEach(function (j) { T[j] = 1; }); was.px.forEach(function (j) { T[j] = 0; }); if (was.touched) was.touched.forEach(function (v, j) { if (v) T[j] = 1; }); return T; }
   function drop(ob) { var i = st.scan.objects.indexOf(ob); if (i >= 0) st.scan.objects.splice(i, 1); }
   /* A further part of the object, found at a tapped spot and joined to the outline. */
   function addPart(x, y) {
@@ -418,7 +430,7 @@
     if (!ob) msg = 'Nothing was found at that spot. Tap the middle of an evenly coloured part.';
     else if (ob === st.obj) msg = 'That spot is already inside the outline.';
     else if (!whole) { msg = 'That part lies too far from the outline. Tap a part that lies against it or close to it.'; if (st.scan.objects.length > had) drop(ob); }
-    else { if (st.net && (st.obj === st.net || st.obj.root === st.net || st.obj.part)) whole.part = true; choose(whole, null, true); msg = (whole.bridged ? 'Part added, joined straight across the gap. ' : 'Part added. ') + 'Tap another part, or go on with Stop adding. Undo takes it off again.'; }
+    else { whole.part = true; if (fromNet()) { whole.root = st.net; Object.defineProperty(whole, 'touched', { value: marked(whole, st.obj), enumerable: false }); } choose(whole, null, true); msg = (whole.bridged ? 'Part added, joined straight across the gap. ' : 'Part added. ') + 'Tap another part, or go on with Stop adding. Undo takes it off again.'; }
     st.adding = true; st.msg = msg; fresh();
   }
 
@@ -513,15 +525,17 @@
       return Promise.race([helper(), new Promise(function (ok) { setTimeout(ok, 6000); })]).then(function () { if (wanted && !wanted()) return false; window.FEMSketch.x.photo.leave(FULL + to); return true; });
     });
   }
-  /* The photo with how much of each dot belongs to the object, no larger than the network can use. It is what the screen shows: all inside the outline, nothing outside.
-     Only along the rim, and in gaps too small to be shown, does the finder's softer word count, and not where a hand changed the outline or its holes. */
-  function cutOut() {
-    var k = Math.min(1, 1024 / Math.max(st.W, st.H)), w = Math.max(1, Math.round(st.W * k)), h = Math.max(1, Math.round(st.H * k)), n = w * h, i, x, y, c = document.createElement('canvas'); c.width = w; c.height = h;
-    var x2 = c.getContext('2d'), ob = st.obj, net = st.net && (ob.root || ob) === st.net, m = st.cut, base = ob.base, D, A;
-    x2.setTransform(1, 0, 0, 1, 0, 0); x2.drawImage(st.pic, 0, 0, w, h); D = x2.getImageData(0, 0, w, h);
+  /* The photo with how much of each dot belongs to the object, no larger than the network can use, or than `side`. What the finder said goes in as it is, with the parts that it
+     was only half sure of: laid along one outline first, thin ones such as a straw or a leg were lost. The outline counts only where a hand changed it, its holes or a dot, and
+     for an object that was tapped or found by its colours, which is all inside its outline and nothing outside. */
+  function fromNet() { var ob = st.obj; return !!st.net && !!ob && (ob.root || ob) === st.net; }
+  function cutOut(side) {
+    var s = st.sharp || st.pic, q = Math.min(1, (side || SHARP) / Math.max(st.W, st.H)), own = st.sharp && !side, w = own ? s.width : Math.max(1, Math.round(st.W * q)), h = own ? s.height : Math.max(1, Math.round(st.H * q)), n = w * h, i, x, y, c = document.createElement('canvas'); c.width = w; c.height = h;
+    var kx = w / st.W, ky = h / st.H, x2 = c.getContext('2d', { willReadFrequently: true }), ob = st.obj, net = fromNet(), m = st.cut, hand = mended(), D, A;
+    x2.setTransform(1, 0, 0, 1, 0, 0); x2.drawImage(s, 0, 0, w, h); D = x2.getImageData(0, 0, w, h);
     function painted(o, holes) {     // the inside of an outline without its holes
       x2.setTransform(1, 0, 0, 1, 0, 0); x2.clearRect(0, 0, w, h); x2.fillStyle = x2.strokeStyle = '#000'; x2.beginPath();
-      [o].concat(holes).forEach(function (o) { P.sample(o, 96).forEach(function (p, j) { if (j) x2.lineTo(p[0] * k, p[1] * k); else x2.moveTo(p[0] * k, p[1] * k); }); x2.closePath(); });
+      [o].concat(holes).forEach(function (o) { P.sample(o, 96).forEach(function (p, j) { if (j) x2.lineTo(p[0] * kx, p[1] * ky); else x2.moveTo(p[0] * kx, p[1] * ky); }); x2.closePath(); });
       x2.fill('evenodd'); return x2.getImageData(0, 0, w, h).data;
     }
     function wider(M, r) {      // within r dots to each side of a dot that is on
@@ -530,27 +544,28 @@
       for (a = 0; a < w; a++) for (b = 0, i = -1e9; b < h + r; b++) { if (b < h && S[b * w + a]) i = b; if (b >= r && b - i <= 2 * r) O[(b - r) * w + a] = 1; }
       return O;
     }
-    /* a hole that the search saw and the finder did not */
-    function missed(o) { var c = F.middle(o); return m.m[Math.min(m.h - 1, Math.floor(c[1] / st.H * m.h)) * m.w + Math.min(m.w - 1, Math.floor(c[0] / st.W * m.w))] > 0.5; }
-    var by = st.by || (net ? 'the network.' : ob.part ? 'the network, with a part added by a tap.' : st.net ? 'a tap, by its colour.' : 'the colours alone. ' + st.alone + st.why);
-    A = painted(st.o, holesOn().map(shown)); if (!net) for (i = 3; i < 4 * n; i += 4) D.data[i] = A[i];
-    else {
-      var p = st.scan.work.p, rim = Math.ceil(1.2 * st.net.tol * k), was = painted(base.o, base.holes.filter(function (q) { return !missed(q); })), In = new Uint8Array(n), Out = new Uint8Array(n), B = new Uint8Array(n), G = new Uint8Array(n), T = ob.touched;
-      var gap = new Uint8Array(p.w * p.h); P.gaps(st.scan, ob).at.forEach(function (j) { gap[j] = 1; });
-      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-        i = y * w + x; var j = Math.min(p.h - 1, Math.floor((y + 0.5) / k / p.f)) * p.w + Math.min(p.w - 1, Math.floor((x + 0.5) / k / p.f)), on = A[4 * i + 3] > 127;
-        In[i] = on ? 1 : 0; Out[i] = on ? 0 : 1; B[i] = on !== (was[4 * i + 3] > 127) || (T && T[j]) ? 1 : 0; G[i] = gap[j];
-      }
-      In = wider(In, rim); Out = wider(Out, rim); B = wider(B, rim); G = wider(G, Math.ceil(p.f * k));       // In: not far outside, Out: not far inside
-      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
-        i = y * w + x; if (B[i] || !In[i]) { D.data[4 * i + 3] = A[4 * i + 3]; continue; }
-        if (!Out[i] && !G[i]) { D.data[4 * i + 3] = 255; continue; }
-        var u = Math.max(0, Math.min(m.w - 1.001, (x + 0.5) * m.w / w - 0.5)), v = Math.max(0, Math.min(m.h - 1.001, (y + 0.5) * m.h / h - 0.5)), a = Math.floor(u), b = Math.floor(v), fu = u - a, fv = v - b, o = b * m.w + a;
-        D.data[4 * i + 3] = 255 * ((m.m[o] * (1 - fu) + m.m[o + 1] * fu) * (1 - fv) + (m.m[o + m.w] * (1 - fu) + m.m[o + m.w + 1] * fu) * fv);
-      }
+    if (net && !m.own) for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+      var u = Math.max(0, Math.min(m.w - 1.001, (x + 0.5) * m.w / w - 0.5)), v = Math.max(0, Math.min(m.h - 1.001, (y + 0.5) * m.h / h - 0.5)), a = Math.floor(u), b = Math.floor(v), fu = u - a, fv = v - b, o = b * m.w + a;
+      D.data[4 * (y * w + x) + 3] = 255 * ((m.m[o] * (1 - fu) + m.m[o + 1] * fu) * (1 - fv) + (m.m[o + m.w] * (1 - fu) + m.m[o + m.w + 1] * fu) * fv);
     }
-    function small(q) { return { pts: q.pts.map(function (p) { return [p[0] * k, p[1] * k]; }), sweep: q.sweep.slice() }; }
-    return { px: D.data, w: w, h: h, made: Date.now(), by: by + (mended() && !/by hand/.test(by) ? ' Then corrected by hand.' : ''), outline: { o: small(st.o), tol: st.tol * k, holes: st.holes.map(function (q) { return { o: small(shown(q)), on: q.on, own: q.own }; }) } };
+    if (!net || hand) A = painted(st.o, holesOn().map(shown));
+    if (!net) for (i = 3; i < 4 * n; i += 4) D.data[i] = A[i];
+    else if (hand) {      // what a hand put in is all there, what it took away is gone, with its soft rim
+      var p = st.scan.work.p, T = ob.touched, In = new Uint8Array(n), Off = new Uint8Array(n), Cut = new Uint8Array(n), B = byHand(), was = B ? painted(B.o0, B.holes0) : A, rim = Math.ceil(1.2 * st.net.tol * kx);
+      for (y = 0; y < h; y++) for (x = 0; x < w; x++) {
+        i = y * w + x; var on = A[4 * i + 3] > 127; if (on !== (was[4 * i + 3] > 127)) (on ? In : Cut)[i] = 1; else if (T && T[Math.min(p.h - 1, Math.floor((y + 0.5) / ky / p.f)) * p.w + Math.min(p.w - 1, Math.floor((x + 0.5) / kx / p.f))]) (on ? In : Off)[i] = 1;
+      }
+      In = wider(In, Math.ceil(p.f * kx)); Off = wider(Off, rim); Cut = wider(Cut, Math.max(rim, Math.ceil(4 * Math.max(w, h) / SIDE)));       // the finder's rim is soft over some of its dots
+      for (i = 0; i < n; i++) { var z = 4 * i + 3; if (Cut[i]) Off[i] = 1; if (In[i] && Off[i]) D.data[z] = A[z]; else if (In[i]) D.data[z] = Math.max(D.data[z], A[z]); else if (Off[i]) D.data[z] = Math.min(D.data[z], A[z]); }
+    }
+    var by = st.by || (net ? ob.part ? 'the network, with a part added by a tap.' : 'the network.' : st.net ? 'a tap, by its colour.' : 'the colours alone. ' + st.alone + st.why + (ob.part ? ' With a part added by hand.' : ''));
+    function small(q) { return { pts: q.pts.map(function (p) { return [p[0] * kx, p[1] * ky]; }), sweep: q.sweep.slice() }; }
+    return { px: D.data, w: w, h: h, made: Date.now(), by: by + (hand && !(ob.part && !byHand()) && !/by hand/.test(by) ? ' Then corrected by hand.' : ''), outline: { o: small(st.o), tol: st.tol * kx, holes: st.holes.map(function (q) { return { o: small(shown(q)), on: q.on, own: q.own }; }) } };
+  }
+  /* What the full 3D object leaves out, as a grey that lies over the photo. */
+  function veil(d) {
+    var c = document.createElement('canvas'), x2, D, i; c.width = d.w; c.height = d.h; x2 = c.getContext('2d'); D = x2.createImageData(d.w, d.h);
+    for (i = 0; i < d.px.length; i += 4) { D.data[i] = D.data[i + 1] = D.data[i + 2] = 128; D.data[i + 3] = 0.88 * (255 - d.px[i + 3]); } x2.putImageData(D, 0, 0); return c;
   }
   function toFull() {
     var job = st, d = cutOut(); st.step = 'busy'; st.leaving = true;
@@ -572,7 +587,7 @@
       place('photo'); var c = document.createElement('canvas'), n = d.w * d.h, m = new Float32Array(n), i, x2, img; c.width = d.w; c.height = d.h; x2 = c.getContext('2d'); img = x2.createImageData(d.w, d.h);
       for (i = 0; i < 4 * n; i++) if (i % 4 === 3) { m[i >> 2] = d.px[i] / 255; img.data[i] = 255; } else img.data[i] = d.px[i];
       x2.putImageData(img, 0, 0); open(img, c, { m: m, w: d.w, h: d.h, exact: true }); if (!st.obj) return;
-      if (st.net && d.outline) { st.o = d.outline.o; st.tol = d.outline.tol; st.holes = d.outline.holes; st.obj.base = { o: copy(st.o), holes: holesOn().map(function (h) { return copy(h.o); }) }; }
+      if (st.net && d.outline) { st.o = d.outline.o; st.tol = d.outline.tol; st.holes = d.outline.holes; st.holes.forEach(function (h) { h.was = h.on; }); st.obj.base = { o: copy(st.o), holes: holesOn().map(function (h) { return copy(h.o); }) }; }
       st.by = d.by || ''; if (/^the colours alone/.test(st.by) && !/by hand/.test(st.by)) st.alone = st.by.replace(/^the colours alone\. /, '').replace(/ \([^]*$/, '');
       st.way = 'full'; go('correct');
     });
@@ -599,7 +614,7 @@
       if (o.pts.length !== was) break;
     }
     if (st.hist.length) st.msg = 'Fitted again from the photo. Undo brings your own changes back.';
-    keep(); st.tol = t; st.o = o; st.turns = []; st.own = false; st.sel = -1;
+    keep(); st.tol = t; st.o = o; st.turns = []; st.own = false; st.ref = copy(o); st.sel = -1;
   }
   function brush(b) { st.brush = b; st.adding = st.holing = st.ring = false; st.sel = -1; if (!b && st.loose.length) { st.loose = []; st.msg = 'What was yellow did not touch the object, so it is left out.'; } }
   function keepModel() {      // the flat part goes to My 3D model, and Photo to its first screen
@@ -612,12 +627,12 @@
     phRemove: remove,
     phUndo: function () {
       var h = st.hist.pop(); if (!h) return;
-      var was = JSON.parse(h.s); st.o = was.o; st.tol = was.tol; st.holes = was.holes; st.turns = was.turns; st.own = was.own; st.loose = was.loose; st.sel = -1; if (st.loose.length && !st.brush) st.brush = 'add';
+      var was = JSON.parse(h.s); st.o = was.o; st.tol = was.tol; st.holes = was.holes; st.turns = was.turns; st.own = was.own; st.ref = was.ref; st.loose = was.loose; st.sel = -1; if (st.loose.length && !st.brush) st.brush = 'add';
       if (h.obj !== st.obj) { drop(st.obj); st.obj = h.obj; st.A = st.B = null; st.marked = false; $('phLen').value = ''; if (st.scan.objects.indexOf(h.obj) < 0) st.scan.objects.push(h.obj); }
     },
     phSimpler: function () { refit(1.6); },
     phMore: function () { refit(1 / 1.6); },
-    phSquare: function () { keep(); st.own = true; st.o = P.square(st.o); if (st.o.turn && st.o.turn.by) st.turns.push(st.o.turn); },
+    phSquare: function () { keep(); if (st.own && fromNet()) st.obj = touch(st.obj, P.paint(st.scan, st.obj, [{ path: [[-99, -99]], r: 1 }], true, byHand()).touched); st.own = true; st.o = P.square(st.o); if (st.o.turn && st.o.turn.by) st.turns.push(st.o.turn); st.ref = copy(st.o); },       // squared up it is still the object that was found; what a hand changed before is remembered dot by dot
     phDrop: function () {
       var o = st.o, k = st.sel, n = o.pts.length; if (k < 0 || n <= 3) return;
       keep(); st.own = true; o.pts.splice(k, 1); o.sweep.splice(k, 1); o.sweep[(k - 1 + n - 1) % (n - 1)] = 0; st.sel = -1;

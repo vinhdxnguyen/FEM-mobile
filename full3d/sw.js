@@ -1,7 +1,7 @@
 /* Full 3D object: the helper of this folder. The app's own helper, one folder up, is left as it is.
    It gives the files of this site that these pages use the headers that a page needs before the browser lets it use several processor threads at once,
    and keeps a copy of them, so that a finished shape also opens with no connection. With a connection the newest files are always taken. */
-var KEPT = 'fem-full3d', WAIT = 4000, FILES = ['./', 'keep.js', 'page.js', 'work.js', 'cut.js', '../photo3d/shape.css', '../photo3d/size.js', '../photo3d/edit.js', '../photo3d/round.js', '../photo3d/shape.js', '../photo3d/light/net.js', '../photo3d/light/store.js', '../photo3d/light/work.js'];
+var KEPT = 'fem-full3d', WAIT = 4000, FILES = ['./', 'keep.js', 'page.js', 'slow.js', 'work.js', 'cut.js', 'find.js', '../photo3d/shape.css', '../photo3d/size.js', '../photo3d/edit.js', '../photo3d/round.js', '../photo3d/shape.js', '../photo3d/net.js', '../photo3d/store.js', '../photo3d/work.js', '../photo3d/light/net.js', '../photo3d/light/store.js', '../photo3d/light/work.js'];
 self.addEventListener('install', function (e) {
   self.skipWaiting();
   var all = caches.open(KEPT).then(function (c) { return Promise.all(FILES.map(function (f) { return fetch(f, { cache: 'no-cache' }).then(function (r) { if (r.ok) return c.put(f, r); }); })); }).catch(function () { /* they are kept when they are first used */ });

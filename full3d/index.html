@@ -59,7 +59,7 @@ footer .btn{margin:0}
 <button type="button" class="btn" id="other" hidden></button>
 </section>
 
-<section id="busy" hidden><h2 id="doing">Building the 3D shape</h2><p id="stage" role="status"></p><progress id="bar" max="1" value="0" aria-labelledby="doing"></progress><p class="dim">Keep this page open and the screen on. If the phone closes it, it goes on from the last finished part when you come back.</p><button type="button" class="btn" id="stop">Stop</button></section>
+<section id="busy" hidden><h2 id="doing">Building the 3D shape</h2><p id="stage" role="status"></p><progress id="bar" max="1" value="0" aria-labelledby="doing"></progress><p class="dim">Keep this page open and the screen on.<span id="slowly"> This is the slow way, and it can take five minutes or more.</span><span id="goes" hidden> If the phone closes it, it goes on from the last finished part when you come back.</span></p><button type="button" class="btn" id="stop">Stop</button></section>
 
 <section id="fail" hidden><h2>It stopped</h2><p id="bad" role="alert"></p><p class="dim" id="badHelp"></p></section>
 
@@ -84,6 +84,7 @@ footer .btn{margin:0}
 <script src="../photo3d/round.js"></script>
 <script src="../photo3d/shape.js"></script>
 <script src="keep.js"></script>
+<script src="find.js"></script>
 <script src="page.js"></script>
 </body>
 </html>
