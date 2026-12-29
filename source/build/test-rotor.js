@@ -87,8 +87,9 @@ const cells = [24, 192, 450], tol = [0.09, 0.045, 0.035];
   for (const id of ['vm', 'u', 'xx', 'yy', 'p1', 'p3']) { t.setInput('#resSField', id, 'change'); t.frame(); seen.add(tint()); }
   ok(seen.size >= 5 && t.errors.length === 0, 'the hub takes its own colours for each result', seen.size + ' ' + t.errors.join('|'));
   // a tap on a node of the hub reads its stress
-  { const sc = t.ex().model.solids.conn; let n = -1; for (const c of sc) if (t.api().visible(c) && t.ui().nodeVm[c] > 0) { n = c; break; }
-    t.setInput('#resSField', 'vm', 'change'); t.frame();
+  { const sc = t.ex().model.solids.conn; let n = -1; t.setInput('#resSField', 'vm', 'change'); t.frame();
+    const b = t.api().pin().box, clear = (p) => b.every((q) => p[0] < q[0] || p[0] > q[2] || p[1] < q[1] || p[1] > q[3]);   // the pin has a tap of its own
+    for (const c of sc) if (t.api().visible(c) && t.ui().nodeVm[c] > 0 && clear(t.api().screen(c))) { n = c; break; }
     if (n >= 0) { const p = t.api().screen(n); t.tapScreen(p[0], p[1]); t.frame(); }
     ok(n >= 0 && t.ui().probe >= 0, 'a tapped node of the hub can be read', n); }
   ok(t.api().modes(6) === true && t.ui().mode === 'modes' && Math.abs(t.ui().modes.list[0].f - 0.899) < 0.01, 'Modes gives the flapping blades at 0.90 Hz', toast(t));

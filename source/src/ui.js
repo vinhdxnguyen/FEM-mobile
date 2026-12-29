@@ -15,6 +15,14 @@ var FEMRange = (function () {
   function plain(x) { return x === 0 ? '0' : String(+x.toPrecision(4)); }   // for a box to type in
   /* the full range of a result: 0 to the largest, or the larger size either way on both sides of 0 for a signed one */
   function auto(signed, lo, hi) { var m = signed ? Math.max(-lo, hi) : hi; if (!(m > 0)) m = 1; return signed ? [-m, m] : [0, m]; }
+  /* The colour scale of a result. d: its lowest and highest value; want: undefined, 'full' for its full range, or the two ends typed by hand;
+     q: the size that 99 % of the drawn surface stays below, for a result that can have the Auto range (null for one that cannot).
+     Auto ends at q, on both sides of 0 for a signed result, where the largest size is more than 1.5 times q; else nothing stands out and it is the full range.
+     held: it ended at q a moment ago, while a slider moves: it then goes back only under 1.35, so that the colours do not jump to and fro. */
+  function scale(f, kd, u, d, want, q, held) {
+    var hand = Array.isArray(want), can = q !== null && q !== undefined, F = auto(!!f.signed, d[0], d[1]), cut = !hand && can && want !== 'full' && q > 0 && F[1] > (held ? 1.35 : 1.5) * q;
+    return { f: f, kd: kd, u: u, k: factor(kd, u), d: d, R: hand ? want.slice() : cut ? [f.signed ? -q : 0, q] : F, own: hand, can: can, how: hand ? 'hand' : can && want !== 'full' ? 'auto' : 'full', cut: cut };
+  }
   function t(v, R) { var x = (v - R[0]) / (R[1] - R[0]); return x < 0 ? 0 : x > 1 ? 1 : x; }
   function fmt(v, kd, u) { u = unitOk(kd, u); return num(v * factor(kd, u)) + ' ' + u; }
   /* the words at the two ends of the colour bar; a mark shows that some values lie beyond that end and take its colour */
@@ -32,25 +40,23 @@ var FEMRange = (function () {
     var box = function (s, lab, aria) { return '<label class="rr"><span>' + lab + '</span><input id="' + p + s + '" type="text" inputmode="text" enterkeyhint="go" autocomplete="off" spellcheck="false" aria-label="' + aria + '"></label>'; };
     return '<form id="' + p + 'Range" class="orow rrow" novalidate hidden>' +
       '<span class="rgrp"><select id="' + p + 'Unit" aria-label="Unit of the result"></select>' + box('Min', 'From', 'Value at the first colour') + box('Max', 'to', 'Value at the last colour') + '</span>' +
-      '<span class="rgrp"><button id="' + p + 'Apply" type="submit" class="chip primary">Apply</button><button id="' + p + 'Full" type="button" class="chip">Full range</button></span></form>';
+      '<span class="rgrp"><button id="' + p + 'Apply" type="submit" class="chip primary">Apply</button><button id="' + p + 'Auto" type="button" class="chip" hidden>Auto</button><button id="' + p + 'Full" type="button" class="chip">Full range</button></span></form>';
   }
-  /* o: field() the result on show as {id, signed}, or null when no result shows; data() its lowest and highest values in m or Pa;
-     unit(kind) and setUnit(kind, u) read and keep the unit; ranges() the ranges set by hand, by result; apply() shows the result again; toast(text) */
+  /* o: field() the result on show, or null when none shows; scale() the colour scale of the result on show, as scale() above gives it; setUnit(kind, u) keeps the unit;
+     ranges() what was chosen for each result, by its key or else its id; apply() shows the result again; toast(text) */
   function control(p, o) {
     var open = false;
     function el(s) { return document.getElementById(p + s); }
-    function cur() {
-      var f = o.field(); if (!f) return null;
-      var kd = kindOf(f.id), u = unitOk(kd, o.unit(kd)), d = o.data(), own = o.ranges()[f.id];
-      return { f: f, kd: kd, u: u, k: factor(kd, u), d: d, R: own ? own.slice() : auto(f.signed, d[0], d[1]), own: !!own };
-    }
+    function cur() { return o.field() ? o.scale() : null; }
+    function keyOf(c) { return c.f.key || c.f.id; }
     function fill(all) {
       var c = cur(); if (!c) return;
       var sel = el('Unit'), opts = UNITS[c.kd].map(function (q) { return q[0]; }).join('|');
       if (sel.getAttribute('data-k') !== opts) { sel.innerHTML = UNITS[c.kd].map(function (q) { return '<option value="' + q[0] + '">' + q[0] + '</option>'; }).join(''); sel.setAttribute('data-k', opts); }
       sel.value = c.u;
       ['Min', 'Max'].forEach(function (s, i) { var b = el(s); if (all || document.activeElement !== b) b.value = plain(c.R[i] * c.k); });
-      el('Full').disabled = !c.own;
+      el('Auto').hidden = !c.can; el('Full').disabled = !c.can && !c.own;   // with Auto there are two to choose from, and the one in use is lit
+      [['Auto', 'auto'], ['Full', 'full']].forEach(function (q) { var on = c.can && c.how === q[1]; el(q[0]).classList.toggle('on', on); el(q[0]).setAttribute('aria-pressed', on ? 'true' : 'false'); });
     }
     function numIn(t) { t = String(t).trim().replace(/\u2212/g, '-').replace(',', '.'); return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t) ? parseFloat(t) : NaN; }   // a comma or a long minus also reads
     function commit() {
@@ -59,7 +65,7 @@ var FEMRange = (function () {
       if (!isFinite(a) || !isFinite(b)) { o.toast('Type a number in both boxes. The colours are as they were.'); fill(true); return; }
       if (!(b > a)) { o.toast('The top of the range has to be above the bottom. The colours are as they were.'); fill(true); return; }
       var e = 1e-9 * (c.R[1] - c.R[0]) * c.k; if (Math.abs(a - c.R[0] * c.k) <= e && Math.abs(b - c.R[1] * c.k) <= e) return;   // the boxes as they were
-      o.ranges()[c.f.id] = [a / c.k, b / c.k]; o.apply(); fill(true);
+      o.ranges()[keyOf(c)] = [a / c.k, b / c.k]; o.apply(); fill(true);
     }
     function sync() {
       var on = !!o.field();
@@ -71,10 +77,11 @@ var FEMRange = (function () {
     el('Unit').addEventListener('change', function () { var c = cur(); if (!c) return; o.setUnit(c.kd, unitOk(c.kd, this.value)); o.apply(); fill(true); });
     el('Range').addEventListener('submit', function (e) { e.preventDefault(); var f = document.activeElement; if (f && f.blur && el('Range').contains(f)) f.blur(); commit(); });   // Apply, or Go on the keyboard
     ['Min', 'Max'].forEach(function (s) { el(s).addEventListener('change', commit); });
-    el('Full').addEventListener('click', function () { var c = cur(); if (!c) return; delete o.ranges()[c.f.id]; o.apply(); fill(true); });
+    function choose(full) { var c = cur(); if (!c) return; if (full && c.can) o.ranges()[keyOf(c)] = 'full'; else delete o.ranges()[keyOf(c)]; o.apply(); fill(true); }
+    el('Auto').addEventListener('click', function () { choose(false); }); el('Full').addEventListener('click', function () { choose(true); });
     return { cur: cur, sync: sync, fill: fill, isOpen: function () { return open; } };
   }
-  return { UNITS: UNITS, zeroFits: zeroFits, kindOf: kindOf, unitOk: unitOk, factor: factor, num: num, auto: auto, t: t, fmt: fmt, ends: ends, rowHtml: rowHtml, control: control };
+  return { UNITS: UNITS, zeroFits: zeroFits, kindOf: kindOf, unitOk: unitOk, factor: factor, num: num, auto: auto, scale: scale, t: t, fmt: fmt, ends: ends, rowHtml: rowHtml, control: control };
 })();
 /* How many vibration modes to work out: one setting with one range for the 2D ('2d'), the floater ('3d') and the plates, shells and solids ('s')
    screens. It shows in the row of Modes and in Parameters. Each screen keeps its own number, for the next example and the next visit. */
@@ -933,8 +940,8 @@ var FEMCount = (function () {
   function peakOf(r, f) { var P = r.peak[f.id]; return f.id === 'low' || f.id === 'p3' ? [P.lo, P.loAt] : f.id === 'ax' ? [P.v, P.vAt] : [P.hi, P.hiAt]; }
   /* The colour scale of a result: the range set by hand for it, or its full range, and the unit it is shown in. */
   function scaleOf(r, f) {
-    var P = r.peak[f.id], kd = FEMRange.kindOf(f.id), u = unitOf(kd), own = ui.ranges[f.id], d = r.span && r.span[f.id] ? r.span[f.id] : [P.lo, P.hi];   // a state from a run in time keeps the range of the whole run
-    return { kd: kd, u: u, k: FEMRange.factor(kd, u), d: d, R: own ? own.slice() : FEMRange.auto(f.signed, d[0], d[1]), own: !!own };
+    var P = r.peak[f.id], kd = FEMRange.kindOf(f.id), d = r.span && r.span[f.id] ? r.span[f.id] : [P.lo, P.hi];   // a state from a run in time keeps the range of the whole run
+    return FEMRange.scale(f, kd, unitOf(kd), d, ui.ranges[f.id], null);
   }
   function unitOf(kd) { return kd === 'u' ? cfg.unitU : cfg.unitS; }
   function fmtF(v, f) { var kd = FEMRange.kindOf(f.id), u = unitOf(kd); return FEMRange.num(v * FEMRange.factor(kd, u)) + ' ' + u; }
@@ -1570,8 +1577,8 @@ var FEMCount = (function () {
     $('oResult').insertAdjacentHTML('afterend', FEMRange.rowHtml('rg'));
     ui.rg = FEMRange.control('rg', {
       field: function () { return ui.mode === 'result' && ui.result ? fieldOf(cfg.field) : null; },
-      data: function () { return scaleOf(ui.result, fieldOf(cfg.field)).d; },
-      unit: unitOf, setUnit: function (kd, u) { if (kd === 'u') cfg.unitU = u; else cfg.unitS = u; },
+      scale: function () { return scaleOf(ui.result, fieldOf(cfg.field)); },
+      setUnit: function (kd, u) { if (kd === 'u') cfg.unitU = u; else cfg.unitS = u; },
       ranges: function () { return ui.ranges; },
       apply: function () { save(); syncAll(); if (ui.result) details(ui.result); draw(); },
       toast: function (m) { toast(m, null, null, 'warn'); }

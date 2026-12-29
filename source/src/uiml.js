@@ -192,6 +192,8 @@ var FEMMLUI = (function () {
   };
 
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount(); } catch (e) { if (window.console) console.error(e); }
-  return { on: on, sync: sync, predict: function () { predict(); }, details: details, show: show, check: check, state: function () { return { file: state(), now: now, key: key() }; }, move: function (k, v) { keys[ex().id] = k; me().put(k, v); predict(true); },
+  /* both answers for the example as it is set, and in auto where the Auto range of each stress ends for both (see scaleOf in ui3s.js) */
+  function pair() { if (!on()) return null; var a = mine(); if (!a.auto) a.auto = {}; return a; }
+  return { on: on, pair: pair, sync: sync, predict: function () { predict(); }, details: details, show: show, check: check, state: function () { return { file: state(), now: now, key: key() }; }, move: function (k, v) { keys[ex().id] = k; me().put(k, v); predict(true); },
     BY: BY, tools: { X: X, ex: ex, cfg: cfg, n3: n3, pct: pct, ms: ms, tr: tr, outside: outside, name: name } };
 })();

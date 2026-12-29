@@ -80,7 +80,7 @@ function painted(t) {   // how many pixels of the 3D canvas are drawn
     t.setInput('res3Field', id, 'change');
     ok('A2 ' + id + ' cannot arise in a beam and says why', t.ui().field === 'p3' && sel.value === 'p3' && /is zero here/.test(t.text('toast3')) && !t.doc.getElementById('toast3').hidden, t.text('toast3'));
   });
-  t.frame(); t.tapNode('c0:6'); ok('A2 tapping a point gives its stress', /σ3 -?[\d.e-]+ MPa round the wall here/.test(t.text('toast3')), t.text('toast3'));
+  t.frame(); t.tapNode('c1:2'); ok('A2 tapping a point gives its stress', /σ3 -?[\d.e-]+ MPa round the wall here/.test(t.text('toast3')), t.text('toast3'));
   t.click('#b3Details');
   ok('A2 details list the stress results', /Stress in the member walls/.test(t.text('det3Body')) && /zero in beam theory/.test(t.text('det3Body')) && t.doc.querySelectorAll('#det3Body table')[1].rows.length === 9, t.text('det3Body').slice(0, 200));
   t.click('#details3 [data-x3]');

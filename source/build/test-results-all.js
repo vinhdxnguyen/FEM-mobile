@@ -23,7 +23,14 @@ function rangeCheck(t, sc, id, where) {
   const opts = Array.from($('Unit').options).map((o) => o.value);
   ok(opts.join() === U.map((q) => q[0]).join() && $('Unit').value === U[0][0], nm + 'units offered ' + opts.join(), $('Unit').value);
   let c = rg.cur();
-  ok(c && Number.isFinite(c.d[0]) && Number.isFinite(c.d[1]) && c.R[1] > c.R[0] && !c.own && $('Full').disabled, nm + 'full range at first', c && JSON.stringify([c.d, c.R]));
+  const can = kd === 's' && sc.pre !== 'rg';   // the stresses of the 3D screens start with the Auto range
+  ok(c && Number.isFinite(c.d[0]) && Number.isFinite(c.d[1]) && c.R[1] > c.R[0] && !c.own && c.can === can && $('Auto').hidden === !can, nm + 'a range of its own at first', c && JSON.stringify([c.d, c.R]));
+  if (can) {
+    const m = Math.max(-c.d[0], c.d[1]);
+    ok(c.how === 'auto' && $('Auto').classList.contains('on') && !$('Full').classList.contains('on') && (c.cut ? m > 1.5 * c.R[1] : nearRel(c.R[1], m || 1)) && (c.f.signed ? c.R[0] === -c.R[1] : c.R[0] === 0), nm + 'Auto at first', JSON.stringify([c.d, c.R, c.cut]));
+    t.click('#' + sc.pre + 'Full'); c = rg.cur();
+    ok(c.how === 'full' && nearRel(c.R[1], m || 1) && $('Full').classList.contains('on') && !$('Auto').classList.contains('on'), nm + 'Full range', JSON.stringify([c.d, c.R]));
+  } else ok($('Full').disabled, nm + 'the full range at first');
   ok(nearRel(+$('Max').value, +(c.R[1] * U[0][1]).toPrecision(4)) && nearRel(+$('Min').value || 0, +(c.R[0] * U[0][1]).toPrecision(4) || 0), nm + 'the boxes show the full range', $('Min').value + ' ' + $('Max').value);
   // each unit: the readout, the boxes and Details follow
   for (const [u, k] of U) {
@@ -52,12 +59,12 @@ function rangeCheck(t, sc, id, where) {
   // Full range puts it back
   t.click('#' + sc.pre + 'Full'); sc.frame();
   c = rg.cur();
-  ok(!c.own && !ui.ranges[id] && $('Full').disabled, nm + 'Full range resets it');
+  ok(!c.own && c.how === 'full' && (can ? ui.ranges[id] === 'full' : !ui.ranges[id] && $('Full').disabled), nm + 'Full range resets it');
   // the Go key on the phone keyboard sends the form: it applies a range the same way
   $('Min').value = String(a * k0); $('Max').value = String(b * k0);
   const go = new t.win.Event('submit', { bubbles: true, cancelable: true }); $('Range').dispatchEvent(go);
   ok(go.defaultPrevented && rg.cur().own && nearRel(rg.cur().R[1], b), nm + 'the Go key applies it', JSON.stringify(rg.cur().R));
-  t.click('#' + sc.pre + 'Full');
+  t.click('#' + sc.pre + (can ? 'Auto' : 'Full')); ok(!ui.ranges[id] && rg.cur().how === (can ? 'auto' : 'full'), nm + 'back to how it starts');
   ok(t.errors.length === 0, nm + 'no errors', t.errors);
 }
 

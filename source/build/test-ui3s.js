@@ -268,13 +268,16 @@ function centreU(t, k) { const ex = t.ex(), r = t.ui().result, X = ex.model.X; l
     const fsel = t.doc.getElementById('resSField');
     ok(fsel.options.length === 10 && fsel.value === 'vm', id + ': the list has movement, von Mises, six components and two principal stresses', fsel.options.length + ' ' + fsel.value);
     for (const c of ['xx', 'yy', 'zz', 'xy', 'yz', 'zx', 'p1', 'p3']) {
-      t.setInput('#resSField', 'vm', 'change'); t.setInput('#resSField', c, 'change'); t.frame();
+      t.setInput('#resSField', 'vm', 'change'); t.setInput('#resSField', c, 'change'); t.texts.length = 0; t.frame();
       const why = r.field.zero(c), nm = { xx: 'σxx', yy: 'σyy', zz: 'σzz', xy: 'τxy', yz: 'τyz', zx: 'τzx', p1: 'σ1', p3: 'σ3' }[c];
       if (why) { ok(t.S().field === 'vm' && fsel.value === 'vm' && toast(t) === why, id + ' ' + c + ': cannot arise, says why: ' + toast(t)); continue; }
       const F = r.field.get(c, t.S().face);
       ok(t.S().field === c && new RegExp('^' + nm + ' -?[\\d.e-]+ to -?[\\d.e-]+ MPa$').test(t.text('resSMax')), id + ' ' + c + ': ' + t.text('resSMax'));
       ok(t.texts.slice(-14).some((q) => q.indexOf(nm + ', ') === 0 && /MPa, plus in tension$/.test(q)) && t.texts.slice(-14).indexOf('0') >= 0, id + ' ' + c + ': a colour scale from minus through 0 to plus', t.texts.slice(-14).join('|'));
-      { const top = Math.max(-F.lo, F.hi), m = t.ui().maxShown; ok(t.ex().model.solids ? m >= top * (1 - 1e-6) : Math.abs(m - top) <= 1e-6 * m, id + ' ' + c + ': the scale runs to the larger end, of the plates or of the solid cells beside them'); }
+      { const top = Math.max(-F.lo, F.hi), sc = t.api().scale(c), q = t.api().hot(c).q, m = Math.max(-sc.d[0], sc.d[1]);
+        ok(t.ex().model.solids ? m >= top * (1 - 1e-6) : Math.abs(m - top) <= 1e-6 * m, id + ' ' + c + ': the full range runs to the larger end, of the plates or of the solid cells beside them');
+        ok(sc.how === 'auto' && sc.cut === (q > 0 && m > 1.5 * q) && Math.abs(t.ui().maxShown - (sc.cut ? q : m)) <= 1e-6 * m, id + ' ' + c + ': Auto ends at what 99 % of the surface stays below, where a peak stands out', [q, m, t.ui().maxShown].join(' '));
+        ok(t.texts.slice(-14).some((x) => /^Lowest .*, highest /.test(x)) === sc.cut, id + ' ' + c + ': the scale then says what the lowest and the highest are'); }
     }
     if (t.ex().kind === 'shell') {
       t.setInput('#resSField', 'xx', 'change'); t.frame();

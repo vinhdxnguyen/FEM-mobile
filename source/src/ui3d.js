@@ -69,7 +69,7 @@
   }
   var S = defaults();
   var ui = { wMore: false, on: false, grp: 'cc', mode: 'view', sup: 'pin', kind: 'F', axis: 0, sign: 1, vec: [1, 1, 0], useVec: false, wat: null, val: { F: 2.5, M: 100, q: 50, p: 1 }, pw: false, wvec: [1, 0, 0], sel3: { on: 'p', way: 'tap', L: { p: [], m: [], f: [] } }, box3: null, rm: { way: 'tap', what: 'both', items: null, src: '' }, result: null, fit: null, elastic: false, scale: 1, anim: 1,
-    modes: null, modeIx: 0, amp: 1, field: 'u', ss: null, sc: null, ranges: {}, uLo: 0, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
+    modes: null, modeIx: 0, amp: 1, field: 'u', ss: null, sc: null, ranges: {}, pin: null, pinAt: -1, pinBox: null, look: null, uLo: 0, maxShown: 0, maxNode: -1, maxNodeDisp: 0, lastAdd: null };
   var cam = { az: S.az, el: S.el, s: 4, ox: 0, oy: 0, fitted: false, auto: true };
   var cv, ov, rctx, ctx, stage, cw = 0, ch = 0, rs = 1, rd = 1, os = 1, soft = false, bw = 0, bh = 0, img = null, zb = null, idb = null, pal, brand0 = '', PIC = window.FEMDraw;   // PIC: the picture and its depth, drawn by draw3.js for both 3D screens
   var M = null, SK = null, keyIx = Object.create(null), memIx = Object.create(null), fIx = Object.create(null), nV = 0, W0 = null, W1 = null, D = null, T = null, X0 = null, Y0 = null, Z0 = null, X1 = null, Y1 = null, Z1 = null, XS = null, YS = null, C = null, CL = false, BB = [[0, 0], [0, 0], [0, 0]];
@@ -153,7 +153,7 @@
     var t = $('toast3'); if (t && !t.hidden && /^Working out/.test(t.textContent)) hideToast();
   }
   function remodel() {
-    stopModes();
+    stopModes(); lookBack();
     var o = S.opts, i, n0 = S.supports.length + S.loads.length + S.dloads.length + S.floads.length;
     M = FEM3.floater(floaterOpts());
     SK = FEM3.skin(M); keyIx = Object.create(null); memIx = Object.create(null);
@@ -178,7 +178,7 @@
       var z = 0; f.v.forEach(function (v) { z += SK.V[v][2]; }); z /= f.v.length; f.zc = z; f.wet = z < -0.01;
       f.oid = f.kind === 'bulk' ? 2000 + f.member : f.kind === 'deck' ? 1000 : f.kind === 'keel' ? 1001 : f.kind === 'side' ? 1010 + f.member : f.kind === 'cap' ? 200 + 2 * f.member + (z > 0 ? 1 : 0) : 100 + f.member;
     });
-    ui.result = null; ui.modes = null; D = null;
+    ui.result = null; ui.modes = null; D = null; ui.pin = ui.pinBox = null; ui.pinAt = -1;
     return n0 - (S.supports.length + S.loads.length + S.dloads.length + S.floads.length);
   }
   function setWet() { var zw = S.water.on && ui.wat ? ui.wat.zwl : S.water.on ? GEO.zk + S.water.draft : 0; SK.faces.forEach(function (f) { f.wet = f.zc < zw - 0.01; }); }
@@ -301,10 +301,10 @@
   function frame(now) {
     raf = 0; if (!ui.on || !img) return;
     now = now || clock();
-    var B = basis(), def = showing(), i, f = 1, more = false;
+    var more = !!FLY && flyStep(clock()), B = basis(), def = showing(), i, f = 1;
     if (def) {
       if (ui.mode === 'modes') { if (!calm) { f = Math.sin(2 * PI * (now - animT0) / 1700); more = true; } }
-      else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = ui.anim < 1; }
+      else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = more || ui.anim < 1; }
     }
     PIC.clear();
     project(W0, B, X0, Y0, Z0);
@@ -453,6 +453,7 @@
       if (ui.box3) { var b3 = ui.box3; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeRect(Math.min(b3[0], b3[2]), Math.min(b3[1], b3[3]), Math.abs(b3[2] - b3[0]), Math.abs(b3[3] - b3[1])); ctx.globalAlpha = 0.08; ctx.fillRect(Math.min(b3[0], b3[2]), Math.min(b3[1], b3[3]), Math.abs(b3[2] - b3[0]), Math.abs(b3[3] - b3[1])); ctx.globalAlpha = 1; ctx.setLineDash([]); }
     }
     if (ui.mode === 'erase') drawRm(B);
+    ui.pinBox = null; if (def && ui.mode === 'result' && ui.pin) drawPin();
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
       var ca = S.clip.axis, c1 = (ca + 1) % 3, c2 = (ca + 2) % 3, pd = 1.5;
@@ -470,19 +471,59 @@
     for (i = 0; i < 3; i++) { var a = sdir(B, i, 1); ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + a[0] * 20, cy + a[1] * 20); ctx.stroke(); label(AX[i], cx + a[0] * 28, cy + a[1] * 28, cols[i]); }
     /* colour scale */
     if (def) {
-      var w = 140, x0 = cw - w - 12, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+      var w = !modes && ui.sc && ui.sc.f.signed ? 180 : 140, x0 = cw - w - 12, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0);
       for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
       ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
       if (!modes && ui.sc) {   // a mark at an end says that some values lie beyond it and take its colour
-        var fs = fieldOf(ui.field), sc = ui.sc, E = FEMRange.ends(sc);
-        label(E.lo, x0, y0 - 9, pal.text, 'left'); label(E.hi + ' ' + sc.u, x0 + w, y0 - 9, pal.text, 'right');
-        if (E.zero >= 0 && FEMRange.zeroFits(ctx, E.lo, E.hi + ' ' + sc.u, x0, w, x0 + w * E.zero)) label('0', x0 + w * E.zero, y0 - 9, pal.text, 'center');
-        if (fs.id !== 'u' || sc.own) label((fs.id === 'u' ? 'Movement' : fs.name + (fs.signed ? ', plus in tension' : '')) + (sc.own ? ', range set by hand' : ''), x0 + w, y0 - 24, pal.text, 'right');
+        var fs = fieldOf(ui.field), sc = ui.sc, E = FEMRange.ends(sc), hiT = E.hi + (fs.signed ? '' : ' ' + sc.u), num = function (v) { return FEMRange.num(v * sc.k); };   // both ends of a signed stress and its 0 fill the bar: its unit stands in the title
+        label(E.lo, x0, y0 - 9, pal.text, 'left'); label(hiT, x0 + w, y0 - 9, pal.text, 'right');
+        if (E.zero >= 0 && FEMRange.zeroFits(ctx, E.lo, hiT, x0, w, x0 + w * E.zero)) label('0', x0 + w * E.zero, y0 - 9, pal.text, 'center');
+        if (fs.id !== 'u' || sc.own) label((fs.id === 'u' ? 'Movement' : fs.name + (fs.signed ? ', ' + sc.u + ', plus in tension' : '')) + (sc.own ? ', range set by hand' : ''), x0 + w, y0 - 24, pal.text, 'right');
+        if (sc.cut) label(fs.signed ? 'Lowest ' + num(sc.d[0]) + ', highest ' + num(sc.d[1]) : 'Highest ' + num(sc.d[1]) + ' ' + sc.u, x0 + w, y0 - 39, pal.text, 'right');   // the Auto range ends below the largest: what that is
       } else {
         label('0', x0, y0 - 9, pal.text, 'left');
         label(fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg', x0 + w, y0 - 9, pal.text, 'right');   // for a mode: the largest movement of the shape at unit modal mass
       }
     }
+  }
+
+  /* ---------- the pin on the highest stress (see hotspot.js) ---------- */
+  function pinSpot() {
+    var i = ui.pin.i, a = XS[i] | 0, b = YS[i] | 0, z = (XS === X1 ? Z1 : Z0)[i];
+    return { x: sx(i), y: sy(i), seen: a >= 0 && b >= 0 && a < bw && b < bh && !(CL && C[i] > CEPS) && z >= zb[b * bw + a] - ui.pin.deep };
+  }
+  function drawPin() {
+    var q = pinSpot(), h = FEMHot.PINH, back = !!ui.look && ui.look.i === ui.pin.i, a = fmtR(ui.pin.v, 's'), b = FEMHot.words(back, q.seen, fieldOf(ui.field).signed ? 'largest' : 'highest'), w, x, y;
+    if (q.x > -20 && q.x < cw + 20 && q.y > -5 && q.y < ch + 30) FEMHot.pin(ctx, q.x, q.y, q.seen, pal.strong, pal.halo);
+    font(12, true); w = Math.max(ctx.measureText(a).width, ctx.measureText(b).width) / 2; x = clamp(q.x, 6 + w, cw - 6 - w); y = q.y - h - 30;
+    if (y < 34) y = q.y + 14; y = clamp(y, 34, ch - 76);   // below the pin where there is no room above, and clear of the section's name and the colour scale
+    label(a, x, y, pal.strong); label(b, x, y + 14, pal.strong); ui.pinBox = FEMHot.boxes([x - w, y - 8, x + w, y + 22], q.x, q.y);
+  }
+  /* A tap on the pin turns the view to it; another one goes back to the view, and to the section, from before. */
+  function goPin() {
+    var L = ui.look, i = ui.pin.i, q = pinSpot(), at = [W0[3 * i], W0[3 * i + 1], W0[3 * i + 2]], to = [W1[3 * i], W1[3 * i + 1], W1[3 * i + 2]], way = null, size = modelSize(), nr = null, T3 = [], P = W0;
+    if (L && L.i === i) { ui.look = null; setSection(L.clip); fly(L.cam, to); sync(); return; }
+    var home = L || { cam: { az: cam.az, el: cam.el, s: cam.s, ox: cam.ox, oy: cam.oy, auto: cam.auto }, clip: Object.assign({}, S.clip) };
+    if (!(q.seen && CL)) {
+      SK.faces.forEach(function (f) { if (!nr && f.kind !== 'bulk' && f.v.indexOf(i) >= 0) nr = f.g.n; if (f.kind !== 'bulk') for (var k = 1; k < f.v.length - 1; k++) T3.push(f.v[0], f.v[k], f.v[k + 1]); });
+      way = FEMHot.look({ p: at, n: nr, one: !!nr, d: basis().d, size: size, near: 0.01 * size, box: BB, sets: [{ P: P, T: T3, cut: true }] });
+    }
+    var c = way && way.clip; home.i = i; ui.look = home;
+    if (way && (c || CL)) setSection(c ? { on: true, axis: c.axis, pos: c.at, sgn: c.sgn } : Object.assign({}, S.clip, { on: false }));
+    fly({ az: way ? way.az : cam.az, el: way ? way.el : cam.el, s: Math.max(cam.s, Math.min(cw, ch) / (0.3 * size)), x: cw / 2, y: ch / 2, auto: false }, to);
+    if (c) toast(FEMHot.INSIDE, '', 6000); else if (!way && !q.seen) toast(FEMHot.NOWAY, '', 5000);
+    sync();
+  }
+  function lookBack() { if (ui.look) { S.clip = Object.assign({}, ui.look.clip); Object.assign(cam, ui.look.cam); } ui.look = FLY = null; }   // the view and the section from before the way to the pin come back, at once
+  function setSection(c) { S.clip = Object.assign({}, c); setClip(); save(); resizeSoon(); }
+  var FLY = null;   // the view on its way to another one
+  function fly(v, to) {
+    FLY = { step: FEMHot.flight(cam, v, to, clock()), auto: !!v.auto }; cam.auto = false;
+    if (calm) { flyStep(Infinity); draw(); } else moving();
+  }
+  function flyStep(now) {
+    if (FLY.step(now)) return true;
+    cam.auto = FLY.auto; FLY = null; if (soft) { soft = false; sizes(); } saveSoon(); return false;
   }
 
   /* ---------- solving and results ---------- */
@@ -516,10 +557,39 @@
   function mm(v) { return fmtR(v, 'u'); }
   /* the lowest and highest of the result on show, in m or Pa */
   function dataOf() { return ui.field === 'u' ? [ui.uLo, ui.maxShown] : ui.ss ? [ui.ss.lo, ui.ss.hi] : [0, 0]; }
-  /* the colour scale: the range set by hand for this result, or its full range, and the unit */
+  /* The size of the stress on show that 99 % of the drawn hull stays below: its walls, caps and struts, all of them, whatever is turned away or cut. The bulkheads and
+     stiffeners inside are left out, since only a section shows them. Each corner of a face stands for its share of the face's area, a strut for the wall of its tube. */
+  function hullPoints() {
+    if (SK.shares) return SK.shares;
+    var ix = [], W = [];
+    SK.faces.forEach(function (f) {
+      if (f.kind === 'bulk') return; var n = [0, 0, 0], k, m = f.v.length;
+      for (k = 0; k < m; k++) { var a = SK.V[f.v[k]], b = SK.V[f.v[(k + 1) % m]]; n[0] += a[1] * b[2] - a[2] * b[1]; n[1] += a[2] * b[0] - a[0] * b[2]; n[2] += a[0] * b[1] - a[1] * b[0]; }
+      f.v.forEach(function (v) { ix.push(v); W.push(Math.hypot(n[0], n[1], n[2]) / 2 / m); });
+    });
+    SK.lines.forEach(function (l) { if (l.inner) return; var a = SK.V[l.v[0]], b = SK.V[l.v[1]], w = PI * l.w * Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) / 2; ix.push(l.v[0], l.v[1]); W.push(w, w); });
+    return (SK.shares = { ix: ix, W: W, V: new Float32Array(ix.length) });
+  }
+  function hot() {
+    if (ui.field === 'u' || !ui.ss) return null; if (ui.ss.q !== undefined) return ui.ss.q;
+    var H = hullPoints(), i; for (i = 0; i < H.ix.length; i++) H.V[i] = ui.ss.v[H.ix[i]];
+    return (ui.ss.q = FEMHot.below(H.V, H.W, H.ix.length));
+  }
+  /* The point of the drawn hull for the pin: where the largest size is, or at the same place along the member where that lies on its axis. Of alike sides it keeps the one it had, else takes the one nearest the eye. */
+  function placePin() {
+    ui.pin = null; if (ui.field === 'u' || !ui.ss) { ui.pinAt = -1; return; }
+    var s = ui.ss, top = -s.lo > s.hi ? s.lo : s.hi, m = Math.abs(top), H = hullPoints(), d = basis().d, big = 0, at = -1, best = -Infinity, i, v, z; if (!(m > 0)) return;
+    for (i = 0; i < H.ix.length; i++) big = Math.max(big, Math.abs(s.v[H.ix[i]]));
+    for (i = 0; i < H.ix.length; i++) {
+      v = H.ix[i]; z = Math.abs(s.v[v]); if (z >= 0.98 * big && v === ui.pinAt) { at = v; break; } if (z < 0.998 * big) continue;
+      z = W0[3 * v] * d[0] + W0[3 * v + 1] * d[1] + W0[3 * v + 2] * d[2]; if (z > best + 1e-6) { best = z; at = v; }
+    }
+    ui.pinAt = at; if (at >= 0) ui.pin = { i: at, v: top, deep: SK.lines.some(function (l) { return !l.inner && l.v.indexOf(at) >= 0; }) ? 1.5 : 0.3 };   // deep: how far under what is drawn it still counts as seen; a strut is drawn round its axis
+  }
+  /* the colour scale: the Auto range, the full range or one set by hand for this result (see scale() in ui.js), and the unit */
   function scaleOf() {
-    var f = fieldOf(ui.field), kd = FEMRange.kindOf(f.id), u = resUnit(kd), d = dataOf(), own = ui.ranges[f.id];
-    return { kd: kd, u: u, k: FEMRange.factor(kd, u), d: d, R: own ? own.slice() : FEMRange.auto(!!f.signed, d[0], d[1]), own: !!own };
+    var f = fieldOf(ui.field), kd = FEMRange.kindOf(f.id), u = resUnit(kd), d = dataOf();
+    return FEMRange.scale(f, kd, u, d, ui.ranges[f.id], hot());
   }
   function setField(rescale) {
     var r = ui.result; if (!r) return;
@@ -543,7 +613,8 @@
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * modelSize() / mx) : 1;
     ui.ss = null;
     if (ui.field !== 'u') ui.ss = FEM3.skinStress(SK, r, ui.field);   // color by the stress in the member walls instead of the movement
-    var sc = ui.sc = scaleOf(), R = sc.R;   // a signed stress has 0 in the middle of its full range; values beyond a range set by hand take the end colours
+    var sc = ui.sc = scaleOf(), R = sc.R;   // a signed stress has 0 in the middle of its full range; values beyond the range take the end colours
+    placePin();
     for (i = 0; i < nV; i++) T[i] = FEMRange.t(ui.ss ? ui.ss.v[i] : T[i], R);
   }
   function replay() { ui.anim = 0; animT0 = clock(); draw(); }
@@ -680,7 +751,7 @@
   function anchor2() { var t = two(); ui.box3 = null; gest = { kind: 'two', cx: t.cx, cy: t.cy, d: t.d, moved: true }; }
   function onDown(e) {
     if (e.pointerType === 'mouse' && e.button > 2) return;
-    blurLoad();
+    blurLoad(); FLY = null;
     if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; still(); }   // a finger whose end never arrived must not turn the next touch into a pinch
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
     var p = pos(e); ptrs[e.pointerId] = p;
@@ -712,7 +783,7 @@
     else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
     else anchor2();
   }
-  function onWheel(e) { var p = pos(e); zoomAt(p[0], p[1], Math.exp(-clamp(e.deltaY, -200, 200) * 0.0022)); draw(); saveSoon(); if (e.cancelable) e.preventDefault(); }
+  function onWheel(e) { var p = pos(e); if (FLY) { FLY = null; still(); } zoomAt(p[0], p[1], Math.exp(-clamp(e.deltaY, -200, 200) * 0.0022)); draw(); saveSoon(); if (e.cancelable) e.preventDefault(); }
 
   function nearNode(x, y, ok) {
     var best = -1, bd = 34 * 34;
@@ -967,6 +1038,7 @@
       if (m >= 0) { S.dloads = S.dloads.filter(function (q) { return memIx[q.member] !== m; }); removed('Line load removed from ' + lower(M.members[m].name) + '.', before); return; }
       toast('Tap a support or a load to remove it.'); return;
     }
+    if (ui.mode === 'result' && ui.result && FEMHot.hit(ui.pinBox, x, y)) { goPin(); return; }
     n = nearNode(x, y); if (n < 0) return;
     var nd = M.nodes[n], txt = nd.name + ' (x ' + trim(nd.x, 2) + ', y ' + trim(nd.y, 2) + ', z ' + trim(nd.z, 2) + ' m)';
     if (ui.mode === 'result' && ui.result) { var U = ui.elastic ? ui.fit.U : ui.result.U; txt += ': moves ' + mm(Math.hypot(U[6 * n], U[6 * n + 1], U[6 * n + 2])) + (ui.elastic ? ' from the rigid position' : '');
@@ -1322,7 +1394,7 @@
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) add(exRow, '<button class="btn" id="b3Ex">' + NAME3 + '</button>', exRow.firstChild);   // first among the beams
     var how2 = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
-    if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode; pick how many beside it or in Parameters, up to 30.</li></ol></div>', how2.nextSibling);
+    if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode; pick how many beside it or in Parameters, up to 30.</li><li><b>Range</b> under the picture has <b>Auto</b>, which stresses start with: the colours end at the stress that 99 % of the surface stays below, where a peak would else leave everything blue, and the scale also names the highest. <b>Full range</b> runs to the highest, or type two numbers. The pin marks the highest stress: tap it to see it close by, and again to go back.</li></ol></div>', how2.nextSibling);
     /* picked from a menu, the floater asks next for the case to start with: one of the ready-made ones, or none */
     cv = $('cv3'); rctx = cv.getContext('2d'); ov = $('ov3'); ctx = ov.getContext('2d');
   }
@@ -1350,7 +1422,7 @@
     cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
     if ($('b3Ex')) $('b3Ex').addEventListener('click', function () { var was = ui.on; $('backdrop').click(); if (was) return; open(); askCase(); });   // picked again where it already is: the menu only closes
-    $('b3Fit').addEventListener('click', function () { cam.az = AZ0; cam.el = EL0; fitView(); draw(); saveSoon(); });
+    $('b3Fit').addEventListener('click', function () { if (ui.look) { setSection(ui.look.clip); ui.look = null; sync(); } FLY = null; still(); cam.az = AZ0; cam.el = EL0; fitView(); draw(); saveSoon(); });
     $('b3Menu').addEventListener('click', function () {   // the examples, the same menu as on the other screens, with how to use this one
       each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== '3d'; });
       each('#menu .btnrow .btn', function (b) { var on = b.id === 'b3Ex'; b.classList.toggle('cur', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
@@ -1435,8 +1507,8 @@
     $('b3Details').addEventListener('click', function () { if (ui.result) { details(); openSheet('details3'); } });
     ui.rg = FEMRange.control('rg3', {
       field: function () { return ui.mode === 'result' && ui.result ? fieldOf(ui.field) : null; },
-      data: dataOf,
-      unit: resUnit, setUnit: function (kd, u) { if (kd === 'u') S.unitU = u; else S.unitS = u; },
+      scale: scaleOf,
+      setUnit: function (kd, u) { if (kd === 'u') S.unitU = u; else S.unitS = u; },
       ranges: function () { return ui.ranges; },
       apply: function () { setField(false); save(); sync(); draw(); },
       toast: function (m) { toast(m, '', 6000); }
@@ -1460,6 +1532,7 @@
     $('t3Clip').addEventListener('click', function () {
       var c = S.clip; c.on = !c.on;
       if (c.on) c.sgn = basis().d[c.axis] >= 0 ? 1 : -1;   // the half towards you is taken away
+      if (ui.look) ui.look.clip = Object.assign({}, c);
       setClip(); save(); sync(); draw(); resizeSoon();
     });
     each('[data-ca]', function (b) { b.addEventListener('click', function () {
@@ -1542,9 +1615,10 @@
   /* the moving stopped: the picture is sharp again, and fresh for the next tap */
   function still() { if (soft) { soft = false; sizes(); drawNow(); } }
   /* a closed screen gives its pictures back to the phone; opening it again makes new ones */
-  function rest() { soft = false; img = zb = idb = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
+  function rest() { soft = false; FLY = null; img = zb = idb = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
   function close() {
     if (!ui.on) return;
+    if (ui.look) { lookBack(); setClip(); }
     hideToast(); closeSheets();
     ui.on = false; $('app').classList.remove('m3d'); window.FEMSketch.x.places(); rest();
     var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
@@ -1561,5 +1635,5 @@
   try { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init(); }
   catch (err) { if (window.console) console.error(err); }
   window.FEMSketch3D = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, askCase: askCase, solve: solve, setMode: setMode, tap: tap, fit: fitView, draw: frame, runModes: runModes,
-    model: function () { return M; }, skin: function () { return SK; }, setClip: function (c) { for (var k in c) if (has(S.clip, k)) S.clip[k] = c[k]; setClip(); sync(); }, clipValues: function () { return C; }, box: function () { return BB; }, MATS: MATS, EXAMPLE: EXAMPLE, screen: function (v) { return [sx(v), sy(v)]; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, FEM3: FEM3, tints: function () { return T; } };
+    model: function () { return M; }, skin: function () { return SK; }, pin: function () { return ui.pin && ui.pinBox ? Object.assign({ spot: pinSpot(), box: ui.pinBox }, ui.pin) : null; }, scale: scaleOf, setClip: function (c) { for (var k in c) if (has(S.clip, k)) S.clip[k] = c[k]; setClip(); sync(); }, clipValues: function () { return C; }, box: function () { return BB; }, MATS: MATS, EXAMPLE: EXAMPLE, screen: function (v) { return [sx(v), sy(v)]; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, FEM3: FEM3, tints: function () { return T; } };
 })();

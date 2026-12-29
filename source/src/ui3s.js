@@ -29,7 +29,7 @@
   var VIEW = { panel: [-0.62, -0.42] };   // the stiffeners are under the plate, so that one starts seen from below
   function homeView() { var v = VIEW[S.id]; cam.az = v ? v[0] : AZ0; cam.el = v ? v[1] : EL0; }
   var S = { v: 1, id: 'plate', level: 1, mesh: true, field: 'vm', face: 1, unitU: 'mm', unitS: 'MPa', nm: FEMCount.START.s, open: false, az: AZ0, el: EL0, cfg: {}, opt: {}, ov: 3, clip: { on: false, axis: 1, f: 0.5, sgn: 1 } };
-  var ui = { ranges: {}, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
+  var ui = { ranges: {}, cut: {}, pin: null, pinBox: null, look: null, sc: null, on: false, mode: 'view', sel: null, result: null, modes: null, modeIx: 0, amp: 1, scale: 1, anim: 1, maxShown: 0, probe: -1, play: true, pk: 'part', sf: 'f', sw: 'tap', sels: { n: [], e: [], f: [] }, box: null, dropped: 0, rm: { way: 'tap', what: 'both', items: null, src: '' } };
   var cam = { az: AZ0, el: EL0, s: 20, ox: 0, oy: 0, fitted: false, auto: true };
   var EX = null, CFG = null, SHELL = true, ND = 6, nn = 0, nF = 0, size = 1;
   /* the surface of the parts that are not elements (beams as tubes or boxes, links and springs as sticks, masses as blocks):
@@ -56,23 +56,87 @@
   function resUnit(kd) { return kd === 'u' ? S.unitU : S.unitS; }
   function fmtR(v, kd) { var u = resUnit(kd); return FEMRange.num(v * FEMRange.factor(kd, u)) + ' ' + u; }
   /* the lowest and highest of the result on show, in m or Pa */
-  function dataOf(f) {
-    var r = ui.result, lo = Infinity, hi = -Infinity, i, v;
-    if (f.id === 'u' && r.span) return r.span;   // a state from a run in time keeps the scale of the whole run
-    if (f.id === 'u') { for (i = 0; i < nn; i++) { v = Math.hypot(r.U[i * ND], r.U[i * ND + 1], r.U[i * ND + 2]); if (v < lo) lo = v; if (v > hi) hi = v; } }
-    else if (f.id === 'vm') { for (i = 0; i < 4 * nF; i++) { v = r.vm[FV[i]]; if (v < lo) lo = v; if (v > hi) hi = v; } if (SK) { v = Math.max(skinVm(r).top, skinVm(r).sTop); if (v > hi) hi = v; if (!isFinite(lo)) lo = 0; } }
-    else { var c = curField(); lo = c.lo; hi = c.hi; if (SK && FEMS.nSolids(EX.model)) { var sf = skinSolid(r, f.id); if (sf.lo < lo) lo = sf.lo; if (sf.hi > hi) hi = sf.hi; } }
+  function dataOf(f, r) {
+    var lo = Infinity, hi = -Infinity, i, v;
+    if (f.id !== 'u') return hotOf(f, r).d;
+    if (r.span) return r.span;   // a state from a run in time keeps the scale of the whole run
+    for (i = 0; i < nn; i++) { v = Math.hypot(r.U[i * ND], r.U[i * ND + 1], r.U[i * ND + 2]); if (v < lo) lo = v; if (v > hi) hi = v; }
     return isFinite(lo) ? [lo, hi] : [0, 0];
+  }
+  /* ---------- where the stress is highest ----------
+     For a stress, on the whole drawn surface: the meshed walls or the skin of the solids, and the beams and cells that take a colour with them. All of it counts, also what is
+     turned away, hidden by another part or cut away by the section plane, so neither turning the model nor moving the plane changes the colours.
+     { d: the lowest and highest value, q: the size that 99 % of that surface stays below, pin: the place of the largest size: k 'n' on the node i of the mesh or 's' on the
+     point i of the drawn parts, v the value, h the size of what is drawn there, cut: whether the section plane cuts it, at: which corner of what is drawn; near: the corners
+     within 2 % of the largest }. Worked out once for each result. */
+  var HOT = new WeakMap(), HV = null;
+  function quadArea(P, a, b, c, e) {
+    var ux = P[3 * c] - P[3 * a], uy = P[3 * c + 1] - P[3 * a + 1], uz = P[3 * c + 2] - P[3 * a + 2], vx = P[3 * e] - P[3 * b], vy = P[3 * e + 1] - P[3 * b + 1], vz = P[3 * e + 2] - P[3 * b + 2];
+    return Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+  }
+  function areas() {   // of each face, at each of its corners: first the mesh, then the parts
+    if (EX.areas) return EX.areas;
+    var nq = SK ? SK.ql.length : 0, W = new Float32Array(4 * (nF + nq)), i, k, a;
+    for (i = 0; i < nF; i++) { a = quadArea(W0, FN[4 * i], FN[4 * i + 1], FN[4 * i + 2], FN[4 * i + 3]); for (k = 0; k < 4; k++) W[4 * i + k] = a; }
+    for (i = 0; i < nq; i++) { a = quadArea(SW0, SK.quad[4 * i], SK.quad[4 * i + 1], SK.quad[4 * i + 2], SK.quad[4 * i + 3]); for (k = 0; k < 4; k++) W[4 * (nF + i) + k] = a; }
+    return (EX.areas = W);
+  }
+  /* a stress at the points of the drawn parts, or null where they have none: a beam has its own stress along its wall, shown for von Mises; the components in the picture's axes belong to the meshed walls and the solid cells */
+  function skinValues(f, r) { return !SK ? null : f.id === 'vm' ? skinVm(r).v : FEMS.nSolids(EX.model) ? skinSolid(r, f.id).v : null; }
+  function cutPart(q) { return SK.kind[q] === 5 || (SK.ql[q] >= 0 && EX.model.lines[SK.ql[q]].cut === true); }
+  function hotOf(f, r) {
+    var key = f.id + (f.signed ? ':' + S.face : ''), all = HOT.get(r), c, fv, sv, W, n, i, j, k, v, top = -1, at = -1, lo = Infinity, hi = -Infinity, o;
+    if (!all) HOT.set(r, all = {}); if (all[key]) return all[key];
+    c = f.signed ? r.field.get(f.id, S.face) : null; fv = c ? c.v : r.vm; sv = skinValues(f, r); W = areas(); n = W.length;
+    if (!HV || HV.length < n) HV = new Float32Array(n);
+    function take(v, i) { var a = v < 0 ? -v : v; HV[i] = v; if (a > top) { top = a; at = i; } if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (i = 0; i < 4 * nF; i++) take(fv[FV[i]], i);
+    for (i = 4 * nF; i < n; i += 4) {
+      j = i - 4 * nF; k = sv ? sv[SK.quad[j]] + sv[SK.quad[j + 1]] + sv[SK.quad[j + 2]] + sv[SK.quad[j + 3]] : NaN;
+      if (k === k) for (k = 0; k < 4; k++) take(sv[SK.quad[j + k]], i + k); else HV[i] = HV[i + 1] = HV[i + 2] = HV[i + 3] = NaN;   // no value there: it keeps its own colour
+    }
+    o = { q: FEMHot.below(HV, W, n), d: null, pin: null, near: [] };
+    if (top > 1e-6 * r.maxVm) { o.pin = pinOn(at, HV[at]); for (i = 0; i < n; i++) if ((HV[i] < 0 ? -HV[i] : HV[i]) >= 0.98 * top) o.near.push(i, HV[i]); } else o.q = 0;   // smaller than that it is the rounding of a stress that is zero
+    /* the largest may lie off the drawn points: inside a solid, or in a beam that is drawn as one of many bars */
+    if (c) { if (c.lo < lo) lo = c.lo; if (c.hi > hi) hi = c.hi; k = -lo > hi; j = k ? c.loAt : c.hiAt; v = k ? c.lo : c.hi; } else { j = r.maxVmAt; v = r.maxVm; if (v > hi) hi = v; }
+    if (o.pin && j >= 0 && Math.abs(v) > 1.001 * top) { o.pin.k = 'n'; o.pin.i = j; o.pin.v = v; o.pin.cut = true; o.near = []; top = Math.abs(v); }
+    if (!c && SK && skinVm(r).top > hi) { hi = skinVm(r).top; if (hi > 1.001 * top) barPin(o, skinVm(r)); }
+    if (!c && o.pin) o.pin.v = hi;
+    o.d = isFinite(lo) ? [lo, hi] : [0, 0];
+    return (all[key] = o);
+  }
+  /* the pin on the beam with the highest stress where bars are drawn in its place: on the most stressed point of a bar beside its more stressed end */
+  function barPin(o, sv) {
+    var l = EX.model.lines[sv.topAt], X = EX.model.X, best = -1, bd = Infinity, i, n, d; if (!l || !o.pin) return;
+    n = sv.topEnd ? l.b : l.a;
+    for (i = 0; i < SK.nv; i++) { if (!(sv.v[i] === sv.v[i])) continue; d = Math.hypot(SW0[3 * i] - X[3 * n], SW0[3 * i + 1] - X[3 * n + 1], SW0[3 * i + 2] - X[3 * n + 2]) - 0.01 * size * sv.v[i] / sv.top; if (d < bd) { bd = d; best = i; } }
+    if (best >= 0) { o.pin.k = 's'; o.pin.i = best; o.pin.cut = false; o.near = []; }
+  }
+  function pinOn(at, v) { return { k: at < 4 * nF ? 'n' : 's', i: at < 4 * nF ? FN[at] : SK.quad[at - 4 * nF], v: v, h: Math.sqrt(areas()[at]), cut: at < 4 * nF || cutPart((at >> 2) - nF), at: at }; }
+  /* Where the pin goes. In a structure with alike sides several places share the largest stress: it stays where it was while that place is within 2 % of the largest, so that it does not
+     jump about between two answers or while a slider moves; else, of those within 0.2 %, it takes the one nearest the eye. */
+  function choosePin(o) {
+    var p = o.pin, L = o.near, was = ui.pinAt, d = basis().d, i, a, at = -1, best = -Infinity, z, P; if (!p) return (ui.pinAt = null);
+    for (i = 0; i < L.length; i += 2) {
+      a = L[i]; if (was === a) { at = a; break; } if (Math.abs(L[i + 1]) < 0.998 * Math.abs(p.v)) continue;
+      P = a < 4 * nF ? W0 : SW0; z = 3 * (a < 4 * nF ? FN[a] : SK.quad[a - 4 * nF]); z = P[z] * d[0] + P[z + 1] * d[1] + P[z + 2] * d[2]; if (z > best + 1e-6 * size) { best = z; at = a; }
+    }
+    ui.pinAt = at < 0 ? null : at; return at < 0 ? p : pinOn(at, p.v);
   }
   /* von Mises stress in the walls of the beams and rods of this result, at the points of their surface (worked out once). What the parts carry is
      taken from the result, but not for a light state of a run in time, which holds the parts of the resting result beside its own U. */
   function skinVm(r) { return r.skinVm || (r.skinVm = FEMS.skinStress(EX.model, SK, r.U, 'vm', r.solid6, r.light || !r.parts ? null : r.parts.lines)); }
   /* a stress component or principal stress on the faces of the solid cells drawn with the parts (worked out once for each) */
   function skinSolid(r, id) { var c = r.skinS || (r.skinS = {}); return c[id] || (c[id] = FEMS.skinSolid(EX.model, SK, r.U, id, r.solid6)); }
-  /* the colour scale: the range set by hand for this result, or its full range, and the unit */
+  /* the colour scale: the Auto range, the full range or one set by hand for this result (see scale() in ui.js), and the unit.
+     The trained model's answer and the solver's share one: that of the first of the two to be shown, and for a full range that of both. Their difference has its own. */
   function scaleOf(f) {
-    var kd = FEMRange.kindOf(f.id), u = resUnit(kd), d = dataOf(f), own = ui.ranges[f.id];
-    return { kd: kd, u: u, k: FEMRange.factor(kd, u), d: d, R: own ? own.slice() : FEMRange.auto(f.signed, d[0], d[1]), own: !!own };
+    var r = ui.result, kd = FEMRange.kindOf(f.id), d = dataOf(f, r), diff = r.kind === 'diff', fk = diff ? Object.assign({}, f, { key: f.id + ':diff' }) : f, want = ui.ranges[fk.key || f.id];
+    var ck = f.id + ':' + S.face, two = window.FEMMLUI && !diff && !r.heat && !r.timeNote && !r.th ? window.FEMMLUI.pair() : null, sc = FEMRange.scale(fk, kd, resUnit(kd), d, want, f.id === 'u' ? null : hotOf(f, r).q, r.kind === 'ml' && ui.cut[ck]);
+    if (!two || sc.own) return sc;
+    if (sc.how === 'auto') { var was = two.auto[ck]; if (was === undefined) two.auto[ck] = sc.cut ? sc.R[1] : 0; else { sc.cut = was > 0; if (was) sc.R = [f.signed ? -was : 0, was]; } ui.cut[ck] = sc.cut; }
+    if (!sc.cut) { var o = r === two.ml ? two.fe : two.ml, e = o ? dataOf(f, o) : d; sc.R = FEMRange.auto(!!f.signed, Math.min(d[0], e[0]), Math.max(d[1], e[1])); }
+    return sc;
   }
   function save() { try { S.az = cam.az; S.el = cam.el; localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage may be off */ } }
   function saveSoon() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
@@ -486,12 +550,12 @@
   function frame(now) {
     raf = 0; if (!ui.on || !img || !EX) return;
     now = now || clock();
-    var B = basis(), def = showing(), i, f = 1, more = false, t0 = clock();
+    var more = !!FLY && flyStep(clock()), B = basis(), def = showing(), i, f = 1, t0 = clock();
     var hot = def && ui.mode === 'result' && !!ui.result.heat;   // temperatures move nothing: one picture, in colour
     if (hot) ui.anim = 1;
     else if (def) {
       if (ui.mode === 'modes') { if (!calm && ui.play) { f = Math.sin(2 * PI * (now - animT0) / 1700); more = true; } }
-      else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = ui.anim < 1; }
+      else if (ui.anim < 1) { ui.anim = calm ? 1 : clamp((now - animT0) / 900, 0, 1); f = 1 - Math.pow(1 - ui.anim, 3); more = more || ui.anim < 1; }
     }
     zeps = 2.5 / (cam.s * rs) + 1e-6 * size;
     project(W0, B, X0, Y0, Z0);
@@ -792,6 +856,63 @@
     });
     ctx.globalAlpha = 1;
   }
+  /* ---------- the pin on the highest stress ----------
+     Its place in the picture as it is drawn now, and whether it can be seen there. */
+  function pinSpot() {
+    var p = ui.pin, i = p.i; if (p.k === 'n') return { x: sx(i), y: sy(i), seen: vis(i) };
+    var mv = XS === X1, x = mv ? SX1[i] : SX0[i], y = mv ? SY1[i] : SY0[i], z = mv ? SZ1[i] : SZ0[i], a = x | 0, b = y | 0, seen = a >= 0 && b >= 0 && a < bw && b < bh && !(p.cut && CL && SC && SC[i] > 0) && z >= zb[b * bw + a] - 2 * zeps;
+    return { x: x / rs, y: y / rs, seen: seen };
+  }
+  function pinKey() { return ui.pin ? S.field + ui.pin.k + ui.pin.i : ''; }
+  function drawPin() {
+    var q = pinSpot(), x = q.x, y = q.y, r = FEMHot.PINR, h = FEMHot.PINH, what = ui.result.kind === 'diff' ? 'largest error' : fieldOf(S.field).signed ? 'largest' : 'highest', b;
+    placed.push([cw - 200 - insR, ch - 72, cw, ch]);   // the colour scale keeps its corner
+    if (x > -20 && x < cw + 20 && y > -5 && y < ch + 30) { FEMHot.pin(ctx, x, y, q.seen, pal.strong, pal.halo); placed.push([x - r, y - h - r, x + r, y]); }
+    tag(fmtR(ui.pin.v, 's'), FEMHot.words(ui.look && ui.look.key === pinKey(), q.seen, what), x, y - h - 30, pal.strong);
+    b = placed[placed.length - 1]; ui.pinBox = FEMHot.boxes(b, x, y);
+  }
+  /* A tap on the pin turns the view to it: from a side that sees it, near how the model stands now, and close by. Where it lies inside, the section plane opens the model there.
+     Another tap goes back to the view, and to the section, from before. */
+  function goPin() {
+    var L = ui.look, p = ui.pin, q = pinSpot(), v = p.k === 's' ? SW0 : W0, m = p.k === 's' ? SW1 : W1, at = [v[3 * p.i], v[3 * p.i + 1], v[3 * p.i + 2]], to = [m[3 * p.i], m[3 * p.i + 1], m[3 * p.i + 2]], key = pinKey(), way = null, B = basis();
+    if (L && L.key === key) { ui.look = null; setSection(L.clip); fly(L.cam, to); sync(); return; }
+    var home = L || { cam: { az: cam.az, el: cam.el, s: cam.s, ox: cam.ox, oy: cam.oy, auto: cam.auto }, clip: Object.assign({}, S.clip) };
+    if (!(q.seen && CL)) {
+      var tri = function (Q, n) { var T = new Int32Array(6 * n), i, o, j = 0; for (i = 0; i < n; i++) { o = 4 * i; T[j++] = Q[o]; T[j++] = Q[o + 1]; T[j++] = Q[o + 2]; T[j++] = Q[o]; T[j++] = Q[o + 2]; T[j++] = Q[o + 3]; } return T; }, sets = [{ P: W0, T: tri(FN, nF), cut: true }];
+      if (SK) { var ct = new Uint8Array(2 * SK.ql.length); for (var i = 0; i < SK.ql.length; i++) ct[2 * i] = ct[2 * i + 1] = cutPart(i) ? 1 : 0; sets.push({ P: SW0, T: tri(SK.quad, SK.ql.length), cut: ct }); }
+      way = FEMHot.look({ p: at, n: pinNormal(p), one: !SHELL && p.k === 'n', d: B.d, size: size, near: Math.max(0.004 * size, Math.min(0.02 * size, p.h)), box: BX, sets: sets });
+    }
+    var s = clamp(Math.min(cw, ch) / clamp(14 * p.h, 0.1 * size, 0.35 * size), cam.s, Math.min(cw, ch) / size * 60), c = way ? way.clip : null;
+    home.key = key; ui.look = home;
+    if (way && (c || CL)) setSection(c ? { on: true, axis: c.axis, f: (c.at - BX[c.axis][0]) / (BX[c.axis][1] - BX[c.axis][0]), sgn: c.sgn } : Object.assign({}, S.clip, { on: false }));
+    fly({ az: way ? way.az : cam.az, el: way ? way.el : cam.el, s: s, x: cw / 2, y: ch / 2, auto: false }, to);
+    if (c) toast(FEMHot.INSIDE, '', 6000); else if (!way && !q.seen) toast(FEMHot.NOWAY, '', 5000);
+    sync();
+  }
+  /* the way the surface looks at the pin: the mean over the faces round a node of a solid; for a wall or a bar the first face there, either way */
+  function pinNormal(p) {
+    var Q = p.k === 's' ? SK.quad : FN, P = p.k === 's' ? SW0 : W0, n = p.k === 's' ? SK.ql.length : nF, N = [0, 0, 0], i, k, a, b, c, e, l;
+    for (i = 0; i < n; i++) for (k = 0; k < 4; k++) if (Q[4 * i + k] === p.i) {
+      a = 3 * Q[4 * i]; b = 3 * Q[4 * i + 1]; c = 3 * Q[4 * i + 2]; e = 3 * Q[4 * i + 3];
+      var ux = P[c] - P[a], uy = P[c + 1] - P[a + 1], uz = P[c + 2] - P[a + 2], vx = P[e] - P[b], vy = P[e + 1] - P[b + 1], vz = P[e + 2] - P[b + 2], x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+      if (!SHELL && p.k === 'n' || x * N[0] + y * N[1] + z * N[2] >= 0) { N[0] += x; N[1] += y; N[2] += z; }
+    }
+    l = Math.hypot(N[0], N[1], N[2]); return l > 0 ? [N[0] / l, N[1] / l, N[2] / l] : null;
+  }
+  function setSection(c) { S.clip = Object.assign({}, c); setClip(); save(); resizeSoon(); }
+  /* the view and the section from before the way to the pin come back, at once; with another example or another shape of this one the pin goes too */
+  function lookBack() { if (ui.look) { S.clip = Object.assign({}, ui.look.clip); Object.assign(cam, ui.look.cam); } ui.look = FLY = null; }
+  function lookOff() { lookBack(); ui.pin = ui.pinAt = ui.pinBox = null; }
+  /* the view on its way to another one */
+  var FLY = null;
+  function fly(v, to) {
+    FLY = { step: FEMHot.flight(cam, v, to, clock()), auto: !!v.auto }; cam.auto = false;
+    if (calm) { flyStep(Infinity); draw(); } else moving();
+  }
+  function flyStep(now) {
+    if (FLY.step(now)) return true;
+    cam.auto = FLY.auto; FLY = null; if (soft) { soft = false; sizes(); } saveSoon(); return false;
+  }
   function overlays(B, def) {
     var i, heat = ui.mode === 'heat', pick = heat || ((ui.mode === 'support' || ui.mode === 'load') && ui.pk === 'part');
     hits = []; placed = [];
@@ -834,6 +955,7 @@
       ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
     }
     if (def && ui.mode === 'result' && ui.result && ui.result.who) label(ui.result.who, cw / 2, CL ? 32 : 14, pal.text, 'center', true);
+    ui.pinBox = null; if (def && ui.mode === 'result' && ui.pin && ui.result) drawPin();
     /* a value read off with a tap */
     if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
       var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
@@ -859,17 +981,18 @@
     for (i = 0; i < 3; i++) { var e = [0, 0, 0]; e[i] = 1; var a = onScreen(B, e); ctx.strokeStyle = cols[i]; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + a[0] * 20, cy + a[1] * 20); ctx.stroke(); label(AX[i], cx + a[0] * 28, cy + a[1] * 28, cols[i]); }
     /* colour scale */
     if (def) {
-      var w = 150, x0 = cw - w - 12 - insR, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0), modes = ui.mode === 'modes';
+      var modes = ui.mode === 'modes', w = !modes && ui.sc && ui.sc.f && ui.sc.f.signed && (ui.sc.cut || ui.sc.own) ? 180 : 150, x0 = cw - w - 12 - insR, y0 = ch - 22, gr = ctx.createLinearGradient(x0, 0, x0 + w, 0);   // longer where a mark at both ends leaves the 0 less room
       for (i = 0; i <= 4; i++) gr.addColorStop(i / 4, rampCss(i / 4));
       ctx.fillStyle = gr; ctx.fillRect(x0, y0, w, 8);
       var lf = modes ? null : fieldOf(S.field);
       if (lf && ui.sc) {   // a mark at an end says that some values lie beyond it and take its colour
         var sc = ui.sc, E = FEMRange.ends(sc), hand = sc.own ? ', range set by hand' : '', ht = !!(ui.result && ui.result.heat);
         if (ht) lf = { id: 'T' };
-        var hiT = E.hi + (lf.signed ? '' : ' ' + sc.u);
+        var hiT = E.hi + (lf.signed ? '' : ' ' + sc.u), num = function (v) { return FEMRange.num(v * sc.k); };
         label(E.lo, x0, y0 - 9, pal.text, 'left'); label(hiT, x0 + w, y0 - 9, pal.text, 'right');
         if (E.zero >= 0 && FEMRange.zeroFits(ctx, E.lo, hiT, x0, w, x0 + w * E.zero)) label('0', x0 + w * E.zero, y0 - 9, pal.text, 'center');
         label(ht ? 'Temperature' + (ui.result.timeTag ? ', ' + ui.result.timeTag : '') : lf.signed ? lf.name + (SHELL ? ', ' + faceName() : '') + ', ' + sc.u + ', plus in tension' + hand : (S.field === 'u' ? 'Movement' : 'Stress (von Mises)') + hand, x0 + w, y0 - 25, pal.text, 'right', true);
+        if (sc.cut) label(lf.signed ? 'Lowest ' + num(sc.d[0]) + ', highest ' + num(sc.d[1]) : 'Highest ' + num(sc.d[1]) + ' ' + sc.u, x0 + w, y0 - 41, pal.text, 'right');   // the Auto range ends below the largest: what that is
       } else {
         label('0', x0, y0 - 9, pal.text, 'left');
         label(fPk(ui.modes.list[ui.modeIx].peak) + ' /\u221akg', x0 + w, y0 - 9, pal.text, 'right');
@@ -889,7 +1012,7 @@
       for (j = 0; j < 4 * nF; j++) FT[j] = FEMRange.t(hT[FN[j]], hR);
       for (j = 0; j < nn; j++) NT[j] = FEMRange.t(hT[j], hR);
       if (SK) { ST.fill(NaN); SD.fill(0); }
-      TM = 1; return false;
+      TM = 1; ui.pin = null; return false;
     }
     var U = r.U, i, k, mx = r.maxU, f = fieldOf(S.field), why = f.signed ? r.field.zero(f.id) : '';
     if (why) { S.field = 'vm'; f = fieldOf('vm'); toast(why + ' The colours show von Mises instead.', 'warn', 7000); }   // kept from another example, but this one cannot have it
@@ -898,16 +1021,15 @@
     if (!ui.nodeVm || ui.nodeVm.length !== nn) ui.nodeVm = new Float32Array(nn); else ui.nodeVm.fill(0);
     for (i = 0; i < 4 * nF; i++) { var v = r.vm[FV[i]]; if (v > ui.nodeVm[FN[i]]) ui.nodeVm[FN[i]] = v; }
     if (SK) { var sv = skinVm(r).v; for (i = 0; i < SK.nv; i++) if (sv[i] > ui.nodeVm[SK.node[i]]) ui.nodeVm[SK.node[i]] = sv[i]; }   // a node of a beam reads the stress of its wall
-    var sc = ui.sc = scaleOf(f), R = sc.R;   // a signed stress has 0 in the middle of its full range; values beyond a range set by hand take the end colours
-    ui.maxShown = R[1];
+    var sc = ui.sc = scaleOf(f), R = sc.R;   // a signed stress has 0 in the middle of its full range; values beyond the range take the end colours
+    ui.maxShown = R[1]; ui.pin = f.id === 'u' || r.light ? null : choosePin(hotOf(f, r));
     if (SK) SD = FEMS.skinMotion(EX.model, SK, U);
     if (f.id === 'u') { for (i = 0; i < 4 * nF; i++) { k = FN[i]; FT[i] = FEMRange.t(Math.hypot(D[3 * k], D[3 * k + 1], D[3 * k + 2]), R); } for (i = 0; i < nn; i++) NT[i] = FEMRange.t(Math.hypot(D[3 * i], D[3 * i + 1], D[3 * i + 2]), R); TM = 1;
       if (SK) for (i = 0; i < SK.nv; i++) ST[i] = FEMRange.t(Math.hypot(SD[3 * i], SD[3 * i + 1], SD[3 * i + 2]), R); }
     else {
       ui.cv = f.id === 'vm' ? r.vm : curField().v; ui.cmap = function (x) { return FEMRange.t(x, R); };
       for (i = 0; i < 4 * nF; i++) FT[i] = ui.cmap(ui.cv[FV[i]]); TM = 2;
-      /* a beam has its own stress along its wall: it is shown for von Mises; the stress components in the picture's axes belong to the meshed walls only */
-      if (SK) { var sv = f.id === 'vm' ? skinVm(r).v : FEMS.nSolids(EX.model) ? skinSolid(r, f.id).v : null; if (sv) for (i = 0; i < SK.nv; i++) ST[i] = sv[i] === sv[i] ? FEMRange.t(sv[i], R) : NaN; else ST.fill(NaN); }
+      if (SK) { var sv = skinValues(f, r); if (sv) for (i = 0; i < SK.nv; i++) ST[i] = sv[i] === sv[i] ? FEMRange.t(sv[i], R) : NaN; else ST.fill(NaN); }
       if (SK && BN && r.solid6) for (i = 0; i < nn; i++) if (BN[i]) NT[i] = FEMRange.t(FEMS.stressOf6(r.solid6.subarray(6 * i, 6 * i + 6), f.id), R);   // for the cut faces of the solid cells
     }
     if (rescale) ui.scale = mx > 0 ? nice(0.07 * size / mx) : 1;
@@ -1110,7 +1232,7 @@
   function anchor2() { var t = two(); ui.box = null; gest = { kind: 'two', cx: t.cx, cy: t.cy, d: t.d, moved: true }; }
   function onDown(e) {
     if (e.pointerType === 'mouse' && e.button > 2) return;
-    blurVal(); disarmS();
+    blurVal(); disarmS(); FLY = null;
     if (e.isPrimary && nPtr()) { ptrs = {}; gest = null; still(); }   // a finger whose end never arrived must not turn the next touch into a pinch
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* older browsers */ }
     var p = pos(e); ptrs[e.pointerId] = p;
@@ -1142,7 +1264,7 @@
     else if (n === 1) gest = { kind: 'wait' };   // after a pinch the finger that stays down does nothing until it lifts too
     else anchor2();
   }
-  function onWheel(e) { var p = pos(e), dy = +e.deltaY; disarmS(); if (e.cancelable) e.preventDefault(); if (!isFinite(dy)) return; zoomAt(p[0], p[1], Math.exp(-clamp(dy, -200, 200) * 0.0022)); draw(); saveSoon(); }
+  function onWheel(e) { var p = pos(e), dy = +e.deltaY; disarmS(); if (FLY) { FLY = null; still(); } if (e.cancelable) e.preventDefault(); if (!isFinite(dy)) return; zoomAt(p[0], p[1], Math.exp(-clamp(dy, -200, 200) * 0.0022)); draw(); saveSoon(); }
   /* the named edge or face at a point of the screen, among those the test accepts: a label first, then an edge close by, then the face under the finger */
   function regionAt(x, y, ok) {
     var i, best = null, bd = 24 * 24;
@@ -1282,7 +1404,7 @@
       if (!q) { if (!undoCfg) toast(!nCarried() ? 'There is nothing left to erase.' : nCarried() === 1 && CFG.g ? 'Only the own weight is left. Tap Remove own weight below.' : 'Tap a named edge or face to remove its load or support.'); return; }
       var ld = loaded(q);   // a load goes first; a second tap takes the support
       erase(ld ? 1 : 2, function () { if (ld) CFG.loads = CFG.loads.filter(function (l) { return l.r !== q.name; }); else delete CFG.sup[q.name]; }, (ld ? 'Load' : 'Support') + ' removed from ' + lower(q.name) + '.');
-    } else if (ui.mode === 'result' && ui.result) { ui.probe = nearNode(x, y); draw(); }
+    } else if (ui.mode === 'result' && ui.result) { if (FEMHot.hit(ui.pinBox, x, y)) { goPin(); return; } ui.probe = nearNode(x, y); draw(); }
   }
 
   /* ---------- removing many loads and supports at once: those inside a box, or those on the selection ---------- */
@@ -1475,7 +1597,7 @@
     if (ui.result && !hot) {
       var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
       var su = resUnit('s'), sk = FEMRange.factor('s', su);
-      $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + fmtR(ui.result.maxVm, 's') + peakAt(ui.result);
+      $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + (SK && hotOf(sf, ui.result).d[1] > 1.001 * ui.result.maxVm && EX.model.conn.length ? 'in the ' + (SHELL ? 'plates ' : 'cells ') : '') + fmtR(ui.result.maxVm, 's') + peakAt(ui.result);
       $('resSField').value = sf.id; $('resSField').disabled = !!ui.result.light;
       $('faceS').hidden = !(SHELL && sf.signed);
       each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
@@ -1941,7 +2063,7 @@
       add(exRow.parentNode, h + '</div>' + (hm ? '<h3>Machine learning (ML/DL)</h3><div class="btnrow">' + hm + '</div>' : ''), exRow.nextSibling);
       var how = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
       if (how) add(how.parentNode, '<div data-how="s" hidden>' +       '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only. Each support shows its usual symbol: a hatched wall for fixed, a triangle for pinned, a triangle on wheels for a roller that holds one way, two rails for a guide that leaves one way free.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
-      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30: a floating model needs more, because its first six are the slow drifts and tilts of the whole body.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' + '</div>', how.nextSibling);
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values. <b>Range</b> under the picture has <b>Auto</b>, which stresses start with: the colours end at the stress that 99 % of the surface stays below, where a peak would else leave everything blue, and the scale also names the highest. <b>Full range</b> runs to the highest, or type two numbers. The pin marks the highest stress: tap it to see it close by, and again to go back.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30: a floating model needs more, because its first six are the slow drifts and tilts of the whole body.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' + '</div>', how.nextSibling);
     }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
@@ -1956,7 +2078,7 @@
     if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     if (id !== S.id) S.level = opens(id);
-    S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view';
+    S.id = id; ui.ranges = {}; ui.cut = {}; lookOff(); ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view';
     ui.dropped = 0; clearSel(); remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
     else if (id === 'shape' && !EX.file) toast('This shape is a sample. Parameters has the button that opens an STL file of your own.', '', 8000);
@@ -1997,7 +2119,7 @@
     function set(c) { return (c.pts || []).length + (c.psup || []).length + c.loads.filter(function (l) { return l.v; }).length + Object.keys(c.sup).length; }
     var had = set(CFG), kept = store(), old = {}, dOld = FEMSX.defaults(EX).sup, supOld = CFG.sup;
     EX.regions.forEach(function (r) { old[r.name] = 1; });
-    ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
+    ui.ranges = {}; ui.cut = {}; lookOff(); ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
     var span = size; ui.dropped = 0; clearSel(); remodel(); if (size > 1.4 * span || span > 1.4 * size) { cam.fitted = false; fitView(); }   // a shape of another size is brought into view
     // a part that comes with the choice brings its own hold: the foot of a tower that no longer floats is held again,
     // and so does a part built anew that cannot take the hold it had
@@ -2037,7 +2159,7 @@
     cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     ['touchstart', 'touchmove'].forEach(function (n) { cv.addEventListener(n, function (e) { if (e.cancelable) e.preventDefault(); }, { passive: false }); });
     each('[data-exo]', function (b) { b.addEventListener('click', function () { $('backdrop').click(); var id = b.getAttribute('data-exo') || undefined; if (id === S.id && ui.on) return; meshing(id || (EX ? '' : S.id), function () { open(id); }); }); });
-    on('bSFit', 'click', function () { disarmS(); homeView(); fitView(); draw(); saveSoon(); });
+    on('bSFit', 'click', function () { disarmS(); if (ui.look) { setSection(ui.look.clip); ui.look = null; sync(); } FLY = null; still(); homeView(); fitView(); draw(); saveSoon(); });
     on('bSMenu', 'click', function () {   // the examples, the same menu as on the other screens, with how to use this one
       disarmS();
       each('#menu [data-how]', function (d) { d.hidden = d.getAttribute('data-how') !== 's'; });
@@ -2056,7 +2178,7 @@
     on('tSMesh', 'click', function () { S.mesh = !S.mesh; save(); sync(); draw(); });
     /* the section plane */
     function clipped(now) { setClip(); save(); sync(); if (now) drawNow(); else draw(); }
-    on('tSClip', 'click', function () { var c = S.clip; c.on = !c.on; if (c.on) c.sgn = basis().d[c.axis] >= 0 ? 1 : -1; clipped(); resizeSoon(); });   // the half towards you is taken away
+    on('tSClip', 'click', function () { var c = S.clip; c.on = !c.on; if (c.on) c.sgn = basis().d[c.axis] >= 0 ? 1 : -1; if (ui.look) ui.look.clip = Object.assign({}, c); clipped(); resizeSoon(); });   // the half towards you is taken away
     each('[data-cs]', function (b) { b.addEventListener('click', function () {
       var c = S.clip, a = +b.getAttribute('data-cs'); if (a === c.axis || !(BX[a][1] - BX[a][0] > CEPS)) return;
       c.axis = a; c.f = 0.5; c.sgn = basis().d[a] >= 0 ? 1 : -1; clipped();
@@ -2168,8 +2290,8 @@
     each('[data-face]', function (b) { b.addEventListener('click', function () { S.face = +b.getAttribute('data-face'); setField(false); save(); sync(); draw(); }); });
     ui.rg = FEMRange.control('rgS', {
       field: function () { return ui.mode === 'result' && ui.result && !ui.result.heat ? fieldOf(S.field) : null; },
-      data: function () { return dataOf(fieldOf(S.field)); },
-      unit: resUnit, setUnit: function (kd, u) { if (kd === 'u') S.unitU = u; else S.unitS = u; },
+      scale: function () { return scaleOf(fieldOf(S.field)); },
+      setUnit: function (kd, u) { if (kd === 'u') S.unitU = u; else S.unitS = u; },
       ranges: function () { return ui.ranges; },
       apply: function () { setField(false); save(); sync(); draw(); },
       toast: function (m) { toast(m, 'warn'); }
@@ -2243,7 +2365,7 @@
   /* the moving stopped: the picture is sharp again, and fresh for the next tap */
   function still() { if (soft) { soft = false; sizes(); drawNow(); } }
   /* a closed screen gives its pictures back to the phone; opening it again makes new ones */
-  function rest() { soft = false; img = zb = idb = ghost = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
+  function rest() { soft = false; FLY = null; img = zb = idb = ghost = null; PIC.free(); cv.width = cv.height = ov.width = ov.height = 1; }
   function open(id) {
     if (bring(id || S.id, function () { open(id); })) return;
     if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
@@ -2257,6 +2379,7 @@
   }
   function close() {
     if (!ui.on) return;
+    if (ui.look) { lookBack(); setClip(); }
     timeOff(); cancelJob(); hideToast(); closeSheets();
     ui.on = false; $('app').classList.remove('m3s'); window.FEMSketch.x.places(); rest();
     var b = document.querySelector('#top .brand'); if (b && brand0) b.textContent = brand0;
@@ -2280,7 +2403,7 @@
   catch (err) { if (window.console) console.error(err); }
   window.FEMSketchS = { state: function () { return S; }, ui: ui, cam: cam, open: open, close: close, pick: pickExample, level: setLevel, option: setOption, shape: openShape, solve: solveNow, modes: modesNow, runModes: runModes, setMode: setMode, tap: tap, fit: fitView, draw: frame,
     example: function () { return EX; }, cfg: function () { return CFG; }, arrows: function () { return LV; }, changed: changed, screen: function (n) { return [sx(n), sy(n)]; }, visible: vis, spot: function (name) { return spot(region(name)); }, tagAt: function (name) { var r = region(name), i; for (i = hits.length - 1; i >= 0; i--) if (hits[i].r === r) return [(hits[i].x0 + hits[i].x1) / 2, (hits[i].y0 + hits[i].y1) / 2]; return null; }, regionAt: regionAt,
-    labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; },
+    labels: function () { return hits; }, buffers: function () { return { img: img, idb: idb, zb: zb, bw: bw, bh: bh, rs: rs }; }, busy: function () { return busy; }, tints: function () { return FT; }, pin: function () { return ui.pin && ui.pinBox ? Object.assign({ spot: pinSpot(), box: ui.pinBox }, ui.pin) : null; }, scale: function (id) { return scaleOf(fieldOf(id || S.field)); }, hot: function (id) { return hotOf(fieldOf(id || S.field), ui.result); },
     x: { base: timeBase, show: timeShow, end: timeEnd, toast: toast, hideToast: hideToast, fmtR: fmtR, grp: grp, where: where, sync: sync, shell: function () { return SHELL; },
       solve: solve, changed: function (w) { changed(w); syncInfo(); }, setMode: setMode, heatShow: heatShow, nums: setNums, heatEnd: heatEnd, heatText: heatText, heatSet: function () { return heatSet(CFG); }, region: region, bgOn: bgOn,
       sheet: function () { details(); openSheet('detailsS'); }, paused: function (p) { paused = !!p; if (!p) draw(); } } };

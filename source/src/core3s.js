@@ -811,15 +811,15 @@ var FEMS = (function () {
     }
     return D;
   }
-  /* The largest von Mises stress in the wall of any beam, at both its ends and at the points of its section that partSkin draws, and the part it is in. lf: what lineForces gives. */
+  /* The largest von Mises stress in the wall of any beam, at both its ends and at the points of its section that partSkin draws, the part it is in and which end of it (0 or 1). lf: what lineForces gives. */
   function beamTop(model, lf) {
-    var B3 = beams(), top = 0, at = -1;
+    var B3 = beams(), top = 0, at = -1, end = 0;
     (model.lines || []).forEach(function (l, i) {
       if (l.kind !== 'beam' || !l.sec.kind || l.inside) return;
       var s = l.sec, e = lf[i].f, pts = s.kind === 'T' ? [[0, -s.yc], [0, s.hw - s.yc], [-s.bf / 2, s.hw - s.yc + s.tf / 2], [s.bf / 2, s.hw - s.yc + s.tf / 2]] : s.kind === 'flat' ? [[-s.b / 2, 0], [s.b / 2, 0]] : s.kind === 'tube' ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(function (q) { return [s.D / 2 * Math.cos(Math.PI * q / 6), s.D / 2 * Math.sin(Math.PI * q / 6)]; }) : [];
-      [0, lf[i].L].forEach(function (x) { pts.forEach(function (p) { var v = B3.stressOf('vm', B3.wallStress(s, { N: -e[0], Vy: -e[1], Vz: -e[2], T: -e[3], My: -e[4] - x * e[2], Mz: -e[5] + x * e[1] }, p[0], p[1])); if (v > top) { top = v; at = i; } }); });
+      [0, lf[i].L].forEach(function (x) { pts.forEach(function (p) { var v = B3.stressOf('vm', B3.wallStress(s, { N: -e[0], Vy: -e[1], Vz: -e[2], T: -e[3], My: -e[4] - x * e[2], Mz: -e[5] + x * e[1] }, p[0], p[1])); if (v > top) { top = v; at = i; end = x > 0 ? 1 : 0; } }); });
     });
-    return { top: top, at: at };
+    return { top: top, at: at, end: end };
   }
   /* The stress in the wall of every beam and rod for nodal values U, at the points of the surface: id is 'vm' (von Mises),
      'xx' (along the part) or 'tau' (shear in the wall), in Pa. Points of links, springs, masses and legs get NaN: they have no wall.
@@ -827,7 +827,7 @@ var FEMS = (function () {
      lf: what lineForces gives for this same U, when the caller has it already. */
   function skinStress(model, sk, U, id, S6, lf) {
     lf = lf || lineForces(model, U);
-    var B3 = beams(), out = new Float32Array(sk.nv).fill(NaN), per = new Int32Array(sk.nv).fill(-1), top = 0, topAt = -1, q, k;
+    var B3 = beams(), out = new Float32Array(sk.nv).fill(NaN), per = new Int32Array(sk.nv).fill(-1), top = 0, topAt = -1, topEnd = 0, q, k;
     for (q = 0; q < sk.ql.length; q++) if (sk.kind[q] === 0) for (k = 0; k < 4; k++) per[sk.quad[4 * q + k]] = sk.ql[q];
     for (var v = 0; v < sk.nv; v++) {
       var i = per[v]; if (i < 0) continue;
@@ -843,7 +843,7 @@ var FEMS = (function () {
     if (sk.on) {   // the drawn bars: what the beams on their nodes carry, for one bar
       var E = barEnds(model), B = model.bars, G = new Float64Array(6 * E.list.length);
       E.list.forEach(function (li, j) { for (var a = 0; a < li.length; a += 2) { var l = model.lines[li[a]], e = lf[li[a]].f, x = li[a + 1] ? lf[li[a]].L : 0, g = 1 / ((l.sec.n || 1) * li.length / 2); [-e[0], -e[1], -e[2], -e[3], -e[4] - x * e[2], -e[5] + x * e[1]].forEach(function (z, c) { G[6 * j + c] += g * z; }); } });
-      var bt = beamTop(model, lf); top = bt.top; topAt = bt.at;   // the largest is that of the beams themselves, as they are solved
+      var bt = beamTop(model, lf); top = bt.top; topAt = bt.at; topEnd = bt.end;   // the largest is that of the beams themselves, as they are solved
       for (v = 0; v < sk.nv; v++) {
         if (sk.on[v] < 0) continue; var j = E.from[sk.on[v]], F6 = [0, 0, 0, 0, 0, 0]; if (j < 0) continue;
         for (k = 0; k < 4; k++) if (E.at[4 * j + k] >= 0) for (q = 0; q < 6; q++) F6[q] += E.w[4 * j + k] * G[6 * E.at[4 * j + k] + q];
@@ -852,7 +852,7 @@ var FEMS = (function () {
     }
     var sTop = 0, sAt = -1;
     if (id === 'vm' && nSolids(model)) { var ss = skinSolid(model, sk, U, 'vm', S6); for (v = 0; v < sk.nv; v++) if (ss.v[v] === ss.v[v]) out[v] = ss.v[v]; sTop = ss.hi; sAt = ss.hiAt; }
-    return { v: out, top: top, topAt: topAt, sTop: sTop, sAt: sAt };
+    return { v: out, top: top, topAt: topAt, topEnd: topEnd, sTop: sTop, sAt: sAt };
   }
   /* The first line part or point that cannot be used, as a refusal to solve; null when all are fine. */
   function linesRefused(model) {
