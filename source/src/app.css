@@ -95,6 +95,7 @@ button{font:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
 #menuTabs{display:flex;margin:10px 0 2px}
 #menuTabs button{flex:1 1 0;min-height:44px;padding:0 4px;font-size:15px}
 #menuTabs button+button{border-left:1px solid var(--line)}
+#rights{margin:16px 0 0;font-size:12.5px;text-align:center}
 .field{display:flex;align-items:center;gap:10px;margin:8px 0;font-size:15px}
 .field>span:first-child{flex:1 1 auto}
 .field input{width:104px;text-align:right}

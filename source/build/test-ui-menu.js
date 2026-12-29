@@ -20,8 +20,9 @@ async function until(f, n) { for (let i = 0; i < (n || 800); i++) { if (f()) ret
 
   // ---------- 1. what the menu is made of ----------
   ok(tabs().map((b) => b.textContent).join('|') === 'How to use|Add examples|Reference', 'the menu has three buttons, How to use, Add examples and Reference', tabs().map((b) => b.textContent).join('|'));
-  ok(sel('#menu > *').map((e) => e.id || e.className).join() === 'head,menuTabs,menuHow,menuEx,menuRef', 'and under them its three parts and nothing else', sel('#menu > *').map((e) => e.id || e.className).join());
+  ok(sel('#menu > *').map((e) => e.id || e.className).join() === 'head,menuTabs,menuHow,menuEx,menuRef,rights', 'and under them its three parts and the line of copyright', sel('#menu > *').map((e) => e.id || e.className).join());
   ok(t.hidden('menu') && t.hidden('menuHow') && t.hidden('menuEx') && t.hidden('menuRef'), 'all parts start folded away');
+  ok(t.text('rights') === '\u00a9 2026 vinhdxnguyen. All rights reserved.' && !t.hidden('rights'), 'the line of copyright, whichever part is open', t.text('rights'));
 
   // ---------- 2. How to use ----------
   t.click('#bMenu'); ok(folded() && !t.hidden('backdrop'), 'the menu opens on its three buttons alone');
