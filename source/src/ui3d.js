@@ -453,7 +453,7 @@
       if (ui.box3) { var b3 = ui.box3; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeRect(Math.min(b3[0], b3[2]), Math.min(b3[1], b3[3]), Math.abs(b3[2] - b3[0]), Math.abs(b3[3] - b3[1])); ctx.globalAlpha = 0.08; ctx.fillRect(Math.min(b3[0], b3[2]), Math.min(b3[1], b3[3]), Math.abs(b3[2] - b3[0]), Math.abs(b3[3] - b3[1])); ctx.globalAlpha = 1; ctx.setLineDash([]); }
     }
     if (ui.mode === 'erase') drawRm(B);
-    ui.pinBox = null; if (def && ui.mode === 'result' && ui.pin) drawPin();
+    ui.pinBox = null; if (def && ui.mode === 'result' && ui.peak && ui.pin) drawPin();
     /* the section plane: its outline round the model, and where it sits */
     if (CL) {
       var ca = S.clip.axis, c1 = (ca + 1) % 3, c2 = (ca + 2) % 3, pd = 1.5;
@@ -502,7 +502,7 @@
   /* A tap on the pin turns the view to it; another one goes back to the view, and to the section, from before. */
   function goPin() {
     var L = ui.look, i = ui.pin.i, q = pinSpot(), at = [W0[3 * i], W0[3 * i + 1], W0[3 * i + 2]], to = [W1[3 * i], W1[3 * i + 1], W1[3 * i + 2]], way = null, size = modelSize(), nr = null, T3 = [], P = W0;
-    if (L && L.i === i) { ui.look = null; setSection(L.clip); fly(L.cam, to); sync(); return; }
+    if (L && L.i === i) { goHome(to); sync(); return; }
     var home = L || { cam: { az: cam.az, el: cam.el, s: cam.s, ox: cam.ox, oy: cam.oy, auto: cam.auto }, clip: Object.assign({}, S.clip) };
     if (!(q.seen && CL)) {
       SK.faces.forEach(function (f) { if (!nr && f.kind !== 'bulk' && f.v.indexOf(i) >= 0) nr = f.g.n; if (f.kind !== 'bulk') for (var k = 1; k < f.v.length - 1; k++) T3.push(f.v[0], f.v[k], f.v[k + 1]); });
@@ -513,6 +513,14 @@
     fly({ az: way ? way.az : cam.az, el: way ? way.el : cam.el, s: Math.max(cam.s, Math.min(cw, ch) / (0.3 * size)), x: cw / 2, y: ch / 2, auto: false }, to);
     if (c) toast(FEMHot.INSIDE, '', 6000); else if (!way && !q.seen) toast(FEMHot.NOWAY, '', 5000);
     sync();
+  }
+  function goHome(to) { var L = ui.look; ui.look = null; setSection(L.clip); fly(L.cam, to); }
+  /* Peak: the pin with its value and its tap are there only while this is on. Switched on it marks the highest place nearest the eye; switched off on the way it goes back to the view from before. */
+  function setPeak(on) {
+    ui.peak = on;
+    if (on) { ui.pinAt = -1; placePin(); }
+    else if (ui.look) { var i = ui.pin ? ui.pin.i : -1; hideToast(); goHome(i >= 0 ? [W1[3 * i], W1[3 * i + 1], W1[3 * i + 2]] : [0, 0, 0]); }
+    sync(); draw();
   }
   function lookBack() { if (ui.look) { S.clip = Object.assign({}, ui.look.clip); Object.assign(cam, ui.look.cam); } ui.look = FLY = null; }   // the view and the section from before the way to the pin come back, at once
   function setSection(c) { S.clip = Object.assign({}, c); setClip(); save(); resizeSoon(); }
@@ -1114,6 +1122,7 @@
       var fq = fieldOf(ui.field), rs = $('res3Field'); if (rs && rs.value !== ui.field) rs.value = ui.field;
       if (stressShown()) $('res3Max').textContent = fq.signed ? fq.short + ' ' + FEMRange.num(ui.ss.lo * FEMRange.factor('s', S.unitS)) + ' to ' + fmtR(ui.ss.hi, 's') : (fq.id === 'vm' ? 'von Mises up to ' : 'τ up to ') + fmtR(ui.ss.hi, 's');
       else $('res3Max').textContent = ui.elastic ? 'Bending up to ' + mm(ui.maxShown) : 'Largest movement ' + mm(ui.maxShown);
+      $('b3Peak').hidden = !(ui.pin || ui.look); $('b3Peak').classList.toggle('on', !!ui.peak); $('b3Peak').setAttribute('aria-pressed', ui.peak ? 'true' : 'false');
       $('res3Scale').textContent = 'shown ×' + trim(ui.scale, 2); $('t3Elastic').classList.toggle('on', ui.elastic);
     }
     if (ui.modes) {
@@ -1319,7 +1328,7 @@
       '<div class="seg" role="group" aria-label="What to remove"><button data-r3w="load">Loads</button><button data-r3w="sup">Supports</button><button data-r3w="both">Both</button></div>' +
       '<span class="hint" id="e3Hint">Tap a support or a load to remove it.</span>' +
       '<button id="b3RmSel" class="chip" hidden>On the selection</button><button id="b3Rm" class="chip danger" hidden></button><button id="b3RmNo" class="chip" hidden>Cancel</button><button id="b3ClearAll" class="chip">Remove all</button></div>' +
-      '<div id="o3Result" class="orow" hidden><select id="res3Field" class="rfield" aria-label="Result to show">' + fieldOptions() + '</select><span class="resmax" id="res3Max"></span><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
+      '<div id="o3Result" class="orow" hidden><select id="res3Field" class="rfield" aria-label="Result to show">' + fieldOptions() + '</select><span class="resmax" id="res3Max"></span><button id="b3Peak" class="chip" aria-pressed="false" hidden>Peak</button><div class="stepper"><button id="b3ScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="res3Scale"></span><button id="b3ScaleUp" aria-label="Larger deformation">+</button></div>' +
       '<button id="t3Elastic" class="chip">Bending only</button><button id="b3Replay" class="chip">Replay</button><button id="rg3RangeBtn" class="chip" hidden>Range</button><button id="b3Details" class="chip">Details</button><button class="chip" data-par>Parameters</button></div>' + FEMRange.rowHtml('rg3') +
       '<div id="o3Modes" class="orow" hidden><div class="stepper"><button id="b3ModePrev" aria-label="Previous mode">&#8249;</button><span id="res3Mode" class="w3"></span><button id="b3ModeNext" aria-label="Next mode">&#8250;</button></div>' +
       '<span class="hint" id="res3Where"></span><div class="stepper"><button id="b3AmpDown" aria-label="Smaller swing">&#8722;</button><span id="res3Amp"></span><button id="b3AmpUp" aria-label="Larger swing">+</button></div><button id="b3ModeList" class="chip">Details</button>' + FEMCount.row('3d') + '<button class="chip" data-par>Parameters</button></div>' +
@@ -1394,7 +1403,7 @@
     var exRow = document.querySelector('#menu .btnrow');
     if (exRow) add(exRow, '<button class="btn" id="b3Ex">' + NAME3 + '</button>', exRow.firstChild);   // first among the beams
     var how2 = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
-    if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode; pick how many beside it or in Parameters, up to 30.</li><li><b>Range</b> under the picture has <b>Auto</b>, which stresses start with: the colours end at the stress that 99 % of the surface stays below, where a peak would else leave everything blue, and the scale also names the highest. <b>Full range</b> runs to the highest, or type two numbers. The pin marks the highest stress: tap it to see it close by, and again to go back.</li></ol></div>', how2.nextSibling);
+    if (how2) add(how2.parentNode, '<div data-how="3d" hidden><h3>How to use</h3><ol><li><b>View</b>: drag to turn, two fingers to move and zoom. <b>Section</b> cuts the model open with a plane, and <b>Parameters</b> holds the ready-made cases, the walls and materials, the water and the wave.</li><li><b>Select</b>: choose Point, Member or Face, then tap them one by one or drag a box. Support and Load then work on the selection.</li><li><b>Support</b>: pick a type, then tap a point: fixed, clamp, roller, sideways hold, a water spring (it goes on its column half way up the pontoons) or a mooring spring.</li><li><b>Load</b>: a force or a moment on a point, a line load on a member, a pressure on a face, or the water and its wave.</li><li><b>Erase</b>: tap a support or a load to take it off.</li><li><b>Solve</b> shows the deformed shape coloured by movement or stress, and <b>Modes</b> the natural frequencies and each vibration mode; pick how many beside it or in Parameters, up to 30.</li><li><b>Range</b> under the picture has <b>Auto</b>, which stresses start with: the colours end at the stress that 99 % of the surface stays below, where a peak would else leave everything blue, and the scale also names the highest. <b>Full range</b> runs to the highest, or type two numbers. <b>Peak</b>, off to start with, pins the highest stress with its value: tap the pin to see it close by, and again to go back.</li></ol></div>', how2.nextSibling);
     /* picked from a menu, the floater asks next for the case to start with: one of the ready-made ones, or none */
     cv = $('cv3'); rctx = cv.getContext('2d'); ov = $('ov3'); ctx = ov.getContext('2d');
   }
@@ -1499,6 +1508,7 @@
     $('b3ScaleUp').addEventListener('click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
     $('t3Elastic').addEventListener('click', function () { ui.elastic = !ui.elastic; delete ui.ranges.u; setField(true); sync(); replay(); });   // the bending alone is far smaller, so a movement range set by hand would not fit it
     $('b3Replay').addEventListener('click', replay);
+    $('b3Peak').addEventListener('click', function () { setPeak(!ui.peak); });
     $('res3Field').addEventListener('change', function () {
       var f = fieldOf(this.value);
       if (f.none) { toast(f.none, '', 7000); this.value = ui.field; return; }

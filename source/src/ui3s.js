@@ -875,7 +875,7 @@
      Another tap goes back to the view, and to the section, from before. */
   function goPin() {
     var L = ui.look, p = ui.pin, q = pinSpot(), v = p.k === 's' ? SW0 : W0, m = p.k === 's' ? SW1 : W1, at = [v[3 * p.i], v[3 * p.i + 1], v[3 * p.i + 2]], to = [m[3 * p.i], m[3 * p.i + 1], m[3 * p.i + 2]], key = pinKey(), way = null, B = basis();
-    if (L && L.key === key) { ui.look = null; setSection(L.clip); fly(L.cam, to); sync(); return; }
+    if (L && L.key === key) { goHome(to); sync(); return; }
     var home = L || { cam: { az: cam.az, el: cam.el, s: cam.s, ox: cam.ox, oy: cam.oy, auto: cam.auto }, clip: Object.assign({}, S.clip) };
     if (!(q.seen && CL)) {
       var tri = function (Q, n) { var T = new Int32Array(6 * n), i, o, j = 0; for (i = 0; i < n; i++) { o = 4 * i; T[j++] = Q[o]; T[j++] = Q[o + 1]; T[j++] = Q[o + 2]; T[j++] = Q[o]; T[j++] = Q[o + 2]; T[j++] = Q[o + 3]; } return T; }, sets = [{ P: W0, T: tri(FN, nF), cut: true }];
@@ -888,6 +888,14 @@
     fly({ az: way ? way.az : cam.az, el: way ? way.el : cam.el, s: s, x: cw / 2, y: ch / 2, auto: false }, to);
     if (c) toast(FEMHot.INSIDE, '', 6000); else if (!way && !q.seen) toast(FEMHot.NOWAY, '', 5000);
     sync();
+  }
+  function goHome(to) { var L = ui.look; ui.look = null; setSection(L.clip); fly(L.cam, to); }
+  /* Peak: the pin with its value and its tap are there only while this is on. Switched on it marks the highest place nearest the eye; switched off on the way it goes back to the view from before. */
+  function setPeak(on) {
+    ui.peak = on;
+    if (on) { ui.pinAt = null; if (ui.pin) ui.pin = choosePin(hotOf(fieldOf(S.field), ui.result)); }
+    else if (ui.look) { var p = ui.pin, m = p && p.k === 's' ? SW1 : W1; hideToast(); goHome(p ? [m[3 * p.i], m[3 * p.i + 1], m[3 * p.i + 2]] : [0, 0, 0]); }
+    sync(); draw();
   }
   /* the way the surface looks at the pin: the mean over the faces round a node of a solid; for a wall or a bar the first face there, either way */
   function pinNormal(p) {
@@ -955,7 +963,7 @@
       ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
     }
     if (def && ui.mode === 'result' && ui.result && ui.result.who) label(ui.result.who, cw / 2, CL ? 32 : 14, pal.text, 'center', true);
-    ui.pinBox = null; if (def && ui.mode === 'result' && ui.pin && ui.result) drawPin();
+    ui.pinBox = null; if (def && ui.mode === 'result' && ui.peak && ui.pin && ui.result) drawPin();
     /* a value read off with a tap */
     if (def && ui.mode === 'result' && ui.probe >= 0 && ui.result) {
       var p = ui.probe, x = sx(p), y = sy(p), U = ui.result.U;
@@ -1598,6 +1606,7 @@
       var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
       var su = resUnit('s'), sk = FEMRange.factor('s', su);
       $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + (SK && hotOf(sf, ui.result).d[1] > 1.001 * ui.result.maxVm && EX.model.conn.length ? 'in the ' + (SHELL ? 'plates ' : 'cells ') : '') + fmtR(ui.result.maxVm, 's') + peakAt(ui.result);
+      $('bSPeak').hidden = !(ui.pin || ui.look); $('bSPeak').classList.toggle('on', !!ui.peak); $('bSPeak').setAttribute('aria-pressed', ui.peak ? 'true' : 'false');
       $('resSField').value = sf.id; $('resSField').disabled = !!ui.result.light;
       $('faceS').hidden = !(SHELL && sf.signed);
       each('[data-face]', function (b) { b.classList.toggle('on', +b.getAttribute('data-face') === S.face); });
@@ -2036,7 +2045,7 @@
       '<div class="seg" role="group" aria-label="What to remove"><button data-srw="load">Loads</button><button data-srw="sup">Supports</button><button data-srw="both">Both</button></div>' +
       '<span class="hint" id="sEraseHint">Tap a named edge or face to remove its load or support.</span>' +
       '<button id="bSRmSel" class="chip" hidden>On the selection</button><button id="bSRm" class="chip danger" hidden></button><button id="bSRmNo" class="chip" hidden>Cancel</button><button id="bSNoGrav" class="chip" hidden>Remove own weight</button><button id="bSClearAll" class="chip danger">Clear all</button></div>' +
-      '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><select id="resSField" class="rfield" aria-label="Result to show">' +
+      '<div id="oSResult" class="orow" hidden><span class="resmax" id="resSMax"></span><button id="bSPeak" class="chip" aria-pressed="false" hidden>Peak</button><select id="resSField" class="rfield" aria-label="Result to show">' +
       FS.map(function (f) { return '<option value="' + f.id + '">' + f.menu + '</option>'; }).join('') + '</select>' +
       '<div class="seg" id="faceS" role="group" aria-label="Face of the plate" hidden>' + FACES.map(function (q) { return '<button data-face="' + q[0] + '">' + q[1] + '</button>'; }).join('') + '</div>' +
       '<div class="stepper"><button id="bSScaleDown" aria-label="Smaller deformation">&#8722;</button><span id="resSScale"></span><button id="bSScaleUp" aria-label="Larger deformation">+</button></div>' +
@@ -2063,7 +2072,7 @@
       add(exRow.parentNode, h + '</div>' + (hm ? '<h3>Machine learning (ML/DL)</h3><div class="btnrow">' + hm + '</div>' : ''), exRow.nextSibling);
       var how = document.querySelector('#menu [data-how]');   // how to use this screen, shown when the menu is opened from it
       if (how) add(how.parentNode, '<div data-how="s" hidden>' +       '<h3>How to use</h3><ol><li><b>Select</b>: choose <b>Node</b>, <b>Edge</b> or <b>Face</b>, then tap them one by one (tap again to drop one) or drag a <b>Box</b>: what lies fully inside it and can be seen is added. <b>Clear selection</b> starts over. Support and Load then work on the selection.</li><li><b>Support</b>: tap a named edge or face, then choose how it is held. Or choose <b>Selection</b> and hold the selected nodes, edges or faces: Fixed, Pinned (shells), or held along X, Y or Z only. Each support shows its usual symbol: a hatched wall for fixed, a triangle for pinned, a triangle on wheels for a roller that holds one way, two rails for a guide that leaves one way free.</li><li><b>Load</b>: tap a named edge or face, choose the kind of load and type its value. Or choose <b>Selection</b> to load each selected node, element edge or element face: a point force (kN), a line load (kN/m, half of q·L to each end) or a pressure (normal to the face, pushing away from the side you tapped) or load per area. A force can point along X, Y, Z or a vector you type, such as (1, 1, 0); the X, Y and Z parts are shown. <b>Wind</b> on faces pushes only on the faces that look into the wind, with p·max(0, −n·d) along the normal, where n is the outward normal and d the way the wind blows; type a pressure or a wind speed V, which gives p = ½ · 1.225 · V&sup2; (air at 1.225 kg/m&sup3;).</li><li><b>Erase</b>: tap a named edge or face, or the mark of a load or support on a node, edge or face, to remove it. Choose <b>Box</b> and drag a box round many, or press <b>On the selection</b>, then pick Loads, Supports or Both and press <b>Remove</b>; the count is shown first and Undo brings them back. A named edge or face goes with a box when all of it lies inside. <b>Clear all</b> removes every support and load at once and leaves the mesh and the values.</li>' +
-      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values. <b>Range</b> under the picture has <b>Auto</b>, which stresses start with: the colours end at the stress that 99 % of the surface stays below, where a peak would else leave everything blue, and the scale also names the highest. <b>Full range</b> runs to the highest, or type two numbers. The pin marks the highest stress: tap it to see it close by, and again to go back.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30: a floating model needs more, because its first six are the slow drifts and tilts of the whole body.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' + '</div>', how.nextSibling);
+      '<li><b>Solve</b> shows the original shape in grey and the deformed shape coloured by movement or by a stress picked from the list: von Mises, a component such as σxx or τxy, or a principal stress. Tap a point to read its values. <b>Range</b> under the picture has <b>Auto</b>, which stresses start with: the colours end at the stress that 99 % of the surface stays below, where a peak would else leave everything blue, and the scale also names the highest. <b>Full range</b> runs to the highest, or type two numbers. <b>Peak</b>, off to start with, pins the highest stress with its value: tap the pin to see it close by, and again to go back.</li><li><b>Modes</b> shows the natural frequencies and each vibration mode, moving. Pick how many beside it or in Parameters, up to 30: a floating model needs more, because its first six are the slow drifts and tilts of the whole body.</li><li><b>Heat</b>, in the View row: tap a named edge or face and hold it at a temperature, put a heat flow through it or cool it with a fluid. <b>Solve heat</b> shows the temperatures at rest, <b>In time</b> how they get there, and <b>Use in Solve</b> adds them to the loads, so Solve shows the stresses they cause.</li></ol>' + '</div>', how.nextSibling);
     }
     cv = $('cvS'); rctx = cv.getContext('2d'); ov = $('ovS'); ctx = ov.getContext('2d');
   }
@@ -2299,6 +2308,7 @@
     on('bSScaleDown', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.max(0, i - 1)]; sync(); draw(); });
     on('bSScaleUp', 'click', function () { var i = STEPS.indexOf(nice(ui.scale)); ui.scale = STEPS[Math.min(STEPS.length - 1, i + 1)]; sync(); draw(); });
     on('bSReplay', 'click', replay);
+    on('bSPeak', 'click', function () { setPeak(!ui.peak); });
     on('bSDetails', 'click', function () { if (ui.result && ui.result.light && window.FEMTime) window.FEMTime.chart(); else if (ui.result) { details(); openSheet('detailsS'); } });
     function stepMode(d) { var n = ui.modes.list.length; ui.modeIx = (ui.modeIx + n + d) % n; setModeShape(); sync(); draw(); }
     on('bSModePrev', 'click', function () { if (ui.modes) stepMode(-1); });

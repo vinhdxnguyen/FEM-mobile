@@ -85,9 +85,7 @@ async function until(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 < (
   change(t, 'rgSUnit', 'Pa');
   ok(/^Largest stress [\d,]+ Pa$/.test(t.text('resSMax')), '3D readout in Pa', t.text('resSMax'));
   const at = t.ui().result.maxUAt;
-  // away from the pin, whose own tap turns the view to it
-  const far = () => { const b = t.api().pin().box, X = t.ex().model.X.length / 3; for (let i = 0; i < X; i++) { const p = t.api().screen(i); if (t.api().visible(i) && b.every((q) => p[0] < q[0] - 9 || p[0] > q[2] + 9 || p[1] < q[1] - 9 || p[1] > q[3] + 9)) return i; } return -1; };
-  const pf = far(); { const p = t.api().screen(pf); t.tapScreen(p[0], p[1]); t.frame(); ok(t.texts.slice(-14).some((q) => /^von Mises [\d,]+ Pa$/.test(q)), '3D a tap reads the stress in Pa', t.texts.slice(-14).join('|')); }
+  if (t.api().visible(at)) { const p = t.api().screen(at); t.tapScreen(p[0], p[1]); t.frame(); ok(t.texts.slice(-14).some((q) => /^von Mises [\d,]+ Pa$/.test(q)), '3D a tap reads the stress in Pa', t.texts.slice(-14).join('|')); }
   change(t, 'resSField', 'u'); change(t, 'rgSUnit', 'm');
   ok(/^Largest movement [\d.e-]+ m$/.test(t.text('resSMax')), '3D movement in m', t.text('resSMax'));
   if (t.api().visible(at)) { t.frame(); ok(t.texts.slice(-14).some((q) => /^[\d.e-]+ m$/.test(q)) && t.texts.slice(-14).some((q) => / Pa$/.test(q)), '3D the tap shows m and Pa', t.texts.slice(-14).join('|')); }
