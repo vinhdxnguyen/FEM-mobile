@@ -161,7 +161,7 @@ The plates and shells use a flat four-node element that bends, shears and stretc
 
 One small peak, at a hole or beside the end of a strut, can be many times the stress of everything round it. With the full range the rest of the picture is then all blue. So every stress on the 3D screens starts with the **Auto** range:
 
-- **Where it ends:** at the stress that 99% of the drawn surface stays below. The top 1% is red, the scale ends with ≥, and the line above it names the highest stress there is.
+- **Where it ends:** at the stress that 99% of the drawn surface stays below. The top 1% is red, and the scale ends with ≥. With **Peak** on, a line above it names the highest stress there is.
 - **Where nothing stands out:** if the highest is no more than 1.5 times that, Auto is the full range. The square plate, the roof and ML Plate look as before.
 - **Stresses with a sign:** σxx, τxy, σ1, σ3 and the others follow the same rule by their size, with 0 in the middle, so pull and push both show.
 - **What counts as drawn:** the plates or the skin of the solids, and the stiffeners, rods and solid cells drawn with them, each by its area. All of it counts, also what is turned away, hidden inside or cut off by the section plane, so turning and cutting change no colour. On the ready-made floater the bulkheads and stiffeners inside are left out, since only a section shows them.

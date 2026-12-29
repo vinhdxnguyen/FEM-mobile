@@ -40,7 +40,7 @@ const view = (t) => JSON.stringify([t.cam().az, t.cam().el, t.cam().s, t.cam().o
   let sc = t.api().scale(), hot = t.api().hot();
   ok(sc.cut && sc.how === 'auto' && rel(sc.R[1], 140.5e6) < 0.02 && rel(hot.d[1], 312.5e6) < 0.01, 'the scale ends at 140 MPa, the largest is 312', JSON.stringify(sc.R));
   // Peak is off at first: no pin, no text of it, and the highest place can be read with a tap
-  { const b = t.doc.getElementById('bSPeak'), r = t.ui().result; ok(!b.hidden && !b.classList.contains('on') && b.getAttribute('aria-pressed') === 'false' && !t.api().pin() && !t.texts.some((q) => /tap to|^312 MPa$/.test(q)) && t.texts.indexOf('≥ 140 MPa') >= 0 && t.texts.indexOf('Highest 312 MPa') >= 0, 'Peak is there and off: the scale alone names the highest', t.texts.join('|'));
+  { const b = t.doc.getElementById('bSPeak'), r = t.ui().result; ok(!b.hidden && !b.classList.contains('on') && b.getAttribute('aria-pressed') === 'false' && !t.api().pin() && !t.texts.some((q) => /tap to|^312 MPa$/.test(q)) && t.texts.indexOf('≥ 140 MPa') >= 0 && !t.texts.some((q) => /^Highest/.test(q)) && t.text('resSMax') === 'Largest stress 312 MPa', 'Peak is there and off: the scale has its ends alone, and the row its largest', t.texts.join('|'));
     let at = -1; for (let i = 0; i < t.ex().model.X.length / 3; i++) if (t.api().visible(i) && (at < 0 || t.ui().nodeVm[i] > t.ui().nodeVm[at])) at = i; const p = t.api().screen(at), was = view(t); t.tapScreen(p[0], p[1]); t.frame(); ok(t.ui().probe >= 0 && rel(t.ui().nodeVm[t.ui().probe], r.maxVm) < 1e-6 && view(t) === was, 'a tap on the highest place reads it, and the view stays'); t.ui().probe = -1;
     peak(t, true); ok(b.getAttribute('aria-pressed') === 'true' && !!t.api().pin(), 'a press shows the pin'); }
   ok(t.texts.indexOf('≥ 140 MPa') >= 0 && t.texts.indexOf('Highest 312 MPa') >= 0 && t.texts.indexOf('312 MPa') >= 0 && t.texts.indexOf('highest, tap to zoom in') >= 0, 'the scale says so, and the pin has the value', t.texts.join('|'));
@@ -53,7 +53,7 @@ const view = (t) => JSON.stringify([t.cam().az, t.cam().el, t.cam().s, t.cam().o
     ok(t.texts.indexOf('tap to go back') >= 0 && t.ui().probe === -1, 'its label offers the way back'); tapPin(t); ok(view(t) === was, 'and another tap goes back', view(t) + ' ' + was);
     tapPin(t); pick(t, 'resSField', 'xx'); t.frame(); ok(Array.from(t.texts.slice(-14)).some((q) => /^largest, |tap to go back/.test(q)), 'another stress has a pin of its own'); const q = t.api().pin(); if (!/go back/.test(t.texts.slice(-14).join())) tapPin(t); tapPin(t); ok(view(t) === was && !!q, 'from which the way back is still to the first view', view(t)); }
   // switched off on the way it goes back too, with the section, from any stress; and it takes no tap any more
-  { pick(t, 'resSField', 'vm'); t.frame(); const was = view(t); tapPin(t); ok(view(t) !== was, 'at the pin'); const b = mid(t.api().pin().box[0]); peak(t, false); ok(view(t) === was && !t.ui().look && !t.api().pin() && !t.texts.some((q) => /tap to/.test(q)), 'Peak off: back to the view from before, and nothing of it left', view(t)); t.tapScreen(b[0], b[1]); t.frame(); ok(view(t) === was, 'and a tap there moves nothing'); t.ui().probe = -1;
+  { pick(t, 'resSField', 'vm'); t.frame(); const was = view(t); tapPin(t); ok(view(t) !== was, 'at the pin'); const b = mid(t.api().pin().box[0]); peak(t, false); ok(view(t) === was && !t.ui().look && !t.api().pin() && !t.texts.some((q) => /tap to/.test(q)), 'Peak off: back to the view from before, and nothing of it left', view(t)); ok(!t.texts.some((q) => /^Highest/.test(q)), 'the scale no longer names the highest'); t.tapScreen(b[0], b[1]); t.frame(); ok(view(t) === was, 'and a tap there moves nothing'); t.ui().probe = -1;
     peak(t, true); tapPin(t); pick(t, 'resSField', 'u'); t.frame(); ok(!t.hidden('bSPeak'), 'with the movement on show it stays for the way back'); peak(t, false); ok(view(t) === was && t.hidden('bSPeak'), 'and goes then: the movement has none'); pick(t, 'resSField', 'vm'); ok(!t.hidden('bSPeak') && !t.api().pin(), 'back at a stress it is there, still off');
     t.drag([200, 300], [330, 260]); peak(t, true); ok(t.api().pin().spot.seen, 'after a turn it marks the one of the alike places that is seen'); t.click('#bSFit'); t.frame(); }
   // the row of Range
@@ -64,7 +64,7 @@ const view = (t) => JSON.stringify([t.cam().az, t.cam().el, t.cam().s, t.cam().o
   pick(t, 'resSField', 'u'); t.frame(); ok(t.hidden('rgSAuto') && !t.api().pin() && t.doc.getElementById('rgSFull').disabled, 'the movement keeps its full range and has no pin');
   // a signed stress
   pick(t, 'resSField', 'yy'); t.texts.length = 0; t.frame(); sc = t.api().scale(); ok(sc.cut && sc.R[0] === -sc.R[1] && t.texts.indexOf('0') >= 0 && t.texts.some((q) => /^Lowest -[\d.]+, highest [\d.]+$/.test(q)) && t.texts.some((q) => /^≤ -/.test(q)) === (sc.d[0] < sc.R[0]), 'σyy: both ways to the same size, 0 in the middle, and what the lowest and highest are', t.texts.join('|'));
-  ok(rel(Math.abs(t.api().pin().v), Math.max(-sc.d[0], sc.d[1])) < 1e-6, 'its pin is on the largest size, with its sign');
+  ok(rel(Math.abs(t.api().pin().v), Math.max(-sc.d[0], sc.d[1])) < 1e-6, 'its pin is on the largest size, with its sign'); peak(t, false); ok(t.texts.indexOf('0') >= 0 && t.texts.some((q) => /^[≤≥]/.test(q)) && !t.texts.some((q) => /^Lowest/.test(q)), 'with Peak off the scale has its ends and its 0 alone', t.texts.join('|')); peak(t, true);
   ok(t.errors.length === 0, 'without an error', t.errors.join('|')); t.close();
 
   // ---------- 3. the view goes there in steps, and a finger stops it ----------
@@ -99,7 +99,9 @@ const view = (t) => JSON.stringify([t.cam().az, t.cam().el, t.cam().s, t.cam().o
 
   // ---------- 6. the 3D floater ----------
   t = H3.open({ calm: true }); await t.wait(60); if (!t.ui().on) { t.click('#pl3'); await t.wait(80); } t.click('#b3Solve'); t.frame(); ok(!t.api().pin() && t.hidden('b3Peak'), 'floater: no pin and no Peak on the movement');
-  pick(t, 'res3Field', 'vm'); t.texts.length = 0; t.frame(); ok(!t.hidden('b3Peak') && !t.api().pin() && !t.texts.some((q) => /tap to/.test(q)), 'floater: Peak is there and off'); peak(t, true, 'b3Peak'); ok(!!t.api().pin(), 'floater: a press shows the pin');
+  pick(t, 'res3Field', 'vm'); t.texts.length = 0; t.frame(); ok(!t.hidden('b3Peak') && !t.api().pin() && !t.texts.some((q) => /tap to/.test(q)), 'floater: Peak is there and off');
+  for (const f of ['vm', 'xx', 'tau', 'p1', 'p3']) { pick(t, 'res3Field', f); const line = () => t.texts.some((q) => /^Highest|^Lowest .*, highest/.test(q)), cut = t.api().scale().cut; peak(t, false, 'b3Peak'); const a = line(); peak(t, true, 'b3Peak'); ok(!a && line() === cut, 'floater ' + f + ': the scale names the highest with Peak alone', [a, line(), cut].join()); } pick(t, 'res3Field', 'vm');
+  peak(t, true, 'b3Peak'); ok(!!t.api().pin(), 'floater: a press shows the pin');
   { const was = view(t); tapPin(t); ok(view(t) !== was, 'floater: at the pin'); peak(t, false, 'b3Peak'); ok(view(t) === was && !t.api().pin() && !t.ui().look, 'floater: Peak off goes back', view(t)); peak(t, true, 'b3Peak'); }
   for (const f of ['vm', 'xx', 'tau', 'p1', 'p3']) {
     pick(t, 'res3Field', f); t.texts.length = 0; t.frame(); const s = t.api().scale(), m = Math.max(-s.d[0], s.d[1]), q = t.ui().ss.q, p = t.api().pin();
