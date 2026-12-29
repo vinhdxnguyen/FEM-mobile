@@ -1,6 +1,6 @@
 // The menu at the top right of every screen. It drops down right below the top bar, which stays in sight, and a second tap on its button closes it. It opens on three buttons, How to use, Add examples and Reference. A tap on one shows that part and hides the others,
 // and closing the menu folds all away again. How to use has the steps of the screen it was opened from and the status box with its switch.
-// Add examples has only the examples, under their headings, with ML Plate in a section of its own, Machine learning (ML/DL).
+// Add examples has only the examples, under their headings, with ML Plate and ML Floater in a section of their own, Machine learning (ML/DL).
 // What is in Reference, and the ways to it from the examples, is in test-ui-reference.js.
 // usage: NODE_PATH=<folder with jsdom and @napi-rs/canvas>/node_modules node test-ui-menu.js   (after build.js)
 'use strict';
@@ -41,9 +41,9 @@ async function until(f, n) { for (let i = 0; i < (n || 800); i++) { if (f()) ret
   ok(heads() === 'Beams|Plates, shells and solids (3D)|Machine learning (ML/DL)', 'three sections of examples, the last for machine learning', heads());
   ok(sel('#menuEx > *').every((e) => e.tagName === 'H3' || e.classList.contains('btnrow')) && sel('#menuEx > *').length === 6 && sel('#menuEx p, #menuEx ol, #menuEx ul, #menuEx label, #menuEx input').length === 0, 'it holds the lists of examples and no text', sel('#menuEx > *').map((e) => e.tagName).join());
   ok(row(0).join('|') === t.doc.getElementById('b3Ex').textContent + '|Cantilever|Portal frame|Ring|Pile in waves', 'Beams has the floater of beams and the four sketches', row(0).join('|'));
-  ok(row(1).length === 16 && row(1).indexOf('ML Plate') < 0 && row(1).indexOf('Square plate') >= 0, 'Plates, shells and solids has its sixteen, without ML Plate', row(1).join('|'));
-  ok(row(2).join('|') === 'ML Plate' && sel('#menuEx > .btnrow')[2].querySelector('button').getAttribute('data-exo') === 'mlplate', 'Machine learning has ML Plate', row(2).join('|'));
-  ok(sel('#menu [data-ex], #menu #b3Ex, #menu [data-exo]').length === 22 && sel('#menuEx [data-ex], #menuEx #b3Ex, #menuEx [data-exo]').length === 22, 'all twenty-two examples are in this part');
+  ok(row(1).length === 16 && row(1).indexOf('ML Plate') < 0 && row(1).indexOf('Square plate') >= 0, 'Plates, shells and solids has its sixteen, without those of Machine learning', row(1).join('|'));
+  ok(row(2).join('|') === 'ML Plate|ML Floater' && sel('#menuEx > .btnrow')[2].querySelector('button').getAttribute('data-exo') === 'mlplate', 'Machine learning has ML Plate and ML Floater', row(2).join('|'));
+  ok(sel('#menu [data-ex], #menu #b3Ex, #menu [data-exo]').length === 23 && sel('#menuEx [data-ex], #menuEx #b3Ex, #menuEx [data-exo]').length === 23, 'all twenty-three examples are in this part');
   t.click('#menuTabs [data-tab="ref"]'); ok(t.hidden('menuHow') && t.hidden('menuEx') && !t.hidden('menuRef') && lit() === 'ref' && pressed() === 'false,false,true', 'Reference shows its part and hides the others', lit() + ' ' + pressed());
   t.click('#menuTabs [data-tab="how"]'); ok(!t.hidden('menuHow') && t.hidden('menuEx') && t.hidden('menuRef') && lit() === 'how', 'the buttons switch back and forth');
   t.click('#menu [data-close]'); ok(t.hidden('menu') && t.hidden('backdrop') && t.hidden('menuHow') && t.hidden('menuEx') && lit() === '', 'Done closes the menu and folds all parts away');
@@ -102,7 +102,7 @@ async function until(f, n) { for (let i = 0; i < (n || 800); i++) { if (f()) ret
   const path = require('path');
   t = H.open({ calm: true, file: path.join(__dirname, 'dist', 'pwa', 'index.html') }); await t.wait(60);
   t.click('#bMenu'); ok(folded(), 'the saved app opens its menu on the three buttons');
-  t.click('#menuTabs [data-tab="ex"]'); ok(heads() === 'Beams|Plates, shells and solids (3D)|Machine learning (ML/DL)' && row(2).join('|') === 'ML Plate' && !t.hidden('menuEx') && t.hidden('menuHow'), 'with the same sections', heads());
+  t.click('#menuTabs [data-tab="ex"]'); ok(heads() === 'Beams|Plates, shells and solids (3D)|Machine learning (ML/DL)' && row(2).join('|') === 'ML Plate|ML Floater' && !t.hidden('menuEx') && t.hidden('menuHow'), 'with the same sections', heads());
   ok(t.errors.length === 0, 'and no errors', t.errors.join('\n')); t.close();
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);

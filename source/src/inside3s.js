@@ -1,9 +1,12 @@
 /* The 3D Floater with its inside: the Standard internal structure that floatFEM generates for the VolturnUS-S semi-submersible
    (a generated design, not the published internals). Every plate, stiffener, face plate, strut and hard point is a feature with its
    exact geometry, built here from the rules and values of the structure's drawing sheets.
-   Axes: origin on the tower axis at the still-water line, z up, x = surge, column 1 on -x. Units: m, kg. No DOM. */
+   Axes: origin on the tower axis at the still-water line, z up, x = surge, column 1 on -x. Units: m, kg. No DOM.
+   FLOATIN is the drawing as it stands. FLOATIN.of({ n, hw, D }) is the same structure with other values: n T stiffeners side by side across
+   a pontoon's deck (15; every other row of T stiffeners keeps the same spacing), hw their web's height (0.3 m), D the outer columns' diameter (12.5 m). */
 var FLOATIN = (function () {
   'use strict';
+  function make(set) {
   var PI = Math.PI, sqrt = Math.sqrt, abs = Math.abs, D2R = PI / 180;
 
   /* ---------- the values of the sheets ---------- */
@@ -27,15 +30,16 @@ var FLOATIN = (function () {
     outer: { flats: [-18.25, -13.0], rings: [-6, 1, 8] }
   };
   var DEEP = 1.0;           // depth of every ring frame, web frame and partial frame, from the wall in
-  var SPACING = 0.8;        // stiffener spacing that the gaps between fixed points are split by
+  var GAP = 16 / (set.n + 1);   // the stiffeners' spacing over that of the drawing
+  var SPACING = 0.8 * GAP;  // stiffener spacing that the gaps between fixed points are split by
   var MERGE = 0.04;         // fixed points closer than this (arc length) count as one
-  var NLONG = 15, NSIDE = 8, NBAY = 11, BULKHEAD_K = 6;   // deck and side longitudinals; bays between the column walls; the bulkhead's station
+  var NLONG = set.n, NSIDE = Math.round(9 / GAP) - 1, NBAY = 11, BULKHEAD_K = 6;   // deck and side longitudinals; bays between the column walls; the bulkhead's station
   /* The bulkhead station: the structure asks for mid-span (s 25.250); stations 5 and 6 are equally far from it, and floatFEM's
      round-off chose 6. The partial frames beside the outer column: an open one at the end of the clear span, and a plate one bay further. */
 
   /* the sections of the lines; local y = the web direction (from the plate towards the free edge), z = lateral */
   var SECTIONS = {
-    stiff_T: { type: 'T', hw: 0.300, tw: 0.012, bf: 0.100, tf: 0.016 },
+    stiff_T: { type: 'T', hw: set.hw, tw: 0.012, bf: 0.100, tf: 0.016 },
     face_plate: { type: 'flat', b: 0.300, t: 0.020 },
     strut_pipe: { type: 'pipe', D: 0.910, t: 0.020 }
   };
@@ -332,11 +336,24 @@ var FLOATIN = (function () {
     return { groups: g, plates: plates, beams: beams, total: plates + beams };
   }
   /* the steel of the whole drawing, worked out once: it is the same at every mesh size. For reading only. */
-  var drawn = null;
-  function drawnSteel() { return drawn || (drawn = steel(build().features)); }
+  var drawn = null, all = null;
+  function features() { return all || (all = build().features); }
+  function drawnSteel() { return drawn || (drawn = steel(features())); }
 
-  return { STEEL: STEEL, HULL: HULL, THICK: THICK, LEVELS: LEVELS, SECTIONS: SECTIONS, PROPS: PROPS, props: props, DEEP: DEEP, SPACING: SPACING,
+  return { set: set, WIDE: set.D / 12.5, TAPER: stations()[8], of: of, STEEL: STEEL, HULL: HULL, THICK: THICK, LEVELS: LEVELS, SECTIONS: SECTIONS, PROPS: PROPS, props: props, DEEP: DEEP, SPACING: SPACING,
     longU: longU, sideV: sideV, stations: stations, partials: partials, longFrom: longFrom, longTo: longTo, hubCorner: hubCorner,
-    outerAngles: outerAngles, centreAngles: centreAngles, placeAngles: placeAngles, build: build, steel: steel, drawnSteel: drawnSteel, measureOf: measureOf, turned: turned };
+    outerAngles: outerAngles, centreAngles: centreAngles, placeAngles: placeAngles, build: build, features: features, steel: steel, drawnSteel: drawnSteel, measureOf: measureOf, turned: turned };
+  }
+  /* The structure with other values than the drawing's; those left out stay. The last few are kept, because the screen asks for them again and again. */
+  var START = { n: 15, hw: 0.300, D: 12.5 }, kept = [], DRAWING = make(START);
+  function of(set) {
+    var s = {}, k; for (k in START) s[k] = set && set[k] !== undefined ? +set[k] : START[k];
+    function same(I) { return I.set.n === s.n && I.set.hw === s.hw && I.set.D === s.D; }
+    if (same(DRAWING)) return DRAWING;
+    for (k = 0; k < kept.length; k++) if (same(kept[k])) return kept[k];
+    if (kept.length > 7) kept.shift();
+    kept.push(make(s)); return kept[kept.length - 1];
+  }
+  return DRAWING;
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = FLOATIN;

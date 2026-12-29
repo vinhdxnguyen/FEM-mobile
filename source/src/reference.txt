@@ -440,6 +440,24 @@ out: A prediction, not a solution. It answers only inside what it has seen: $r$ 
 src: D. Young, Vibration of rectangular plates by the Ritz method, Journal of Applied Mechanics 17 (4), 448-453, 1950.
 src: D. P. Kingma, J. Ba, Adam: a method for stochastic optimization, International Conference on Learning Representations, 2015 (arXiv 1412.6980).
 
+## mlf | ML Floater: a trained model | A prediction beside the solver
+use: ML Floater.
+The model answers for the [3D floater w/ internal](#shell) with an inside of its own: seven values $\m{p}$, namely the stiffeners across a pontoon, the height of their webs, the diameter of the outer columns, three plate thicknesses and $E$, and besides them the draft $d$ and a level push $P$ on the centre column. The solver's equation is $\m{K} \m{u} = \m{f}$, and what follows from it exactly is not learned:
+- The loads of own weight, ballast and still water are a straight line in the draft, so the answer at any draft lies between those at the two ends of its range, 7.5 and 34.5 m. A push is a load of its own, and one along $x$ and one along $y$ add up to a push from any side.
+- The floater hangs on soft springs, so it moves as a rigid body and changes its shape. How it drifts, sinks and tilts, $\m{q}$, follows from the balance of the loads and the springs $\m{K}_s$, with $\m{R}$ the six motions of a rigid body.
+$$ \m{u} = \m{R} \m{q} + \m{v} , \quad \m{R}^T \m{K}_s (\m{R} \m{q} + \m{v}) = \m{R}^T \m{f}
+$$ E \m{v} = (1 − w) \m{A}(\m{p}) + w \m{B}(\m{p}) + P \m{C}(\m{p}) , \quad w = (d − 7.5) / 27
+**Shapes.** $\m{A}$ and $\m{B}$ are sums of the same 101 shapes $\m{S}_k$ and $\m{C}$ of 13 more. They are the mean and the principal shapes of the solved floaters (proper orthogonal decomposition), picked by how much they strain the plates and how far they move them. The floater is three times the same part, so a shape is kept for one third of it and turned by 120° for the others.
+$$ \m{A} = ∑_k a_k(\m{p}) \m{S}_k , \quad \m{B} = ∑_k b_k(\m{p}) \m{S}_k , \quad \m{C} = ∑_k c_k(\m{p}) \m{T}_k
+**What was learned.** The amounts $a_k$, $b_k$ and $c_k$, 215 in all, side by side in $\m{c}$. $\m{x}$ holds 20 numbers: the seven values, brought to about −1 to 1, and which of the 13 counts of stiffeners it is. $\m{q}_2$ holds 1, $\m{x}$ and the 28 squares and products of the seven. The network has three hidden layers of 192 with the smooth step $s$ (SiLU), and beside them a straight path from $\m{q}_2$:
+$$ \m{c} = g(\m{p}) \left(\m{μ} + \m{σ} · (\m{W}_4 s(\m{W}_3 s(\m{W}_2 s(\m{W}_1 \m{x} + \m{b}_1) + \m{b}_2) + \m{b}_3) + \m{Q} \m{q}_2)\right) , \quad s(z) = \frac{z}{1 + e^{−z}}
+$g$ is how much the whole answer grows, $e$ to a square polynomial of the seven values. It is fitted first, by least squares, one for each of $\m{A}$, $\m{B}$ and $\m{C}$; $\m{μ}$ and $\m{σ}$ are the mean and the spread of the amounts.
+**How it was trained.** There are two models of this kind, one for the Fine mesh, on which the example opens, and one for Normal. Each learned from 3,628 of 4,032 floaters worked out by the app's own solver on its mesh, four loads each; 404 were kept apart. 3,200 of the floaters were drawn at random, and 832 put every count of stiffeners at every corner of the other ranges. What was made small is the square of the error as a share of that floater's own answer, in strains and movements, the same for $\m{A}$, $\m{B}$ and $\m{C}$. $\m{Q}$ starts from least squares, then all 129,959 numbers follow Adam for 40,000 steps of 256 floaters, at a rate of 0.003 that falls to 0 as half a cosine. The stresses follow from the predicted movements as after a Solve.
+out: A prediction, not a solution. It answers only inside what it has seen, and each model on its own mesh only, so there is none for Coarse: 9 to 21 stiffeners, webs of 200 to 420 mm, columns of 10 to 15 m, plates of 20 to 50, 18 to 45 and 12 to 35 mm, $E$ of 70 to 220 GPa, with Poisson's ratio 0.3 and a density of 7,850 kg/m³. A stress at a sharp corner is that of the mesh. No buckling, no waves, no fatigue. The way the network is put together is this app's own.
+src: L. Sirovich, Turbulence and the dynamics of coherent structures, Part I: Coherent structures, Quarterly of Applied Mathematics 45 (3), 561-571, 1987.
+src: J. S. Hesthaven, S. Ubbiali, Non-intrusive reduced order modeling of nonlinear problems using neural networks, Journal of Computational Physics 363, 55-78, 2018.
+src: D. P. Kingma, J. Ba, Adam: a method for stochastic optimization, International Conference on Learning Representations, 2015 (arXiv 1412.6980).
+
 # Checks against theory
 
 ## kplate | Thin plates (Kirchhoff) | Square plate and ML Plate

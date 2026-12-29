@@ -70,10 +70,67 @@ var FLOATINEX = (function (FM, I) {
       });
     });
   }
+  /* The stiffeners as they are to be drawn where the mesh carries another number of them than the structure has: every bar at its own place, as points on the plate it stands
+     on. A point rides on the nodes of the plate's element round it, each with its share (n, w), and reads its stress from the beams on those nodes. The beams that these
+     bars stand for are not drawn. m: the mesh of FLOATMESH (flat: its nodes before the outer columns were widened), conn, blocks and lines: those of the model.
+     Gives { sec, count, n (4 a point), w (4 a point), up (3 a point: the way its web stands), bar (where each bar starts, and the end), role (of each bar, one of names), pk (its plate) }. */
+  var ON = { vert_stiff: 'shell', keel_stiff: 'keel', top_stiff: 'top', flat_stiff: 'flat', bhd_stiff: 'bulkhead', long_stiff_top: 'shell_top', long_stiff_bottom: 'shell_bottom', 'long_stiff_side+': 'shell_side+', 'long_stiff_side-': 'shell_side-' };
+  var places = [];   // the last few, for another height of the webs or another diameter leaves every bar on its element
+  function barsOf(m, conn, blocks, lines, inside, B3) {
+    var X = m.flat || m.X, T = inside.SECTIONS.stiff_T, ring = I.HULL.rc / 2, key = m.level.h + ' ' + inside.set.n, at = places.filter(function (q) { return q.key === key; })[0];
+    if (!at) { at = placesOf(X, conn, blocks, inside, m.level.h); at.key = key; if (places.length > 5) places.shift(); places.push(at); }
+    lines.forEach(function (l) { if (l.sec.name === 'stiff_T' && !(Math.abs(Math.hypot(X[3 * l.a], X[3 * l.a + 1]) - ring) < 1e-6 && Math.abs(Math.hypot(X[3 * l.b], X[3 * l.b + 1]) - ring) < 1e-6)) l.drawn = true; });   // not the ring stiffeners in the middle of the round plates
+    return Object.assign({}, at, { sec: B3.tee(T.hw, T.tw, T.bf, T.tf), ends: null });
+  }
+  function placesOf(X, conn, blocks, inside, h) {
+    var P = [], W = [], UP = [], bar = [0], role = [], names = [], plates = {}; blocks.forEach(function (b) { plates[b.tag] = b; });
+    /* a point of a plate in the plate's own two directions: round a wall and up, or along and across a flat plate */
+    function axes(f, kind) {
+      var k = +f.member.slice(-1) - 1, a = k >= 0 ? I.HULL.ang[k] * PI / 180 : 0, c = Math.cos(a), s = Math.sin(a), g = f.geometry.p0;
+      if (kind === 'shell') { var cx = k >= 0 ? I.HULL.R * c : 0, cy = k >= 0 ? I.HULL.R * s : 0, R = k >= 0 ? I.HULL.ro : I.HULL.rc, t0 = Math.atan2(g[1] - cy, g[0] - cx); return function (x, y, z) { var t = Math.atan2(y - cy, x - cx) - t0; t -= 2 * PI * Math.round(t / (2 * PI)); return [R * t, z, 0]; }; }
+      if (kind === 'bulkhead') return function (x, y, z) { return [-s * x + c * y, z, 0]; };
+      if (/side/.test(kind)) return function (x, y, z) { return [c * x + s * y, z, 0]; };
+      return function (x, y, z) { return [x, y, z - g[2]]; };   // two flats of a column are one block: the third number tells them apart
+    }
+    /* the shares of the four corners q of an element at the point p, or at the nearest point of it, and how far that is from p */
+    function sharesAt(q, p) {
+      var u = 0, v = 0, i;
+      for (i = 0; i < 8; i++) {
+        var a = (1 - u) * (1 - v) / 4, b = (1 + u) * (1 - v) / 4, c = (1 + u) * (1 + v) / 4, d = (1 - u) * (1 + v) / 4, rx = p[0] - a * q[0][0] - b * q[1][0] - c * q[2][0] - d * q[3][0], ry = p[1] - a * q[0][1] - b * q[1][1] - c * q[2][1] - d * q[3][1];
+        var xu = ((1 - v) * (q[1][0] - q[0][0]) + (1 + v) * (q[2][0] - q[3][0])) / 4, xv = ((1 - u) * (q[3][0] - q[0][0]) + (1 + u) * (q[2][0] - q[1][0])) / 4, yu = ((1 - v) * (q[1][1] - q[0][1]) + (1 + v) * (q[2][1] - q[3][1])) / 4, yv = ((1 - u) * (q[3][1] - q[0][1]) + (1 + u) * (q[2][1] - q[1][1])) / 4, det = xu * yv - xv * yu;
+        if (Math.abs(det) < 1e-9) break; u += (rx * yv - ry * xv) / det; v += (ry * xu - rx * yu) / det; if (!(Math.abs(u) < 9 && Math.abs(v) < 9)) break;
+      }
+      var w, best = null;
+      if (Math.abs(u) <= 1 + 1e-9 && Math.abs(v) <= 1 + 1e-9) return { far: 0, w: [(1 - u) * (1 - v) / 4, (1 + u) * (1 - v) / 4, (1 + u) * (1 + v) / 4, (1 - u) * (1 + v) / 4] };
+      for (i = 0; i < 4; i++) {   // outside: the nearest point of its four sides
+        var A = q[i], C = q[(i + 1) % 4], dx = C[0] - A[0], dy = C[1] - A[1], l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((p[0] - A[0]) * dx + (p[1] - A[1]) * dy) / l2)) : 0, d2 = Math.hypot(A[0] + t * dx - p[0], A[1] + t * dy - p[1]);
+        if (!best || d2 < best.far) { w = [0, 0, 0, 0]; w[i] = 1 - t; w[(i + 1) % 4] = t; best = { far: d2, w: w }; }
+      }
+      return best;
+    }
+    inside.features().forEach(function (f) {
+      if (f.section !== 'stiff_T' || f.geometry.type !== 'line') return;
+      var kind = ON[f.role], b = plates[f.member + '.' + kind], to = axes(f, kind), g = f.geometry, L = Math.hypot(g.p1[0] - g.p0[0], g.p1[1] - g.p0[1], g.p1[2] - g.p0[2]), n = Math.max(1, Math.round(L / h)), near = [], e, j, k;
+      var p0 = to(g.p0[0], g.p0[1], g.p0[2]), p1 = to(g.p1[0], g.p1[1], g.p1[2]), lo = [0, 1].map(function (d) { return Math.min(p0[d], p1[d]) - 0.05; }), hi = [0, 1].map(function (d) { return Math.max(p0[d], p1[d]) + 0.05; });
+      for (e = b.e0; e < b.e0 + b.ne; e++) {
+        var q = [0, 1, 2, 3].map(function (k) { var v = conn[4 * e + k]; return to(X[3 * v], X[3 * v + 1], X[3 * v + 2]); }); if (Math.abs(q[0][2]) > 0.01) continue;
+        var xs = q.map(function (c) { return c[0]; }), ys = q.map(function (c) { return c[1]; });
+        if (Math.min.apply(null, xs) > hi[0] || Math.max.apply(null, xs) < lo[0] || Math.min.apply(null, ys) > hi[1] || Math.max.apply(null, ys) < lo[1] || Math.max.apply(null, xs) - Math.min.apply(null, xs) > 10 * h) continue; near.push([e, q]);
+      }
+      var id = names.indexOf(f.member + '.' + f.role); if (id < 0) id = names.push(f.member + '.' + f.role) - 1;
+      for (j = 0; j <= n; j++) {
+        var t = j / n, p = [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t], best = null, at = -1;
+        for (k = 0; k < near.length; k++) { var r = sharesAt(near[k][1], p); if (!best || r.far < best.far) { best = r; at = near[k][0]; if (!r.far) break; } }
+        for (k = 0; k < 4; k++) { P.push(conn[4 * at + k]); W.push(best.w[k]); } UP.push(f.web_dir[0], f.web_dir[1], f.web_dir[2]);
+      }
+      bar.push(P.length / 4); role.push(id);
+    });
+    return { pk: role.map(function (r) { return /^pontoon/.test(names[r]) && !/bhd/.test(names[r]) ? 1 : 0; }), count: role.length, n: new Int32Array(P), w: new Float32Array(W), up: new Float32Array(UP), bar: new Int32Array(bar), role: role, names: names };
+  }
   /* The hull itself: its model, blocks, places to tap and plate materials, and what floats it. The wind turbine stands on the same hull:
      it puts its own nodes, plates and parts behind these, so every number kept here still holds in the larger model. */
-  function hull(level, H) {
-    var F = H.F, B3 = H.B3, AF = H.AFLOAT, GEO = B3.GEO, STEEL = I.STEEL, m = FM.build(level), ne = m.conn.length / 4, nn = m.X.length / 3, i, k;
+  function hull(level, H, inside) {   // inside: from FLOATIN.of, the drawing when left out
+    var F = H.F, B3 = H.B3, AF = H.AFLOAT, wide = inside && inside.WIDE !== 1 ? { ro: inside.WIDE * B3.GEO.ro, from: inside.TAPER } : null, GEO = wide ? Object.assign({}, B3.GEO, { ro: wide.ro }) : B3.GEO, STEEL = I.STEEL, m = FM.build(level, inside), ne = m.conn.length / 4, nn = m.X.length / 3, i, k;
     /* the elements in the order of their parts, so that each part is one block and its outline is drawn where it meets another */
     var order = []; for (i = 0; i < ne; i++) order.push(i);
     order.sort(function (a, b) { return m.etag[a] - m.etag[b] || a - b; });
@@ -92,6 +149,7 @@ var FLOATINEX = (function (FM, I) {
     var beams = model.lines.slice();
     beams.forEach(function (l) { l.f = l.rho / STEEL.rho; });   // each beam's share of steel's density that gives it the drawing's steel
     drawJoints(m.X, conn, beams);
+    if (inside) model.bars = barsOf(m, conn, blocks, beams, inside, B3);
     /* the strut ends: tied to their four neighbours on the wall by links a thousand times as stiff as the wall, hidden by it */
     var kLink = 1e3 * STEEL.E * mats[0].t;
     m.ties.forEach(function (q) { F.joint(model, q.centre, q.nodes, { k: kLink }).lines.forEach(function (j) { model.lines[j].inside = true; }); });
@@ -112,7 +170,7 @@ var FLOATINEX = (function (FM, I) {
     }
     centres.forEach(function (cc, c) {
       var Z = c ? m.grid.Z1 : m.grid.Z0, r = 0; while (Z[r + 1] < zs - 1e-9) r++;
-      var lo = Z[r], hi = Z[r + 1], f = (zs - lo) / (hi - lo), rows = f < 1e-9 ? [[lo, 1]] : f > 1 - 1e-9 ? [[hi, 1]] : [[lo, 1 - f], [hi, f]], kc = B3.waterSpring(c, AF.rhoW), ring = [];
+      var lo = Z[r], hi = Z[r + 1], f = (zs - lo) / (hi - lo), rows = f < 1e-9 ? [[lo, 1]] : f > 1 - 1e-9 ? [[hi, 1]] : [[lo, 1 - f], [hi, f]], kc = B3.waterSpring(c, AF.rhoW, 0, GEO.ro), ring = [];
       rows.forEach(function (row) { ringAt(c, row[0]).forEach(function (q) { ring.push([q[0], row[1] * q[1]]); }); });
       ring.forEach(function (p, j) { var s = { n: p[0], k: [0, 0, kc * p[1], 0, 0, 0], inside: true }; if (!j) { s.sign = 'water'; s.at = [cc[0], cc[1], zs]; } springs.push(s); });
       rings.push(ring);
@@ -136,7 +194,7 @@ var FLOATINEX = (function (FM, I) {
     beams.forEach(function (l) { l.len = Math.hypot(X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]); });
     function steelOf(ms) { var s = 0; ms.forEach(function (q, j) { s += areaOf[j] * q.t * q.rho; }); beams.forEach(function (l) { s += l.rho * l.sec.A * l.len; }); return s; }
     var dry = steelOf(mats);
-    function ballastAt(d) { return Math.max(0, AF.rhoW * B3.hullVolume(d) - dry - above); }
+    function ballastAt(d) { return Math.max(0, AF.rhoW * B3.hullVolume(d, wide) - dry - above); }
     var bottom = nodeShare(model, elemsOf(/^pontoon\d\.shell_bottom$/), nn);
     var bpts = bottom.nodes.map(function (q) { var p = { n: q[0], m: 0, inside: true }; model.points.push(p); return p; });
     function fill(d) { var b = ballastAt(d); bpts.forEach(function (p, j) { p.m = b * bottom.nodes[j][1]; }); return b; }
@@ -149,7 +207,7 @@ var FLOATINEX = (function (FM, I) {
     function lift(Fv, cfg) {
       var d = H.draftOf(cfg), gw = AF.rhoW * 9.81, cols = 0;
       keels.forEach(function (kl, c) { var r = c ? GEO.ro : GEO.rc, v = PI * r * r * d; cols += v; kl.forEach(function (q) { Fv[q[0] * 6 + 2] += gw * v * q[1]; }); });
-      bottom.nodes.forEach(function (q) { Fv[q[0] * 6 + 2] += gw * (B3.hullVolume(d) - cols) * q[1]; });
+      bottom.nodes.forEach(function (q) { Fv[q[0] * 6 + 2] += gw * (B3.hullVolume(d, wide) - cols) * q[1]; });
     }
 
     /* The sharp corners of the plates: the three corners by the centre column where the sides of two pontoons meet (their decks and
@@ -194,7 +252,7 @@ var FLOATINEX = (function (FM, I) {
        column included. */
     var arm = centres[2][1] - centres[3][1], kt = 0;
     springs.forEach(function (s) { var y = m.X[3 * s.n + 1]; kt += s.k[2] * y * y; });
-    return { model: model, blocks: blocks, regions: regions, mats: mats, ballastAt: ballastAt, lift: lift, sync: sync, fairZ: I.HULL.fair.z,
+    return { model: model, blocks: blocks, regions: regions, mats: mats, ballastAt: ballastAt, dry: dry, lift: lift, sync: sync, fairZ: I.HULL.fair.z,
       rim: ringAt(0, GEO.zt).map(function (q) { return q[0]; }),   // the nodes round the top of the centre column, where a tower stands
       drift: function (U) { var s = 0; fair.forEach(function (fl) { fl.nodes.forEach(function (n, j) { s += U[n * 6 + 1] * fl.w[j] / 3; }); }); return s; },
       rise: function (c, U) { var s = 0, w = 0; rings[c].forEach(function (p) { s += U[p[0] * 6 + 2] * p[1]; w += p[1]; }); return s / w; },
@@ -206,9 +264,9 @@ var FLOATINEX = (function (FM, I) {
   }
   function steelText() { return Math.round(I.drawnSteel().total / 1e3).toLocaleString('en-US'); }
 
-  function build(level, opt, H) {
-    var GEO = H.B3.GEO, h = hull(level, H), ballast = h.ballastAt(20);
-    return { water: { draft0: 20, range: H.AFLOAT.draft, ballastAt: h.ballastAt }, model: h.model, blocks: h.blocks, regions: h.regions, hold: [], mats: h.mats, heat: [0.4, 1000, 12e-6], ballast: ballast, afloat: h.lift,
+  function build(level, opt, H, inside) {
+    var GEO = H.B3.GEO, h = hull(level, H, inside), ballast = h.ballastAt(20);
+    return { dry: h.dry, water: { draft0: 20, range: H.AFLOAT.draft, ballastAt: h.ballastAt }, model: h.model, blocks: h.blocks, regions: h.regions, hold: [], mats: h.mats, heat: [0.4, 1000, 12e-6], ballast: ballast, afloat: h.lift,
       sync: function (cfg) { h.sync(cfg.mats, H.draftOf(cfg)); },
       def: { sup: {}, loads: [{ r: 'Centre column', k: 'f', v: 30e3, d: [0, 1, 0] }], g: 0 },
       text: 'The 3D Floater with its inside: the walls, flats and keel plates of its four columns, the decks, sides, web frames and bulkheads of its three pontoons and the ring frames of its columns as plates of 20 to 32 mm, ' +
@@ -228,6 +286,8 @@ var FLOATINEX = (function (FM, I) {
         return out;
       } };
   }
-  return { build: build, hull: hull, lines: lines, steelText: steelText };
+  /* the inside for the numbers of the ML Floater example: hw in mm */
+  function inside(o) { return I.of({ n: o.n, hw: o.hw / 1000, D: o.D }); }
+  return { build: build, hull: hull, inside: inside, lines: lines, steelText: steelText };
 })(typeof FLOATMESH !== 'undefined' ? FLOATMESH : require('./inmesh3s.js'), typeof FLOATIN !== 'undefined' ? FLOATIN : require('./inside3s.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FLOATINEX;

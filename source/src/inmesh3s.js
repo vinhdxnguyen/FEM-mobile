@@ -3,9 +3,13 @@
    three sizes. At Fine every stiffener has its own line, as in floatFEM's 0.8 m mesh, and the whole has no more nodes than that mesh
    (one pontoon side stiffener moves 0.19 m up onto the column flat's row, so that no thin row runs round the columns); at Normal and
    Coarse the mesh keeps every second or third line, and each stiffener between them is shared by its two neighbours in proportion, so
-   its steel stays. Column 1, pontoon 1 and strut 1 are built once in their own axes and laid down three times, turned. No DOM. */
-var FLOATMESH = (function (I, B3) {
+   its steel stays. Column 1, pontoon 1 and strut 1 are built once in their own axes and laid down three times, turned.
+   With other values of the inside (FLOATIN.of) the lines stay those of the drawing at every size, whatever the number of stiffeners, and carry
+   them in proportion: what changes between two floaters is then the floater and not its mesh. Another diameter of the outer columns moves the
+   nodes of the finished mesh (see `widen`). No DOM. */
+var FLOATMESH = (function (DRAWING, B3) {
   'use strict';
+  var I = DRAWING;   // the inside at hand, set by build
   var PI = Math.PI, sqrt = Math.sqrt, abs = Math.abs, D2R = PI / 180, H = I.HULL;
   var LEVELS = [{ step: 3, h: 2.4 }, { step: 2, h: 1.6 }, { step: 1, h: 0.8 }];
   var NEAR = 0.35;   // a filled-in station closer than this part of the size to the end of a line is left out
@@ -74,7 +78,7 @@ var FLOATMESH = (function (I, B3) {
   Mesh.prototype.sec = function (name, w) {
     var key = name + ':' + w, s = this.secs[key];
     if (s) return s;
-    var b = name === 'stiff_T' ? B3.tee(0.3, 0.012, 0.1, 0.016) : name === 'face_plate' ? B3.flat(0.3, 0.02) : B3.tube(0.91, 0.02);
+    var T = I.SECTIONS.stiff_T, b = name === 'stiff_T' ? B3.tee(T.hw, T.tw, T.bf, T.tf) : name === 'face_plate' ? B3.flat(0.3, 0.02) : B3.tube(0.91, 0.02);
     if (w !== 1) ['A', 'Iy', 'Iz', 'J', 'Asy', 'Asz'].forEach(function (k) { b[k] *= w; });
     b.n = w; b.name = name;
     return (this.secs[key] = b);
@@ -263,7 +267,8 @@ var FLOATMESH = (function (I, B3) {
   }
 
   /* ---------- the parts ---------- */
-  function keptU(L) { var all = I.longU(), out = []; all.forEach(function (u, j) { if ((j + 1 - 8) % L.step === 0) out.push(u); }); return out; }
+  /* the lines across a pontoon that carry its deck longitudinals: the drawing's 15, or every second or third of them */
+  function keptU(L) { return DRAWING.longU().filter(function (u, j) { return (j + 1 - 8) % L.step === 0; }); }
 
   /* a column's wall: angles x rows of quads, with the vertical stiffeners shared onto its angle lines */
   function wall(M, name, c, R, TH, Z, srcAng) {
@@ -389,7 +394,8 @@ var FLOATMESH = (function (I, B3) {
       }
       for (v = 0; v < b; v++) for (u = 0; u < a; u++) M.elem([g[v][u], g[v][u + 1], g[v + 1][u + 1], g[v + 1][u]], 0.032, tag, up);
       /* the spokes, from the inner ring to the wall, and the ring stiffener round the inner ring */
-      spokes.forEach(function (t) { var ia2 = angIx(TH, t); for (var k2 = 0; k2 < nr; k2++) M.beam(rows[k2 + 1][ia2], rows[k2][ia2], 'stiff_T', 1, up, 0.032, tag + '_stiff'); });
+      var onSpoke = spokes.map(function () { return 0; }); shareAng(spokes, everySecond(I.centreAngles())).forEach(function (l) { l.forEach(function (s) { onSpoke[s[0]] += s[1]; }); });
+      spokes.forEach(function (t, q) { var ia2 = angIx(TH, t); for (var k2 = 0; k2 < nr; k2++) M.beam(rows[k2 + 1][ia2], rows[k2][ia2], 'stiff_T', onSpoke[q], up, 0.032, tag + '_stiff'); });
       for (q = 0; q < N; q++) M.beam(inner[q], inner[(q + 1) % N], 'stiff_T', 1, up, 0.032, tag + '_stiff');
     });
     return W;
@@ -556,6 +562,7 @@ var FLOATMESH = (function (I, B3) {
     M.points['fairlead' + M.id] = { p: M.turn([-H.fair.r, 0, fz]), nodes: f < 1e-9 ? [lo] : f > 1 - 1e-9 ? [hi] : [lo, hi], w: f < 1e-9 || f > 1 - 1e-9 ? [1] : [1 - f, f] };
   }
 
+  function everySecond(a) { return a.filter(function (x, i) { return i % 2 === 0; }); }
   /* the lines the whole mesh shares: wall angles and rows, deck lines and stations */
   function grid(L) {
     var h = L.h, R1 = H.ro, R0 = H.rc, pp = I.partials(), Uk = keptU(L), loc = L.step > 1 ? 0.8 : 0, G = { Ukept: Uk };
@@ -563,11 +570,11 @@ var FLOATMESH = (function (I, B3) {
     var inner = G.U.filter(function (u) { return abs(u) < H.pb / 2 - 1e-9; });   // the deck lines that meet the walls
     var ap = Math.atan2(pp.plate.u, H.R - pp.plate.s) / D2R, fixed1 = [0, 180, 90, 270, ap, -ap];
     inner.forEach(function (u) { var t = Math.asin(u / R1) / D2R; fixed1.push(-t, 180 + t); });
-    G.TH1 = L.step === 1 ? I.outerAngles() : ring(R1, fixed1, loc ? [loc / R1 / D2R, -loc / R1 / D2R] : [], h, 0.04, 0.4);
-    var spokes = I.centreAngles().filter(function (a, i) { return i % 2 === 0; }), fixed0 = spokes.concat([0, 120, 240, 60, 180, 300]);
+    G.TH1 = L.step === 1 ? DRAWING.outerAngles() : ring(R1, fixed1, loc ? [loc / R1 / D2R, -loc / R1 / D2R] : [], h, 0.04, 0.4);
+    var spokes = everySecond(DRAWING.centreAngles()), fixed0 = spokes.concat([0, 120, 240, 60, 180, 300]);
     H.ang.forEach(function (ph) { inner.forEach(function (u) { if (abs(u) < R0 * Math.sin(PI / 3)) fixed0.push(ph + Math.asin(u / R0) / D2R); }); });
     var soft0 = []; if (loc) [60, 180, 300].forEach(function (a) { soft0.push(a + loc / R0 / D2R, a - loc / R0 / D2R); });
-    G.TH0 = L.step === 1 ? I.centreAngles() : ring(R0, fixed0, soft0, h, 0.04, 0.4);
+    G.TH0 = L.step === 1 ? DRAWING.centreAngles() : ring(R0, fixed0, soft0, h, 0.04, 0.4);
     if (G.TH0.length % 2) {   // the core of the discs needs an even count: split the widest gap in each third, so the three stay alike
       var wi = 0, wg = 0; G.TH0.forEach(function (a, i) { var g = (i + 1 < G.TH0.length ? G.TH0[i + 1] : G.TH0[0] + 360) - a; if (a < 120 - 1e-9 && g > wg + 1e-9) { wg = g; wi = i; } });
       var mid = G.TH0[wi] + wg / 2;
@@ -576,8 +583,9 @@ var FLOATMESH = (function (I, B3) {
     G.spokes = spokes;
     /* The pontoons' side stiffeners: at Fine each has its own row round the outer columns, and the one 0.19 m below the column
        flat's row (z -18.25) moves up onto it, so that no thin row runs round the columns; at Normal and Coarse they are shared. */
-    G.sideV = I.sideV().map(function (v) { return L.step === 1 && abs(H.pz + v + 18.25) < 0.25 ? -18.25 - H.pz : v; });
-    var zs = G.sideV.map(function (v) { return H.pz + v; });
+    var rowsV = DRAWING.sideV().map(function (v) { return L.step === 1 && abs(H.pz + v + 18.25) < 0.25 ? -18.25 - H.pz : v; });
+    var zs = rowsV.map(function (v) { return H.pz + v; });
+    G.sideV = I === DRAWING ? rowsV : I.sideV();
     /* the fairlead needs no row of its own (see strut) */
     var f1 = [H.keel, -18.25, -13, -6, 0, 1, 8, H.strutZ, H.top].concat(L.step === 1 ? zs : []).concat(loc ? [H.strutZ - loc] : []);
     G.Z1 = filled(f1, L.step === 1 ? FILL1 : h);   // at Fine every row below the pontoons' tops is fixed, so FILL1 acts above them only
@@ -589,8 +597,9 @@ var FLOATMESH = (function (I, B3) {
   }
 
   /* The mesh of the whole floater: the centre column, then column, pontoon and strut 1 laid down three times, turned by 0, -120 and
-     -240 degrees. Each copy sees the centre column's lines in its own axes. level: 0 Coarse, 1 Normal, 2 Fine. */
-  function build(level) {
+     -240 degrees. Each copy sees the centre column's lines in its own axes. level: 0 Coarse, 1 Normal, 2 Fine; inside: from FLOATIN.of, the drawing when left out. */
+  function build(level, inside) { I = inside || DRAWING; try { return whole(level); } finally { I = DRAWING; } }
+  function whole(level) {
     var L = LEVELS[level], M = new Mesh(L), G = grid(L), W0 = centreColumn(M, G);
     [0, 1, 2].forEach(function (k) {
       var V = M.view(k), Gk = Object.create(G);
@@ -602,7 +611,32 @@ var FLOATMESH = (function (I, B3) {
     var out = { X: Float64Array.from(M.S.P), conn: Int32Array.from(M.conn), emat: Uint8Array.from(M.emat), etag: Uint16Array.from(M.etag), tags: M.tags,
       mat: MATS.map(function (t) { return { name: 'Steel ' + Math.round(t * 1000) + ' mm', t: t, E: I.STEEL.E, nu: I.STEEL.nu, rho: I.STEEL.rho, rho0: I.STEEL.rho }; }),
       lines: M.lines, ties: M.ties, points: M.points, grid: G, level: L };
-    return fullSteel(out);
+    return I.WIDE === 1 ? fullSteel(out) : widen(fullSteel(out), I.WIDE);
+  }
+
+  /* Outer columns of another diameter, f times the drawing's, on the same mesh: every node of an outer column, and of the end of its pontoon beside it, moves
+     away from the column's axis or towards it in that share, level by level. The pontoon stays as wide as the column where the two meet, as in the drawing, and
+     its last two bays run from there back to the width it has. So the number of parts stays, and stiffeners and frames stand further apart round a wider column.
+     The densities are those of the drawing's mesh (see fullSteel): straight sides cover the same share of a round wall whatever its size. */
+  function widen(m, f) {
+    var X = m.X, R = H.R, s0 = I.TAPER, s1 = R - H.ro, w = sqrt(3) / 2, C = [1, -0.5, -0.5], S = [0, -w, w], i, k, moved = new Uint8Array(X.length / 3);
+    function to(p) {
+      var x = p[0], y = p[1]; for (k = 0; k < 3; k++) {
+        var s = -(C[k] * x + S[k] * y), u = -(C[k] * y - S[k] * x); if (s <= s0 + 1e-9 || abs(u) > s) continue;
+        if (s < s1) { var g = (s - s0) / (s1 - s0); s = s0 + g * (R - f * H.ro - s0); u *= 1 + (f - 1) * g; } else { s = R + f * (s - R); u *= f; }
+        return [S[k] * u - C[k] * s, -C[k] * u - S[k] * s, p[2]];
+      }
+      return null;
+    }
+    m.flat = X.slice();
+    for (i = 0; i < moved.length; i++) { var q = to([X[3 * i], X[3 * i + 1], X[3 * i + 2]]); if (q) { X[3 * i] = q[0]; X[3 * i + 1] = q[1]; moved[i] = 1; } }
+    Object.keys(m.points).forEach(function (n) { var p = m.points[n]; if (p.p) p.p = to(p.p) || p.p; });
+    m.lines.forEach(function (l) {   // a web stays square to its bar where a pontoon's side now runs at a slant
+      if (!moved[l.a] && !moved[l.b]) return;
+      var e = unit([X[3 * l.b] - X[3 * l.a], X[3 * l.b + 1] - X[3 * l.a + 1], X[3 * l.b + 2] - X[3 * l.a + 2]]), c = dot(l.up, e); if (abs(c) < 1e-12) return;
+      l.up = unit([l.up[0] - c * e[0], l.up[1] - c * e[1], l.up[2] - c * e[2]]); if (l.off) { var d = Math.hypot(l.off[0], l.off[1], l.off[2]); l.off = [l.up[0] * d, l.up[1] * d, l.up[2] * d]; }
+    });
+    return m;
   }
 
   /* Straight-sided elements on a round plate cover a little less than the plate (and a deck that meets a round wall a little more),

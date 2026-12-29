@@ -10,7 +10,7 @@ It is one web page with no server behind it. Sketches are kept on the device tha
 - `sw.js`, `manifest.webmanifest`, `fem-sketch-180.png`, `fem-sketch-192.png`, `fem-sketch-512.png`, `fem-sketch-icon.svg`, `fem-sketch-32.png`: let a phone save the app and open it with no connection.
 - `femcore-basic.js`: the calculation core for older browsers, which load it by themselves.
 - `femmesh.wasm`: the mesher, read when a shape is meshed.
-- `ml-plate.json`: the trained model of the ML Plate example.
+- `ml-plate.json`, `ml-floater.json`, `ml-floater-normal.json`: the trained models of the ML Plate and ML Floater examples. Those of ML Floater, one for the Fine mesh and one for Normal, are loaded when that example is first opened.
 - `reference.html`: the Reference part of the menu, read when it is first opened.
 - `full3d/` and `photo3d/`: the full 3D object from a photo, a page of its own that Photo opens, and the calculation it uses. Without these two folders Photo still makes flat parts.
 

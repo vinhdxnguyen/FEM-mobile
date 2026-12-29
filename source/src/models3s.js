@@ -1322,6 +1322,21 @@ var FEMSX = (function (F, H) {
     return cellsOf(h, { text: 'The floater below with every plate as a solid cell of eight nodes, one through the wall, and small cells where walls meet. Its stiffeners and struts stay beams that sit on the cells. ' + h.text });
   }, { opts: [{ key: 'walls', label: 'Plates', choices: [['plates', 'Shells'], ['cells', 'Cells']] }], parts: [['Stiffeners and face plates', 'Beams, set off'], ['Struts', 'Beam'], ['Ballast', 'Mass'], ['Water and mooring', 'Springs']] });
 
+  /* 5c. The same floater with an inside that can be changed, for the model that has learned it (mlfloater.js) */
+  add('mlfloater', 'ML Floater', 'shell', 'The 3D floater w/ internal with an inside of your own, worked out by the solver and predicted by a model that learned from the solver', function (level, o) {
+    var I = FIN.inside(o), h = FIN.build(level, o, finShare(), I), bars = I.features().filter(function (f) { return f.section === 'stiff_T'; }).length, lines = [5, 7, 15][level], own = level === 2 && o.n === 15;
+    h.def = { sup: {}, loads: [], g: 1 }; h.own = true;
+    h.text = 'Its inside is that of the 3D floater w/ internal, part for part: 88 walls, decks, flats, keel plates, web frames, ring frames and bulkheads, 153 face plates, 3 struts and ' + bars + ' T stiffeners. No part is left out. ' +
+      'The sliders change the number of stiffeners (' + o.n + ' side by side across the deck and the bottom of each pontoon; those of the columns, sides and bulkheads follow by the same rule as in the drawing), the height of their webs (' + (+o.hw.toPrecision(4)) + ' mm), the diameter of the three outer columns (' + (+o.D.toPrecision(4)) + ' m), three plate thicknesses, the elastic modulus and the draft. With another diameter the last two bays of a pontoon widen or narrow to meet its column, and the water pushed away, the water springs and the ballast follow. ' +
+      'The floater carries ' + Math.round(h.dry / 1e3).toLocaleString('en-US') + ' t of steel with the plates as drawn. ' +
+      'How the mesh carries the stiffeners: at ' + ['Coarse', 'Normal', 'Fine'][level] + ' ' + lines + ' lines of beams run along a pontoon\u2019s deck, and ' + (own ? 'each of the 15 stiffeners has its own. ' : 'the ' + o.n + ' stiffeners sit on them: each line takes the steel and the stiffness of the stiffeners beside it, in proportion to how near they are. All of the steel is there, but between two lines the mesh does not see the single stiffener. ' + (level === 2 ? 'With 15 of them, as drawn, each has a line of its own here. Against a mesh with a line for every stiffener, the sharing changes the largest movement of the pontoons by 2 % or less, for any number from 9 to 21. ' : 'At Fine there are 15 lines, one for every stiffener of the drawing. ')) +
+      'The lines stay where they are when the number changes, so what you see change is the floater and not its mesh. The picture shows every stiffener at its own place. ' +
+      'It starts under its own weight, its ballast and the push of still water at 20 m draft. Nothing is held fast: it stands on water springs and is moored by soft springs, as the floater it is made from. A trained model predicts the same answer without solving, on the Fine mesh, at which this example opens, and another one does on Normal. Buckling, waves and fatigue are outside both.';
+    return h;
+  }, { group: 'ml', head: 'Inside', parts: [['Stiffeners and face plates', 'Beams, set off'], ['Struts', 'Beam'], ['Ballast', 'Mass'], ['Water and mooring', 'Springs']],
+    nums: [{ key: 'n', label: 'Stiffeners across a pontoon', unit: '', v: 15, lo: 9, hi: 21 }, { key: 'hw', label: 'Height of their webs', unit: 'mm', v: 300, lo: 200, hi: 420 }, { key: 'D', label: 'Diameter of the outer columns', unit: 'm', v: 12.5, lo: 10, hi: 15 }],
+    level: 2, fit: function (o) { o.n = Math.round(o.n); } });
+
   /* 6. Solid cantilever */
   add('beam', 'Solid cantilever', 'solid', 'Steel bar 2 m long, 200 x 400 mm, loaded at the end', function (level) {
     var L = 2, b = 0.2, h = 0.4, n = [[10, 1, 2], [20, 2, 4], [30, 3, 6]][level], mats = [Object.assign({ name: 'Steel' }, STEEL)], M = new Mesh('solid');
@@ -1632,6 +1647,7 @@ var FEMSX = (function (F, H) {
     }
     if (id === 'hull') { hull(o.hull); add('Where these parts meet', 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); }
     if (id === 'inside') { hull('inside'); add('Where a strut meets a wall', o.walls === 'cells' ? 'seat' : 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); }
+    if (id === 'mlfloater') { hull('inside'); add('Where a strut meets a wall', 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); out.push({ part: 'The prediction', kind: 'a trained model that adds up shapes of the floater', refs: ['mlf'] }); }
     if (id === 'beam') add('The bar', 'cell');
     if (id === 'hole') add('The strip', 'cell');
     if (id === 'pipe') add('The wall of the pipe', 'cell');
@@ -1639,7 +1655,7 @@ var FEMSX = (function (F, H) {
     return out;
   }
   /* the entry with the textbook theory that Details compares an example with */
-  var AGAINST = { plate: 'kplate', mlplate: 'kplate', panel: 'kbeam', roof: 'kshell', tank: 'kshell', box: 'kbeam', blade: 'kbeam', tower: 'kbeam', rotor: 'kbeam', turbine: 'kbeam', hull: 'float', inside: 'float', beam: 'kbeam', hole: 'ksolid', pipe: 'ksolid' };
+  var AGAINST = { plate: 'kplate', mlplate: 'kplate', panel: 'kbeam', roof: 'kshell', tank: 'kshell', box: 'kbeam', blade: 'kbeam', tower: 'kbeam', rotor: 'kbeam', turbine: 'kbeam', hull: 'float', inside: 'float', mlfloater: 'float', beam: 'kbeam', hole: 'ksolid', pipe: 'ksolid' };
 
   /* ---------- running an example ---------- */
   function build(id, level, want) {
@@ -2160,7 +2176,7 @@ var FEMSX = (function (F, H) {
      stresses and all. The supports' forces are what the structure passes to them at that instant, less the share lf (1 when left out)
      of the load that sits on the held points themselves; what the moving mass adds is left out. */
   function state(ex, cfg, base, U, lf) {
-    var res = {}, k, KU = F.internal(ex.model, U), R = new Float64Array(KU.length), f = lf === undefined ? 1 : lf;
+    var res = {}, k, held = base.fix.some(Number), KU = held ? F.internal(ex.model, U) : U, R = new Float64Array(U.length), f = lf === undefined ? 1 : lf;   // where nothing is held there is nothing to work out
     for (k in base) res[k] = base[k];
     for (k = 0; k < R.length; k++) if (base.fix[k]) R[k] = KU[k] - f * base.F[k];
     res.U = U; res.R = R;
@@ -2333,6 +2349,6 @@ var FEMSX = (function (F, H) {
   }
 
   return { NOHEAT: NOHEAT, mesher: function (id, done) { var it = LIST.filter(function (x) { return x.id === id; })[0]; if (it && it.mesher && !SH.ready()) { SH.load(done); return true; } return false; }, shapeFile: shapeFile, shapeSpan: function () { var s = openedAt(0.001); return Math.max(s.hi[0] - s.lo[0], s.hi[1] - s.lo[1], s.hi[2] - s.lo[2]); }, heatDefaults: heatDefaults, heatOf: heatOf, heatBC: heatBC, heatRun: heatRun, heatBg: heatBg, heatTime: heatTime, heatPlan: heatPlan, heatTimeBg: heatTimeBg, HEATK: HEATK,
-    LIST: LIST, build: build, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, NEAR: NEAR, finerOf: finerOf, heldAt: heldAt, loadedAt: loadedAt, peakPlace: peakPlace, expect: expect, shaped: shaped, MOST: MOST, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
+    LIST: LIST, build: build, barTop: function (ex, r) { return F.beamTop(ex.model, r.parts.lines).top; }, elements: elements, AGAINST: AGAINST, defaults: defaults, naca4: naca4, BLADE: BLADE, TOWER: TOWER, ROTOR: ROTOR, conditions: conditions, run: run, NEAR: NEAR, finerOf: finerOf, heldAt: heldAt, loadedAt: loadedAt, peakPlace: peakPlace, expect: expect, shaped: shaped, MOST: MOST, state: state, runBg: runBg, timeBg: timeBg, modesBg: modesBg, principal: principal, runModes: runModes, modesSteps: modesSteps, recover: recover, spread: spread, outside: outside, graded: graded, supportOf: supportOf, Mesh: Mesh, pickList: pickList, pickEnt: pickEnt, pickDir: pickDir, pickForce: pickForce, nearestNode: nearestNode, pickNodes: pickNodes, PSUP: PSUP, windOn: windOn };
 })(typeof FEMS !== 'undefined' ? FEMS : require('./core3s.js'), typeof FEMHeat !== 'undefined' ? FEMHeat : require('./heat.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FEMSX;

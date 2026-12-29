@@ -654,7 +654,8 @@ var FEMS = (function () {
      less the other's way in, made one long. Either may also be a list of planes through the node, such as the faces of a wall a bar
      ends against from outside its bend, and the body runs on to the farthest of them; { na, nb } is such a list where the bar meets
      the inside of the bend, and the body runs on to the nearest. The body is only lengthened, never cut short. These change the
-     picture only. */
+     picture only.
+     model.bars: T bars drawn beside the beams, each point of them on a few nodes of a plate (see barsOf in inmodel3s.js); a beam marked `drawn` is one they stand for. */
   function partSkin(model, thin) {
     var X = model.X, nd = dims(model).nd, V = [], node = [], rig = [], rigs = [], end = [], wy = [], wz = [], quad = [], ql = [], kind = [], NS = 12, i, k;
     function pt(n, off, e, y, z, g) { var c = g === undefined ? [X[3 * n], X[3 * n + 1], X[3 * n + 2]] : rigs[g].c; V.push(c[0] + off[0], c[1] + off[1], c[2] + off[2]); rig.push(g === undefined ? -1 : g); node.push(n); end.push(e); wy.push(y || 0); wz.push(z || 0); return node.length - 1; }
@@ -684,6 +685,7 @@ var FEMS = (function () {
     }
     for (i = 0; i < nLines(model); i++) {
       var l = model.lines[i]; if (lineFault(model, l)) continue;
+      if (l.drawn) continue;    // bars of the structure are drawn in its place
       if (l.inside) continue;   // a link inside a closed part, such as the ring of a bulkhead in a hull of plates, is not drawn
       if (l.kind === 'beam') {
         var s = l.sec;
@@ -699,6 +701,21 @@ var FEMS = (function () {
       var p = model.points[i]; if (pointFault(model, p)) continue;
       if (p.m > 0 && !p.inside) block(p.n, [0, 0, 0], [5 * thin, 5 * thin, 5 * thin], -1 - i, 3);   // a mass inside a part, such as ballast, is not drawn
       if (pointSpring(p, nd) && !p.inside) { block(p.n, [0, 0, -6 * thin], [1.2 * thin, 1.2 * thin, 6 * thin], -1 - i, 4); block(p.n, [0, 0, -12.6 * thin], [6 * thin, 6 * thin, 0.6 * thin], -1 - i, 4); }
+    }
+    var bars = model.bars, on = null, foot = null, q;   // foot: how far the web is drawn off its plate in the enlarged shape alone, where its foot would otherwise show through a plate that folds between two points
+    if (bars) {   // two strips each, the web and the flange, from point to point
+      on = node.map(function () { return -1; }); foot = V.map(function () { return 0; });
+      for (i = 0; i < bars.count; i++) {
+        var s0 = bars.sec, z0 = -s0.yc, z1 = s0.hw - s0.yc, zf = z1 + s0.tf / 2, last = null, up = null;
+        for (var j = bars.bar[i]; j < bars.bar[i + 1]; j++) {
+          var c = [0, 0, 0], nb0 = bars.n[4 * j], bw = -1, jd = j + 1 < bars.bar[i + 1] ? j : j - 1, dir = [0, 0, 0], P4 = [];
+          for (k = 0; k < 4; k++) { var bn = bars.n[4 * j + k], ww = bars.w[4 * j + k]; if (ww > bw) { bw = ww; nb0 = bn; } for (q = 0; q < 3; q++) { c[q] += ww * X[3 * bn + q]; dir[q] += bars.w[4 * jd + 4 + k] * X[3 * bars.n[4 * jd + 4 + k] + q] - bars.w[4 * jd + k] * X[3 * bars.n[4 * jd + k] + q]; } }
+          up = [bars.up[3 * j], bars.up[3 * j + 1], bars.up[3 * j + 2]]; var side = [up[1] * dir[2] - up[2] * dir[1], up[2] * dir[0] - up[0] * dir[2], up[0] * dir[1] - up[1] * dir[0]], sl = Math.hypot(side[0], side[1], side[2]) || 1, e0 = model.mat[bars.pk[i]].t / 2 + s0.yc;
+          [[0, z0], [0, z1], [-s0.bf / 2, zf], [s0.bf / 2, zf]].forEach(function (yz, a) { var h = e0 + yz[1], f = a ? 0 : 0.4 * s0.hw; foot.push(f * up[0], f * up[1], f * up[2]); V.push(c[0] + up[0] * h + side[0] / sl * yz[0], c[1] + up[1] * h + side[1] / sl * yz[0], c[2] + up[2] * h + side[2] / sl * yz[0]); rig.push(-1); node.push(nb0); end.push(0); wy.push(yz[0]); wz.push(yz[1]); on.push(j); P4.push(node.length - 1); });
+          if (last) { quad.push(last[0], last[1], P4[1], P4[0], last[2], last[3], P4[3], P4[2]); ql.push(-1, -1); kind.push(0, 0); }
+          last = P4;
+        }
+      }
     }
     /* bricks beside the shells: their outside faces (a face that only one brick has), on the nodes themselves; kind 5 */
     var edge = [], nb = nSolids(model);
@@ -717,7 +734,24 @@ var FEMS = (function () {
       });
     }
     return { nv: node.length, V: new Float32Array(V), node: new Int32Array(node), rig: new Int32Array(rig), rigs: rigs, end: new Uint8Array(end), wy: new Float32Array(wy), wz: new Float32Array(wz),
-      quad: new Int32Array(quad), ql: new Int32Array(ql), kind: new Uint8Array(kind), edge: new Int32Array(edge) };
+      quad: new Int32Array(quad), ql: new Int32Array(ql), kind: new Uint8Array(kind), edge: new Int32Array(edge), on: on ? new Int32Array(on) : null, foot: foot ? Float32Array.from({ length: V.length }, function (z, i) { return foot[i] || 0; }) : null };
+  }
+  /* What each point of the drawn bars reads its stress from: the ends of the beams of its own kind on its nodes, averaged at each node, in the shares of the nodes that have such
+     beams. A point with none beside it (at a plate's rim) reads what the nearest point of its bar does. */
+  function barEnds(model) {
+    var B = model.bars; if (B.ends) return B.ends;
+    var slots = new Map(), list = [], np = B.n.length / 4, at = new Int32Array(4 * np).fill(-1), w = new Float32Array(4 * np), from = new Int32Array(np), i, j, k;
+    model.lines.forEach(function (l, q) { if (l.drawn) [[l.a, 0], [l.b, 1]].forEach(function (e) { var key = l.role + '|' + e[0], s = slots.get(key); if (s === undefined) { s = list.length; slots.set(key, s); list.push([]); } list[s].push(q, e[1]); }); });
+    for (i = 0; i < B.count; i++) {
+      var good = [];
+      for (j = B.bar[i]; j < B.bar[i + 1]; j++) {
+        var sum = 0; from[j] = j;
+        for (k = 0; k < 4; k++) { var s = slots.get(B.names[B.role[i]] + '|' + B.n[4 * j + k]); if (s !== undefined && B.w[4 * j + k] > 1e-6) { at[4 * j + k] = s; w[4 * j + k] = B.w[4 * j + k]; sum += w[4 * j + k]; } }
+        if (sum > 1e-3) { good.push(j); for (k = 0; k < 4; k++) w[4 * j + k] /= sum; } else from[j] = -1;
+      }
+      for (j = B.bar[i]; j < B.bar[i + 1]; j++) if (from[j] < 0) from[j] = good.reduce(function (a, g) { return a < 0 || Math.abs(g - j) < Math.abs(a - j) ? g : a; }, -1);
+    }
+    return (B.ends = { list: list, at: at, w: w, from: from });
   }
   /* The stresses of the bricks beside the shells, smoothed from their centres to their nodes: six a node (xx yy zz xy yz zx, Pa),
      NaN at a node that no brick has. */
@@ -760,6 +794,14 @@ var FEMS = (function () {
     var ends = sk.rigs.map(function (g) { var T = g.T || (g.T = seat(X, g.on).T); return T.map(function (row) { var s = 0; g.on.forEach(function (n, k) { s += row[3 * k] * U[nd * n] + row[3 * k + 1] * U[nd * n + 1] + row[3 * k + 2] * U[nd * n + 2]; }); return s; }); });
     for (var v = 0; v < sk.nv; v++) {
       var n = sk.node[v], o = nd * n, ux = U[o], uy = U[o + 1], uz = U[o + 2];
+      if (sk.on && sk.on[v] >= 0) {   // a drawn bar: what each of its nodes would carry it along, in their shares
+        var B = model.bars, j = 4 * sk.on[v]; ux = uy = uz = 0;
+        for (var h = 0; h < 4; h++) {
+          var wh = B.w[j + h], m = B.n[j + h], q = nd * m, sx = sk.V[3 * v] - X[3 * m], sy = sk.V[3 * v + 1] - X[3 * m + 1], sz = sk.V[3 * v + 2] - X[3 * m + 2]; if (!wh) continue;
+          ux += wh * (U[q] + U[q + 4] * sz - U[q + 5] * sy); uy += wh * (U[q + 1] + U[q + 5] * sx - U[q + 3] * sz); uz += wh * (U[q + 2] + U[q + 3] * sy - U[q + 4] * sx);
+        }
+        D[3 * v] = ux; D[3 * v + 1] = uy; D[3 * v + 2] = uz; continue;
+      }
       if (sk.rig[v] >= 0) {
         var g = ends[sk.rig[v]], c = sk.rigs[sk.rig[v]].c, px = sk.V[3 * v] - c[0], py = sk.V[3 * v + 1] - c[1], pz = sk.V[3 * v + 2] - c[2];
         ux = g[0] + g[4] * pz - g[5] * py; uy = g[1] + g[5] * px - g[3] * pz; uz = g[2] + g[3] * py - g[4] * px;
@@ -768,6 +810,16 @@ var FEMS = (function () {
       D[3 * v] = ux; D[3 * v + 1] = uy; D[3 * v + 2] = uz;
     }
     return D;
+  }
+  /* The largest von Mises stress in the wall of any beam, at both its ends and at the points of its section that partSkin draws, and the part it is in. lf: what lineForces gives. */
+  function beamTop(model, lf) {
+    var B3 = beams(), top = 0, at = -1;
+    (model.lines || []).forEach(function (l, i) {
+      if (l.kind !== 'beam' || !l.sec.kind || l.inside) return;
+      var s = l.sec, e = lf[i].f, pts = s.kind === 'T' ? [[0, -s.yc], [0, s.hw - s.yc], [-s.bf / 2, s.hw - s.yc + s.tf / 2], [s.bf / 2, s.hw - s.yc + s.tf / 2]] : s.kind === 'flat' ? [[-s.b / 2, 0], [s.b / 2, 0]] : s.kind === 'tube' ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(function (q) { return [s.D / 2 * Math.cos(Math.PI * q / 6), s.D / 2 * Math.sin(Math.PI * q / 6)]; }) : [];
+      [0, lf[i].L].forEach(function (x) { pts.forEach(function (p) { var v = B3.stressOf('vm', B3.wallStress(s, { N: -e[0], Vy: -e[1], Vz: -e[2], T: -e[3], My: -e[4] - x * e[2], Mz: -e[5] + x * e[1] }, p[0], p[1])); if (v > top) { top = v; at = i; } }); });
+    });
+    return { top: top, at: at };
   }
   /* The stress in the wall of every beam and rod for nodal values U, at the points of the surface: id is 'vm' (von Mises),
      'xx' (along the part) or 'tau' (shear in the wall), in Pa. Points of links, springs, masses and legs get NaN: they have no wall.
@@ -787,6 +839,16 @@ var FEMS = (function () {
       }
       var vm = B3.stressOf('vm', s); if (vm > top) { top = vm; topAt = i; }
       out[v] = id === 'vm' ? vm : B3.stressOf(id === 'xx' ? 'xx' : 'tau', s);
+    }
+    if (sk.on) {   // the drawn bars: what the beams on their nodes carry, for one bar
+      var E = barEnds(model), B = model.bars, G = new Float64Array(6 * E.list.length);
+      E.list.forEach(function (li, j) { for (var a = 0; a < li.length; a += 2) { var l = model.lines[li[a]], e = lf[li[a]].f, x = li[a + 1] ? lf[li[a]].L : 0, g = 1 / ((l.sec.n || 1) * li.length / 2); [-e[0], -e[1], -e[2], -e[3], -e[4] - x * e[2], -e[5] + x * e[1]].forEach(function (z, c) { G[6 * j + c] += g * z; }); } });
+      var bt = beamTop(model, lf); top = bt.top; topAt = bt.at;   // the largest is that of the beams themselves, as they are solved
+      for (v = 0; v < sk.nv; v++) {
+        if (sk.on[v] < 0) continue; var j = E.from[sk.on[v]], F6 = [0, 0, 0, 0, 0, 0]; if (j < 0) continue;
+        for (k = 0; k < 4; k++) if (E.at[4 * j + k] >= 0) for (q = 0; q < 6; q++) F6[q] += E.w[4 * j + k] * G[6 * E.at[4 * j + k] + q];
+        s = B3.wallStress(B.sec, { N: F6[0], Vy: F6[1], Vz: F6[2], T: F6[3], My: F6[4], Mz: F6[5] }, sk.wy[v], sk.wz[v]); out[v] = B3.stressOf(id === 'vm' ? 'vm' : id === 'xx' ? 'xx' : 'tau', s);
+      }
     }
     var sTop = 0, sAt = -1;
     if (id === 'vm' && nSolids(model)) { var ss = skinSolid(model, sk, U, 'vm', S6); for (v = 0; v < sk.nv; v++) if (ss.v[v] === ss.v[v]) out[v] = ss.v[v]; sTop = ss.hi; sAt = ss.hiAt; }
@@ -1043,7 +1105,7 @@ var FEMS = (function () {
 
   return { SIDES: SIDES, seat: seat, cellKind: cellKind, faceNodes: faceNodes, KD: KD, CAP: CAP, MEM: MEM, MSG: MSG, shellK: shellK, shellCentre: shellCentre, solidK: solidK, solidCentre: solidCentre, frame4: frame4, FACE: FACE,
     shellAreas: shellAreas,
-    dims: dims, lamEmat: lamEmat, layerStress: layerStress, signature: signature, LINK: LINK, linePart: linePart, lineVec: lineVec, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, addNodes: addNodes, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
+    dims: dims, lamEmat: lamEmat, layerStress: layerStress, signature: signature, LINK: LINK, linePart: linePart, lineVec: lineVec, lineForces: lineForces, lineFault: lineFault, hasParts: hasParts, join: join, seam: seam, nSolids: nSolids, solidNodal: solidNodal, skinSolid: skinSolid, stressOf6: stressOf6, isShell: isShell, turning: turning, turnsHeld: turnsHeld, freeMotions: freeMotions, pointFault: pointFault, pointForces: pointForces, addNode: addNode, addNodes: addNodes, nodesNear: nodesNear, joint: joint, jointForces: jointForces, partSkin: partSkin, skinMotion: skinMotion, skinStress: skinStress, beamTop: beamTop, elemX: elemX, elemK: elemK, handle: handle, number: number, numbering: numbering, assemble: assemble, factor: factor, backsolve: backsolve,
     solve: solve, internal: internal, modes: modes, modesBegin: modesBegin, modesRound: modesRound, modesEnd: modesEnd, shellPressure: shellPressure, shellArea: shellArea, solidFace: solidFace, edgeForce: edgeForce, weight: weight,
     centres: centres, faces: faces, wallMats: wallMats, vonMises2: vonMises2, vonMises3: vonMises3, chol: chol, cholSolve: cholSolve, jacobi: jacobi };
 })();

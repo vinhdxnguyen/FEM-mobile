@@ -21,7 +21,7 @@ function world(net) {
   return { stores, fire, Res, get: (url, method, mode) => fire('fetch', { request: { url: new URL(url, ORIGIN).href, method: method || 'GET', mode: mode || 'no-cors' } }) };
 }
 (async () => {
-  const files = { '': 'APP v1', 'index.html': 'APP v1', 'manifest.webmanifest': 'M', 'fem-sketch-180.png': 'I', 'fem-sketch-192.png': 'I', 'fem-sketch-512.png': 'I', 'fem-sketch-icon.svg': 'I', 'fem-sketch-32.png': 'I', 'ml-plate.json': 'MODEL', 'femmesh.wasm': 'MESHER', 'reference.html': 'THEORY' };
+  const files = { '': 'APP v1', 'index.html': 'APP v1', 'manifest.webmanifest': 'M', 'fem-sketch-180.png': 'I', 'fem-sketch-192.png': 'I', 'fem-sketch-512.png': 'I', 'fem-sketch-icon.svg': 'I', 'fem-sketch-32.png': 'I', 'ml-plate.json': 'MODEL', 'ml-floater.json': 'FLOATERS', 'femmesh.wasm': 'MESHER', 'reference.html': 'THEORY' };
   let mode = 'online', body = 'APP v1';
   const net = (u) => new Promise((res, rej) => {
     const rel = u.replace(ORIGIN, '').split('?')[0];
@@ -43,11 +43,14 @@ function world(net) {
   body = 'APP v2';
   ok((await w.get('')).body === 'APP v2', 'online: a newer page is shown at once');
   await new Promise((r) => setTimeout(r, 5));
+  ok(!w.stores.get(name).has(ORIGIN + 'ml-floater.json') && (await w.get('ml-floater.json')).body === 'FLOATERS', 'the large models wait until they are asked for');
+  await new Promise((r) => setTimeout(r, 5));
   mode = 'offline';
   ok((await w.get('')).body === 'APP v2', 'offline: the page opens from the saved copy, and it is the newest one seen');
   ok((await w.get('index.html?source=pwa')).body === 'APP v2', 'offline: index.html with a query still opens');
   ok((await w.get('fem-sketch-192.png')).body === 'I', 'offline: icon from the saved copy');
-  ok((await w.get('ml-plate.json')).body === 'MODEL', 'offline: the trained model of ML Plate from the saved copy');
+  ok((await w.get('ml-plate.json')).body === 'MODEL' && (await w.get('ml-floater.json')).body === 'FLOATERS', 'offline: the trained models from the saved copy, the large one since it was first used');
+  ok((await w.get('ml-floater-normal.json')).ok === false, 'offline: a model that was never opened is reported missing');
   ok((await w.get('femmesh.wasm')).body === 'MESHER', 'offline: the mesher from the saved copy');
   ok((await w.get('reference.html')).body === 'THEORY', 'offline: the Reference from the saved copy');
   ok((await w.get('some/other/page', 'GET', 'navigate')).body === 'APP v2', 'offline: opening an unknown page falls back to the app');

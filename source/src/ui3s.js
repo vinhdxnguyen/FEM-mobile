@@ -190,7 +190,7 @@
   function sameAsStart() {
     var d = FEMSX.defaults(EX);
     function key(c) { return JSON.stringify([Object.keys(c.sup).sort().map(function (k) { return k + ':' + c.sup[k]; }), c.loads.filter(function (l) { return l.v; }).map(function (l) { return [l.r, l.k, l.v, l.d, l.top]; }).sort(), !!c.g, c.mats.map(function (m) { return [m.E, m.nu, m.rho0 !== undefined ? m.rho0 : m.rho, m.t]; }), (c.pts || []).map(function (p) { return [p.t, p.at, p.v, p.d, p.s, p.wd]; }), (c.psup || []).map(function (p) { return [p.t, p.at, p.k]; }), heatSet(c) ? c.heat : 0, c.draft]); }
-    return key(d) === key(CFG) && (!EX.patch || JSON.stringify(EX.opt) === JSON.stringify(FEMSX.build(S.id, 0).opt)) && !(itemNow().mesh || []).some(function (q) { return EX.opt[q.key] !== q.v; }) && !(EX.opt.finer && EX.opt.finer.near);
+    return key(d) === key(CFG) && (!(EX.patch || EX.own) || JSON.stringify(EX.opt) === JSON.stringify(FEMSX.build(S.id, 0).opt)) && !(itemNow().mesh || []).some(function (q) { return EX.opt[q.key] !== q.v; }) && !(EX.opt.finer && EX.opt.finer.near);
   }
 
   /* ---------- the example and what is drawn of it ---------- */
@@ -505,7 +505,7 @@
       var k = f * (ui.mode === 'modes' ? size * 0.05 * ui.amp : ui.scale);
       for (i = 0; i < 3 * nn; i++) W1[i] = W0[i] + k * D[i];
       project(W1, B, X1, Y1, Z1);
-      if (SK) { for (i = 0; i < 3 * SK.nv; i++) SW1[i] = SW0[i] + k * SD[i]; project(SW1, B, SX1, SY1, SZ1, SK.nv); }
+      if (SK) { for (i = 0; i < 3 * SK.nv; i++) SW1[i] = SW0[i] + k * SD[i]; if (SK.foot && k) for (i = 0; i < 3 * SK.nv; i++) SW1[i] += SK.foot[i]; project(SW1, B, SX1, SY1, SZ1, SK.nv); }
       raster(W1, X1, Y1, Z1, B, 2); if (S.mesh) meshLines(X1, Y1, Z1); PIC.outline(); PIC.marks(0.8, 0.55);
       XS = X1; YS = Y1; ZS = Z1;
     } else { PIC.clear(); raster(W0, X0, Y0, Z0, B, hot ? 2 : 0); if (S.mesh) meshLines(X0, Y0, Z0); PIC.outline(); PIC.marks(0.84, 0.55); XS = X0; YS = Y0; ZS = Z0; }
@@ -1955,7 +1955,7 @@
     if (id === 'floater') { close(); if (window.FEMSketch3D) { window.FEMSketch3D.open(); if (window.FEMSketch3D.askCase) window.FEMSketch3D.askCase(); } return; }
     if (!FEMSX.LIST.some(function (x) { return x.id === id; })) return;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
-    if (id !== S.id) S.level = 1;   // every example opens at the Normal mesh
+    if (id !== S.id) S.level = opens(id);
     S.id = id; ui.ranges = {}; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; ui.mode = 'view';
     ui.dropped = 0; clearSel(); remodel(); homeView(); cam.fitted = false; fitView(); save(); sync(); syncSheet(); drawNow(); setHash(id);
     if (ui.dropped) toast(droppedText(), 'warn', 7000);
@@ -2011,6 +2011,8 @@
     if (was) solve();
   }
   /* The numbers an example is made from (its sides, where its load sits): it is built again with them, and what is set on it stays. A slider calls this at every move. */
+  /* the mesh an example opens at: Normal, or its own (level) */
+  function opens(id) { var it = FEMSX.LIST.filter(function (x) { return x.id === id; })[0]; return it && it.level !== undefined ? it.level : 1; }
   function setNums(o) {
     var had = pts().length + psups().length, lost;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
@@ -2245,7 +2247,7 @@
   function open(id) {
     if (bring(id || S.id, function () { open(id); })) return;
     if (window.FEMSketch3D && window.FEMSketch3D.ui && window.FEMSketch3D.ui.on) window.FEMSketch3D.close();
-    if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; S.level = 1; EX = null; camSaved = false; }
+    if (id && id !== S.id && FEMSX.LIST.some(function (x) { return x.id === id; })) { if (ui.on) { pickExample(id); return; } S.id = id; S.level = opens(id); EX = null; camSaved = false; }
     if (ui.on) return;
     if (!EX) { ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.mode = 'view'; remodel(); if (!camSaved) homeView(); camSaved = true; cam.fitted = false; }
     ui.on = true; $('app').classList.add('m3s'); window.FEMSketch.x.places();
