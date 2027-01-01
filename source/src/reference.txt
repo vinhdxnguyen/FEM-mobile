@@ -378,6 +378,25 @@ With **Set the draft** the second line gives the ballast, with **Set the ballast
 out: The hull does not change the wave (no diffraction and no radiation), no drag on columns and pontoons, and no water that moves with the hull. A first look, not a design load.
 src: O. M. Faltinsen, Sea Loads on Ships and Offshore Structures, Cambridge University Press, 1990.
 
+## seas | NREL wave loads | One moment of a sea, as pressure on the plates
+use: 3D floater w/ internal with one of the seas picked under Load.
+The waves that come in, those the hull throws back and those it makes as it moves each bring a pressure. In linear theory they add up, for a wave of 1 m amplitude (2 m from trough to crest) and frequency $ω$:
+$$ p = p_0 + p_7 + ∑ ξ_j p_j − ρg(ξ_3 + yξ_4 − xξ_5)
+and the six motions $ξ$ of the hull follow from the balance of a floating body:
+$$ (−ω^2(M + A) + iωB + C) ξ = F
+A sea is a sum of such waves. Its spectrum $S$ (JONSWAP) gives a stress $σ$ with the response $r(ω)$ the spread and the largest value to expect in three hours:
+$$ m_0 = ∫ S |r|^2 dω , \quad σ_{max} = σ_0 + k \sqrt{m_0}
+The moment shown is the most likely one in which the governing stiffener reaches that value. Its waves have, for each step of frequency, the amplitudes and phases
+$$ a(ω) = k S r^* / \sqrt{m_0}
+with $k$ about 3.5 to 3.8 from three hours of waves with random phases, played through several times. The pressure, the weight, the inertia, the ballast, the chains, the thrust and the drag of the wind at that moment are laid on the mesh together.
+where: $p_0$ incoming wave, $p_7$ thrown back, $p_j$ made by motion $j$, $σ_0$ the stress under still water, wind and chains, $A$ and $B$ added mass and damping, $C$ stiffness of water and mooring, $r^*$ the conjugate of $r$.
+From NREL: the sea states, the masses, the chains, the rated thrust. Worked out for the app: pressure and motions, with 3,156 panels, 18 periods from 4.2 to 27 s and 200 m of water. Assumed: 25 m of drift, where the chains can pull harder than the wind pushes and the masses carry the rest as a steady push; damping by drag, the drag of the parked rotor and the tower.
+out: Waves that are steep or break, slow drift, gusts, the rotor's own response, buckling, the pressure above the still waterline, and wind and waves from two sides.
+src: C. Allen et al., Definition of the UMaine VolturnUS-S Reference Platform Developed for the IEA Wind 15-Megawatt Offshore Reference Wind Turbine, NREL/TP-5000-76773, 2020.
+src: E. Gaertner et al., Definition of the IEA Wind 15-Megawatt Offshore Reference Wind Turbine, NREL/TP-5000-75698, 2020.
+src: M. Ancellin, F. Dias, Capytaine: a Python-based linear potential flow solver, Journal of Open Source Software 4 (36), 1341, 2019. | 10.21105/joss.01341
+src: ABS, Rules for Building and Classing Single Point Moorings, 3-2-2/7.
+
 ## float | Water and mooring springs | How a floater stands on the water
 use: Thrust, afloat on 3D Floater [beam]; 3D Floater [cell/plate], 3D floater w/ internal and the wind turbine afloat.
 A column that sinks by $w$ pushes away its waterline area times $w$. That is a spring under each column:

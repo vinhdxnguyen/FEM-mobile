@@ -2,13 +2,14 @@
    inmesh3s.js), as an example of the plates, shells and solids screen and as the floater of the wind turbine. It stands on the
    water and mooring springs of the other floaters, carries ballast in its pontoons and has its own weight held by the push of the
    water. No DOM. */
-var FLOATINEX = (function (FM, I) {
+var FLOATINEX = (function (FM, I, STRONG, WAVES) {
   'use strict';
   var PI = Math.PI;
   /* the three plate thicknesses, as Parameters names them */
   var MATNAMES = ['Column plates and bulkheads', 'Pontoon plates', 'Ring and web frames'];
   var PART = { center_column: 'Centre column', column: 'Outer column ', pontoon: 'Pontoon ', strut: 'Strut ' };
-  var KIND = { shell: 'wall', keel: 'keel plate', flat: 'flats', top: 'top plate', ring: 'ring frames', shell_top: 'deck', shell_bottom: 'bottom', 'shell_side+': 'side', 'shell_side-': 'side', web: 'web frames', bulkhead: 'bulkhead', column_web: 'frames by the column' };
+  var KIND = { shell: 'wall', keel: 'keel plate', flat: 'flats', top: 'top plate', ring: 'ring frames', shell_top: 'deck', shell_bottom: 'bottom', 'shell_side+': 'side', 'shell_side-': 'side', web: 'web frames', bulkhead: 'bulkhead', column_web: 'frames by the column',
+    cl_bulkhead: 'bulkhead along the middle', seam: 'plates at the seams', knee: 'knees of the frames', bracket: 'brackets', floor: 'floors', inner_bottom: 'inner bottom', strut_web: 'webs behind the struts' };
   function nice(tag) { var p = tag.split('.'), m = /^(center_column|column|pontoon|strut)(\d?)$/.exec(p[0]); return (PART[m[1]] + m[2]).trim() + ', ' + (KIND[p[1]] || p[1]); }
   /* what each node carries of an area: an element's area shared by its corners */
   function nodeShare(model, elems, nn) {
@@ -129,22 +130,23 @@ var FLOATINEX = (function (FM, I) {
   }
   /* The hull itself: its model, blocks, places to tap and plate materials, and what floats it. The wind turbine stands on the same hull:
      it puts its own nodes, plates and parts behind these, so every number kept here still holds in the larger model. */
-  function hull(level, H, inside) {   // inside: from FLOATIN.of, the drawing when left out
-    var F = H.F, B3 = H.B3, AF = H.AFLOAT, wide = inside && inside.WIDE !== 1 ? { ro: inside.WIDE * B3.GEO.ro, from: inside.TAPER } : null, GEO = wide ? Object.assign({}, B3.GEO, { ro: wide.ro }) : B3.GEO, STEEL = I.STEEL, m = FM.build(level, inside), ne = m.conn.length / 4, nn = m.X.length / 3, i, k;
+  function hull(level, H, inside, strong) {   // inside: from FLOATIN.of, the drawing when left out; strong: the drawing's inside reinforced (instrong3s.js)
+    var F = H.F, B3 = H.B3, AF = H.AFLOAT, wide = inside && inside.WIDE !== 1 ? { ro: inside.WIDE * B3.GEO.ro, from: inside.TAPER } : null, GEO = wide ? Object.assign({}, B3.GEO, { ro: wide.ro }) : B3.GEO, STEEL = I.STEEL, m = strong ? STRONG.apply(FM.build(level)) : FM.build(level, inside), ne = m.conn.length / 4, nn = m.X.length / 3, i, k;
     /* the elements in the order of their parts, so that each part is one block and its outline is drawn where it meets another */
     var order = []; for (i = 0; i < ne; i++) order.push(i);
-    order.sort(function (a, b) { return m.etag[a] - m.etag[b] || a - b; });
+    order.sort(function (a, b) { return m.etag[a] - m.etag[b] || m.emat[a] - m.emat[b] || a - b; });   // and the plates of one thickness together
     var conn = new Int32Array(4 * ne), emat = new Uint8Array(ne), etag = new Uint16Array(ne);
     order.forEach(function (e, j) { for (k = 0; k < 4; k++) conn[4 * j + k] = m.conn[4 * e + k]; emat[j] = m.emat[e]; etag[j] = m.etag[e]; });
     var blocks = [], byTag = {};
     for (i = 0; i < ne; i++) {
-      if (!i || etag[i] !== etag[i - 1]) { var t = m.tags[etag[i]], b = { name: nice(t), tag: t, e0: i, ne: 0, mat: emat[i], free: true, index: blocks.length }; blocks.push(b); byTag[t] = b; }
+      if (!i || etag[i] !== etag[i - 1] || emat[i] !== emat[i - 1]) { var t = m.tags[etag[i]], b = { name: nice(t), tag: t, e0: i, ne: 0, mat: emat[i], free: true, index: blocks.length }; if (byTag[t]) b.as = byTag[t].index; else byTag[t] = b; blocks.push(b); }
       blocks[blocks.length - 1].ne++;
     }
     /* a free block: its elements are in no grid, so its nodes run four to an element, corner by corner, for the stresses */
     blocks.forEach(function (b) { b.nodes = conn.slice(4 * b.e0, 4 * (b.e0 + b.ne)); });
     var elemsOf = function (re) { var out = []; blocks.forEach(function (b) { if (re.test(b.tag)) for (var q = 0; q < b.ne; q++) out.push(b.e0 + q); }); return out; };
-    var mats = m.mat.map(function (q, j) { return { name: MATNAMES[j], t: q.t, E: q.E, nu: q.nu, rho: q.rho, rho0: q.rho0 }; });
+    var mats = m.mat.map(function (q, j) { return { name: strong ? q.name : MATNAMES[j], t: q.t, E: q.E, nu: q.nu, rho: q.rho, rho0: q.rho0 }; });
+    if (strong) mats.forEach(function (q) { q.fixed = true; });   // its thicknesses belong together
     var model = { kind: 'shell', X: m.X, conn: conn, emat: emat, mat: mats, lines: m.lines.slice(), points: [] };
     var beams = model.lines.slice();
     beams.forEach(function (l) { l.f = l.rho / STEEL.rho; });   // each beam's share of steel's density that gives it the drawing's steel
@@ -252,7 +254,22 @@ var FLOATINEX = (function (FM, I) {
        column included. */
     var arm = centres[2][1] - centres[3][1], kt = 0;
     springs.forEach(function (s) { var y = m.X[3 * s.n + 1]; kt += s.k[2] * y * y; });
-    return { model: model, blocks: blocks, regions: regions, mats: mats, ballastAt: ballastAt, dry: dry, lift: lift, sync: sync, fairZ: I.HULL.fair.z,
+    /* wind, chains and waves on this hull at the one moment of a sea that loads it most (waves3s.js). on(Fv, cfg, weight): adds what they bring, or, with weight, what
+       the hull carries in still water, less the weight of the model, which whoever solves adds. */
+    function waves(sea) {
+      var kept = null, was = '', rim = ringAt(0, GEO.zt).map(function (q) { return q[0]; }), o = { X: m.X, conn: conn, tag: function (e) { return m.tags[etag[e]]; }, rim: rim, design: strong ? 'strong' : 'drawn' };
+      return function (Fv, cfg, weight) {
+        var key = JSON.stringify(cfg.mats.map(function (q) { return [q.t, q.rho]; })), i, w;
+        if (key !== was) {
+          var pts = model.points; model.points = []; w = new Float64Array(6 * nn); F.weight(model, [0, 0, 1], w); model.points = pts;
+          o.mass = new Float64Array(nn); for (i = 0; i < nn; i++) o.mass[i] = w[6 * i + 2];
+          kept = WAVES.load(o, sea); was = key;
+        }
+        var A = weight ? kept.still : kept.sea; for (i = 0; i < A.length; i++) Fv[i] += A[i];
+        if (weight) { w = new Float64Array(6 * nn); F.weight(model, [0, 0, -9.81], w); for (i = 0; i < w.length; i++) Fv[i] -= w[i]; }
+      };
+    }
+    return { waves: waves, model: model, blocks: blocks, regions: regions, mats: mats, ballastAt: ballastAt, dry: dry, lift: lift, sync: sync, fairZ: I.HULL.fair.z,
       rim: ringAt(0, GEO.zt).map(function (q) { return q[0]; }),   // the nodes round the top of the centre column, where a tower stands
       drift: function (U) { var s = 0; fair.forEach(function (fl) { fl.nodes.forEach(function (n, j) { s += U[n * 6 + 1] * fl.w[j] / 3; }); }); return s; },
       rise: function (c, U) { var s = 0, w = 0; rings[c].forEach(function (p) { s += U[p[0] * 6 + 2] * p[1]; w += p[1]; }); return s / w; },
@@ -264,8 +281,36 @@ var FLOATINEX = (function (FM, I) {
   }
   function steelText() { return Math.round(I.drawnSteel().total / 1e3).toLocaleString('en-US'); }
 
+  /* What the largest stress is held against: the yield strength of AH36, 355 MPa, over the factors of the ABS Rules for Single Point Moorings, 3-2-2/7: 1.11 for plated
+     structures in a storm, 1.25 for pull and bending of a member in a storm, 1.43 for plated structures in the sea a unit works in. Which of them holds is for the one who designs. */
+  var LIMITS = [['Yield strength of AH36', 355], ['Storm, plated structure (1.11)', 320], ['Storm, pull and bending of a member such as a strut (1.25)', 284], ['Working conditions, plated structure (1.43)', 248]], NOT = 'Both insides are concepts and not checked designs: buckling, fatigue, welds, gusts, flooding, corrosion, waves breaking on the hull and the check of a class society are left out, and in rated wind the struts may not have the margin against buckling that rules ask for.';
+  /* an example of the floater in one of the seas: sea from FLOATWAVES.SEAS */
+  function inWaves(level, sea, h, strong) {
+    var q = WAVES.SEAS[sea], c = WAVES.CASES[(strong ? 'strong' : 'drawn') + ' ' + sea], on = h.waves(sea), nrel = sea !== 'regular', fine = level === 2, n0 = function (v) { return Math.round(v).toLocaleString('en-US'); };
+    var name = nrel ? 'NREL wave load: ' + q.name : q.name + ', 10 s', what = nrel ? n0(c.stiff) + ' MPa in the stiffeners' : (+c.plate.toPrecision(3)) + ' MPa in the plates';
+    return { model: h.model, blocks: h.blocks, regions: h.regions, hold: [], mats: h.mats, heat: [0.4, 1000, 12e-6], sync: function (cfg) { h.sync(cfg.mats, 20); }, dry: h.dry,
+      store: 'inside ' + (strong ? 'strong ' : 'drawn ') + sea, sub: (strong ? 'Reinforced' : 'As drawn') + ', ' + name,
+      afloat: function (Fv, cfg) { on(Fv, cfg, true); }, drive: function (Fv, cfg) { on(Fv, cfg, false); },
+      sea: { name: name, head: c.head, stiff: c.stiff, plate: c.plate, limits: LIMITS, x: c.x, nrel: nrel, strong: !!strong },
+      def: { sup: {}, loads: [], g: nrel ? 1 : 0 }, checks: function () { return []; },
+      text: (strong ? strongText() : 'The inside is that of the drawing. ') +
+        (nrel ? 'The load is ' + q.text + ', together with the weight, the ballast, the still water and the chains. The sea state, the masses and the chains are NREL\u2019s (reports TP-5000-76773 and TP-5000-75698), and so is the thrust, from the same turbine\u2019s data; the drag on a parked rotor and on the tower is an assumption. The hull is taken 25 m downwind, where the chains can pull harder than the wind pushes; the rest is carried as a small steady push on the masses. The pressure on each plate and the movement of the hull were worked out for this app, and so was the moment shown: the one that gives the stiffeners their largest expected stress in three hours of this sea, with the waves from the side that loads this inside most, ' + c.head + '\u00b0 from x. ' +
+          'The app does not run the three hours. It solves that one moment, so each inside is shown at its own worst moment, and the plates, whose worst moment is another, can reach more than is shown. '
+          : 'The load is ' + q.text + ', as in the curves of NREL\u2019s report, along x, at the moment that loads the plates most. The period is a choice of this app. It is the wave alone, without weight and still water, to compare with other programs; Own weight in Load adds the still water. ') +
+        'On Fine this gives ' + what + '. ' + (fine ? '' : 'This mesh is coarser: two or three stiffeners share one line, so its largest stress is another one and no better one. Read stresses on Fine. ') +
+        (nrel ? 'AH36 steel yields at 355 MPa, and rules ask for a margin: the ABS rules for single point moorings allow 320 MPa in plated structures in a storm and 248 MPa in working conditions. ' + (strong ? 'Reinforced stays under 320 MPa in all three seas and goes over 248 MPa in all three. On a mesh twice as fine as Fine, tried in rated wind with waves from 60\u00b0, some ends of stiffeners reach 411 MPa. ' : 'The drawing is far above them all. Part of that comes from how a beam ends on one node and grows with a finer mesh, the rest is real. ') : '') + NOT + ' The draft is 20 m. Support and Load still work, but the hull is in balance as it is.' };
+  }
+  function strongText() {
+    return 'Reinforced is a stronger inside made for this app, with the same outer shape but for wider and slightly lower struts: a bulkhead along the middle of each pontoon, one more web frame, knees, brackets, heavier stiffeners and floors under the columns. It weighs 4,892 t, 971 t or 25 % more than the drawing, and carries that much less ballast. ';
+  }
   function build(level, opt, H, inside) {
-    var GEO = H.B3.GEO, h = hull(level, H, inside), ballast = h.ballastAt(20);
+    var GEO = H.B3.GEO, strong = opt && opt.design === 'strong', h = hull(level, H, inside, strong), ballast = h.ballastAt(20);
+    if (opt && opt.load && opt.load !== 'own') return inWaves(level, opt.load, h, strong);
+    var ex = plain(level, H, h, ballast, GEO); if (!strong) return ex;
+    ex.store = 'inside strong'; ex.sub = 'Reinforced: the 3D Floater with a stronger inside'; ex.text = strongText() + Math.round(ballast / 1e5) / 10 + ' thousand tonnes of ballast on the pontoons\u2019 bottoms let it float at 20 m draft; Water in Parameters sets another draft. It stands on the same water and mooring springs as the floater as drawn, and the two checks are the same balance of a body on springs. ' +
+      'With the own weight on, the push of the water is a load too, but it is not laid on the plates as pressure: each column takes its part round the keel and the pontoons the rest on their bottoms. The seas under Load do lay it on the plates, and so they are the ones to judge the two insides by. It is there on the Fine mesh alone, because its parts stand between the stiffeners. ' + NOT; return ex;
+  }
+  function plain(level, H, h, ballast, GEO) {
     return { dry: h.dry, water: { draft0: 20, range: H.AFLOAT.draft, ballastAt: h.ballastAt }, model: h.model, blocks: h.blocks, regions: h.regions, hold: [], mats: h.mats, heat: [0.4, 1000, 12e-6], ballast: ballast, afloat: h.lift,
       sync: function (cfg) { h.sync(cfg.mats, H.draftOf(cfg)); },
       def: { sup: {}, loads: [{ r: 'Centre column', k: 'f', v: 30e3, d: [0, 1, 0] }], g: 0 },
@@ -289,5 +334,6 @@ var FLOATINEX = (function (FM, I) {
   /* the inside for the numbers of the ML Floater example: hw in mm */
   function inside(o) { return I.of({ n: o.n, hw: o.hw / 1000, D: o.D }); }
   return { build: build, hull: hull, inside: inside, lines: lines, steelText: steelText };
-})(typeof FLOATMESH !== 'undefined' ? FLOATMESH : require('./inmesh3s.js'), typeof FLOATIN !== 'undefined' ? FLOATIN : require('./inside3s.js'));
+})(typeof FLOATMESH !== 'undefined' ? FLOATMESH : require('./inmesh3s.js'), typeof FLOATIN !== 'undefined' ? FLOATIN : require('./inside3s.js'),
+  typeof FLOATSTRONG !== 'undefined' ? FLOATSTRONG : require('./instrong3s.js'), typeof FLOATWAVES !== 'undefined' ? FLOATWAVES : require('./waves3s.js'));
 if (typeof module !== 'undefined' && module.exports) module.exports = FLOATINEX;

@@ -291,6 +291,7 @@
   }
   function remodel() {
     EX = FEMSX.build(S.id, S.level, S.opt[S.id]) || FEMSX.build((S.id = 'plate'), S.level);
+    S.level = EX.level;   // what is asked for can need one size of the mesh
     CFG = S.cfg[store()] = clean(EX, S.cfg[store()]);
     var m = EX.model, X = m.X, c = m.conn, i, k, e, f;
     SHELL = EX.kind === 'shell'; ND = SHELL ? 6 : 3; nn = X.length / 3;
@@ -314,7 +315,7 @@
     if (SHELL) {
       nF = c.length / 4; FN = new Int32Array(c); FV = new Int32Array(4 * nF); FR = new Int16Array(nF).fill(-1); FID = new Int16Array(nF);
       for (i = 0; i < 4 * nF; i++) FV[i] = i;
-      EX.blocks.forEach(function (b, bi) { for (var q = 0; q < b.ne; q++) FID[b.e0 + q] = bi + 1; });
+      EX.blocks.forEach(function (b, bi) { for (var q = 0; q < b.ne; q++) FID[b.e0 + q] = (b.as === undefined ? bi : b.as) + 1; });   // as: the block a plate goes on from in another thickness, with no line between them
       EX.regions.forEach(function (r, ri) { if (r.elems) r.elems.forEach(function (el) { FR[el] = ri; }); });
     } else {
       var skin = EX.skin || FEMSX.outside(m), of = {};
@@ -708,6 +709,7 @@
     });
     drawPsup(B); drawSel(B); drawPicks(B);
     if (CFG.g) { arrow(18 + insL, 14, 18 + insL, 36, pal.load, false, 2); label('Own weight', 30 + insL, 25, pal.load, 'left'); }
+    if (EX.sea) label(EX.sea.name, (CFG.g ? 30 : 12) + insL, CFG.g ? 43 : 25, pal.load, 'left');
   }
   /* loads placed on one node, element edge or element face: the spot marked, an arrow along the force and its size */
   /* a pressure shown with the unit that suits its size */
@@ -1605,7 +1607,7 @@
     if (ui.result && !hot) {
       var sf = fieldOf(S.field), sc = sf.signed ? curField() : null;
       var su = resUnit('s'), sk = FEMRange.factor('s', su);
-      $('resSMax').textContent = sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + (SK && hotOf(sf, ui.result).d[1] > 1.001 * ui.result.maxVm && EX.model.conn.length ? 'in the ' + (SHELL ? 'plates ' : 'cells ') : '') + fmtR(ui.result.maxVm, 's') + peakAt(ui.result);
+      $('resSMax').textContent = EX.sea && EX.sea.nrel && sf.id === 'vm' ? seaLine(ui.result) : sf.id === 'u' ? 'Largest movement ' + fmtR(ui.result.maxU, 'u') : sc ? sf.name + ' ' + FEMRange.num(sc.lo * sk) + ' to ' + FEMRange.num(sc.hi * sk) + ' ' + su : 'Largest stress ' + (SK && hotOf(sf, ui.result).d[1] > 1.001 * ui.result.maxVm && EX.model.conn.length ? 'in the ' + (SHELL ? 'plates ' : 'cells ') : '') + fmtR(ui.result.maxVm, 's') + peakAt(ui.result);
       $('bSPeak').hidden = !(ui.pin || ui.look); $('bSPeak').classList.toggle('on', !!ui.peak); $('bSPeak').setAttribute('aria-pressed', ui.peak ? 'true' : 'false');
       $('resSField').value = sf.id; $('resSField').disabled = !!ui.result.light;
       $('faceS').hidden = !(SHELL && sf.signed);
@@ -1759,6 +1761,7 @@
       h = (it.file ? '<h3>Shape</h3><button class="btn wide" data-file="1">Open an STL file</button>' + (EX.file ? '<p class="note">' + esc(EX.file) + '. It stays on this device and is forgotten when the page closes.</p>' : '') + h : h + '<h3>Parts</h3>');
       (it.parts || []).forEach(function (q) { h += '<div class="field part"><span>' + esc(q[0]) + '</span><b>' + esc(q[1]) + '</b></div>'; });
       (it.opts || []).forEach(function (o) {
+        if (o.only && !o.only(EX.opt)) return;   // a choice that does not go with the others
         if (EX.file ? o.drawn : o.opened) return;   // the samples until a file is opened, and its unit from then on
         h += '<div class="field part"><span>' + esc(o.label) + '</span><div class="seg">';
         o.choices.forEach(function (c) { if (c[2] === 'hidden' && EX.opt[o.key] !== c[0]) return; h += '<button data-po="' + esc(o.key) + ':' + esc(c[0]) + '"' + (EX.opt[o.key] === c[0] ? ' class="on"' : '') + '>' + esc(c[1]) + '</button>'; });
@@ -1912,6 +1915,16 @@
   var LIMITS = '<h3>What this can and cannot show</h3><p>It is a linear elastic calculation with small movements. It shows how the load spreads, where the structure moves and where the stress gathers, and how that changes with thickness, supports and mesh.</p>' +
     '<p>It does not show buckling, yielding, cracks or fatigue, and a thin plate that sags more than its thickness is stiffer in reality. The colours are stresses smoothed from the element centres, so a sharp peak is rounded off, and the peak at a built-in edge or a sharp corner keeps rising as the mesh gets finer. Use it to learn and to compare, not to approve a design.</p>';
   /* What the beams, rods, springs, links and masses of the model carry in this result. */
+  /* a floater in a sea: the largest stress of its stiffeners and of its plates beside the yield strength, and in the details beside what rules allow */
+  function seaLine(r) { var t = FEMSX.barTop(EX, r); return 'Stiffeners ' + fmtR(t, 's') + ', plates ' + fmtR(r.maxVm, 's') + ', yield ' + fmtR(EX.sea.limits[0][1] * 1e6, 's'); }
+  function seaDetails(r) {
+    var q = EX.sea, t = FEMSX.barTop(EX, r), top = Math.max(t, r.maxVm), fine = S.level === 2, h = '<h3>' + esc(q.name) + '</h3>', as = CFG.mats.every(function (m, j) { return ['E', 'nu', 't', 'rho'].every(function (k) { return m[k] === EX.mats[j][k]; }); }) && CFG.loads.every(function (l) { return !l.v; }) && !pts().length && !psups().length && !Object.keys(CFG.sup).length && !!CFG.g === q.nrel;
+    h += '<table><tr><th></th><th>This mesh</th><th>Worked out on Fine</th></tr><tr><td>Stiffeners, struts and face plates</td><td>' + fmtR(t, 's') + '</td><td>' + fmtR(q.stiff * 1e6, 's') + '</td></tr><tr><td>Plates</td><td>' + fmtR(r.maxVm, 's') + '</td><td>' + fmtR(q.plate * 1e6, 's') + '</td></tr></table>';
+    if (!as) h += '<p>Something was changed here, in the parts, the loads or the supports, so the two columns are not the same case.</p>';
+    if (q.nrel) h += '<table><tr><th>What it is held against</th><th>Allowed</th><th>Largest</th></tr>' + q.limits.map(function (l) { return '<tr><td>' + l[0] + '</td><td>' + fmtR(l[1] * 1e6, 's') + '</td><td>' + (top > l[1] * 1e6 ? 'above' : 'below') + '</td></tr>'; }).join('') + '</table><p>The factors are those of the ABS rules for single point moorings (3-2-2/7). Which of them holds for a sea is for the one who designs: a sea with the turbine running can count as working conditions. ' + (fine ? '' : 'This mesh is too coarse to judge by: read stresses on Fine. ') + '</p>';
+    h += '<p>At this moment the hull has moved ' + f3(Math.hypot(q.x[0], q.x[1])) + ' m sideways' + (q.nrel ? ' from its place in the wind' : '') + ' and ' + f3(Math.abs(q.x[2])) + ' m ' + (q.x[2] < 0 ? 'down' : 'up') + ', and leans ' + f3(Math.hypot(q.x[3], q.x[4]) * 180 / Math.PI) + '\u00b0. That was worked out beforehand and is not in the largest movement above, which is how the steel gives and what the soft springs of the water take up.</p>';
+    return h;
+  }
   function partsDetails(r) {
     var m = EX.model, sv = skinVm(r), h = '<h3>' + (FEMS.nSolids(m) && !(m.lines || []).some(function (l) { return l.kind === 'beam' || l.kind === 'rod'; }) ? 'Solid cells and links' : 'Beams and other parts') + '</h3><table><tr><th></th><th>Largest</th></tr>', top = { beam: null, rod: null, spring: null }, i;
     function kn(v) { return f3(v / 1e3) + ' kN'; }
@@ -1958,8 +1971,9 @@
       ' act as a load beside the loads you set. Every part tries to grow by its expansion per degree times its temperature above ' + f3(r.th.t0) + ' \u00b0C, at which the structure is free of stress. Where the supports or the material beside it stop that growth, stress arises. The stresses shown are those: the free growth itself is taken off.' +
       (SHELL ? ' A plate or shell has one temperature through its thickness here, so it stretches and does not bend from a hot face and a cold one.' : '') + (r.th.given ? '' : ' Heat, in the View row, turns the temperatures off as a load.') + ' The formulas: ' + FEMRef.link('thermal') + '.</p>';
     if (r.timeNote) { $('detSTitle').textContent = EX.title; $('detSBody').innerHTML = h + '<p>This is one instant of a run in time. The check against theory and the balance of loads and supports belong to the resting answer: close the run to see them.</p>' + FEMRef.lines(FEMSX.elements(EX).concat({ part: 'The run in time', kind: 'Newmark\u2019s method with Rayleigh damping', refs: ['newmark'] })) + LIMITS; return; }
-    h += '<h3>Check against theory</h3>';
-    if (c.length) {
+    if (EX.sea) h += seaDetails(r) + '<p>' + esc(EX.text) + '</p><p>The formulas of the sea and of the springs it stands on: ' + FEMRef.link('seas') + ', ' + FEMRef.link('float') + '</p>'; else h += '<h3>Check against theory</h3>';
+    if (EX.sea) { /* no textbook value for a sea */ }
+    else if (c.length) {
       h += '<table><tr><th></th><th>This model</th><th>Theory</th><th>Diff.</th></tr>';
       c.forEach(function (q) { var k = q.unit === 'mm' ? 1e3 : q.unit === 'MPa' ? 1e-6 : q.unit === 'kNm/m' || q.unit === 'kNm' ? 1e-3 : 1, un = q.unit === 'kNm/m' ? 'kN·m/m' : q.unit === 'kNm' ? 'kN·m' : q.unit; h += '<tr><td>' + esc(q.label) + '</td><td>' + f3(q.fe * k) + ' ' + un + '</td><td>' + f3(q.ref * k) + ' ' + un + '</td><td>' + (q.diff >= 0 ? '+' : '&minus;') + Math.abs(q.diff * 100).toFixed(1) + '%</td></tr>'; });
       h += '</table><p>' + esc(EX.text) + '</p>' + (FEMSX.AGAINST[EX.id] ? '<p>The formulas of this check: ' + FEMRef.link(FEMSX.AGAINST[EX.id]) + '</p>' : '');
@@ -2110,8 +2124,9 @@
     return true;
   }
   function droppedText() { return (ui.dropped === 1 ? 'A load on one element edge or face was' : ui.dropped + ' loads on element edges or faces were') + ' taken off, because the mesh changed and that edge or face is no longer there. Point forces moved to the nearest node.'; }
+  function oneMesh() { var it = itemNow(); return it && it.needs ? it.needs(EX.opt) : -1; }   // the one size of the mesh that what is chosen can have, or -1
   function setLevel(lv) {
-    var own = EX.opt && EX.opt.h; if (lv === S.level && !own) return; if (own) S.opt[S.id] = Object.assign({}, EX.opt, { h: 0 });   // the size that was typed gives way
+    var own = EX.opt && EX.opt.h; if (lv === S.level && !own) return; if (oneMesh() >= 0 && lv !== oneMesh()) { toast('This choice is made for the ' + ['Coarse', 'Normal', 'Fine'][oneMesh()] + ' mesh alone.', '', 5000); return; } if (own) S.opt[S.id] = Object.assign({}, EX.opt, { h: 0 });   // the size that was typed gives way
     var way = resultKind();
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     S.level = lv; ui.sel = null; ui.result = null; ui.modes = null; D = null; ui.probe = -1; if (ui.mode === 'result' || ui.mode === 'modes') ui.mode = 'view';
@@ -2122,7 +2137,7 @@
   /* Another kind of element for one part of the example: the model is built again, what is set on it stays where it still fits. */
   function setOption(key, val) {
     if (!EX.opt || EX.opt[key] === val || !(key in EX.opt)) return;
-    var was = ui.mode === 'result' && !!ui.result;
+    var was = ui.mode === 'result' && !!ui.result, lv = S.level;
     timeOff(); cancelJob(); if (undoCfg) hideToast();
     var o = Object.assign({}, EX.opt); o[key] = val; S.opt[S.id] = o;
     function set(c) { return (c.pts || []).length + (c.psup || []).length + c.loads.filter(function (l) { return l.v; }).length + Object.keys(c.sup).length; }
@@ -2132,6 +2147,7 @@
     var span = size; ui.dropped = 0; clearSel(); remodel(); if (size > 1.4 * span || span > 1.4 * size) { cam.fitted = false; fitView(); }   // a shape of another size is brought into view
     // a part that comes with the choice brings its own hold: the foot of a tower that no longer floats is held again,
     // and so does a part built anew that cannot take the hold it had
+    if (S.level !== lv) toast('The mesh is now ' + ['Coarse', 'Normal', 'Fine'][S.level] + ': this choice is made for it alone.', '', 5000);
     if (store() !== kept) { save(); sync(); syncSheet(); drawNow(); if (was) solve(); return; }   // the same part in another size: it has its own loads and supports
     var dNew = FEMSX.defaults(EX), came = 0, went = 0;
     EX.regions.forEach(function (r) { if ((!old[r.name] || supOld[r.name]) && dNew.sup[r.name] && !CFG.sup[r.name]) { CFG.sup[r.name] = dNew.sup[r.name]; came++; } });

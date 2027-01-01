@@ -131,6 +131,7 @@ var FEMSX = (function (F, H) {
   function optionsOf(id, want) {
     var it = LIST.filter(function (x) { return x.id === id; })[0], out = {};
     if (it && it.opts) it.opts.forEach(function (o) { var v = want && want[o.key]; out[o.key] = o.choices.some(function (c) { return c[0] === v; }) ? v : o.choices[0][0]; });
+    if (it && it.tune) it.tune(out);   // choices that do not go together
     if (it && it.mesh) {   // how it is meshed; a size typed for one shape says nothing for another
       it.mesh.forEach(function (o) { var v = want ? parseFloat(want[o.key]) : NaN; out[o.key] = v >= o.lo && v <= o.hi ? v : o.v; });
       out.of = it.file ? (OPENED ? 'file' : out.sample) : id; var same = !want || !want.of || want.of === out.of; if (!same) out.h = 0; out.finer = finerOf(same && want ? want.finer : null);
@@ -1320,7 +1321,12 @@ var FEMSX = (function (F, H) {
   add('inside', '3D floater w/ internal', 'shell', 'The 3D Floater with its inside: every plate, stiffener, frame and bulkhead, on water and mooring springs', function (level, opt) {
     var h = FIN.build(level, opt, finShare()); if (opt.walls !== 'cells') return h;
     return cellsOf(h, { text: 'The floater below with every plate as a solid cell of eight nodes, one through the wall, and small cells where walls meet. Its stiffeners and struts stay beams that sit on the cells. ' + h.text });
-  }, { opts: [{ key: 'walls', label: 'Plates', choices: [['plates', 'Shells'], ['cells', 'Cells']] }], parts: [['Stiffeners and face plates', 'Beams, set off'], ['Struts', 'Beam'], ['Ballast', 'Mass'], ['Water and mooring', 'Springs']] });
+  }, { opts: [{ key: 'design', label: 'Inside', choices: [['drawn', 'As drawn'], ['strong', 'Reinforced']] },
+      { key: 'load', label: 'Load', choices: [['own', 'Push or own weight'], ['rated', 'NREL wave load: rated wind, 8.5 m'], ['strong', 'NREL wave load: strong wind, 9.8 m'], ['storm', 'NREL wave load: 50-year storm, 10.7 m'], ['regular', 'Regular wave, 1 m, 10 s']] },
+      { key: 'walls', label: 'Plates', choices: [['plates', 'Shells'], ['cells', 'Cells']], only: function (o) { return o.design === 'drawn' && o.load === 'own'; } }],
+    tune: function (o) { if (o.design !== 'drawn' || o.load !== 'own') o.walls = 'plates'; },   // cells are made from the drawing's plates alone
+    needs: function (o) { return o.design === 'strong' ? 2 : -1; },   // Reinforced has its parts between the stiffeners, which have a line each on Fine alone
+    parts: [['Stiffeners and face plates', 'Beams, set off'], ['Struts', 'Beam'], ['Ballast', 'Mass'], ['Water and mooring', 'Springs']] });
 
   /* 5c. The same floater with an inside that can be changed, for the model that has learned it (mlfloater.js) */
   add('mlfloater', 'ML Floater', 'shell', 'The 3D floater w/ internal with an inside of your own, worked out by the solver and predicted by a model that learned from the solver', function (level, o) {
@@ -1646,7 +1652,7 @@ var FEMSX = (function (F, H) {
       if (o.floater !== 'none') add('Water and mooring', 'spring');
     }
     if (id === 'hull') { hull(o.hull); add('Where these parts meet', 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); }
-    if (id === 'inside') { hull('inside'); add('Where a strut meets a wall', o.walls === 'cells' ? 'seat' : 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); }
+    if (id === 'inside') { hull('inside'); add('Where a strut meets a wall', o.walls === 'cells' ? 'seat' : 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); if (ex.sea) out.push({ part: 'The sea', kind: 'pressure on every wet plate at one moment, worked out beforehand, with the movement of the hull', refs: ['seas'] }); }
     if (id === 'mlfloater') { hull('inside'); add('Where a strut meets a wall', 'link'); add('Ballast', 'masses'); add('Water and mooring', 'spring'); out.push({ part: 'The prediction', kind: 'a trained model that adds up shapes of the floater', refs: ['mlf'] }); }
     if (id === 'beam') add('The bar', 'cell');
     if (id === 'hole') add('The strip', 'cell');
@@ -1660,7 +1666,8 @@ var FEMSX = (function (F, H) {
   /* ---------- running an example ---------- */
   function build(id, level, want) {
     var it = LIST.filter(function (x) { return x.id === id; })[0]; if (!it || (it.mesher && !SH.ready())) return null;
-    var opt = optionsOf(id, want), ex = it.build(level === undefined ? 1 : level, opt); ex.id = id; ex.opt = opt; ex.title = it.title; if (ex.shape && ex.shape.fine) ex.text += ' ' + fineText(opt.finer); ex.kind = ex.kind || it.kind; if (ex.plates) ex.store = (ex.plates.store || id) + ' cells'; ex.sub = ex.sub || it.sub; ex.level = level === undefined ? 1 : level;
+    var opt = optionsOf(id, want); if (it.needs && it.needs(opt) >= 0) level = it.needs(opt);   // what is asked for can need one size of the mesh
+    var ex = it.build(level === undefined ? 1 : level, opt); ex.id = id; ex.opt = opt; ex.title = it.title; if (ex.shape && ex.shape.fine) ex.text += ' ' + fineText(opt.finer); ex.kind = ex.kind || it.kind; if (ex.plates) ex.store = (ex.plates.store || id) + ' cells'; ex.sub = ex.sub || it.sub; ex.level = level === undefined ? 1 : level;
     ex.byName = {}; ex.regions.forEach(function (r, i) { r.index = i; ex.byName[r.name] = r; });
     return ex;
   }
@@ -1802,6 +1809,7 @@ var FEMSX = (function (F, H) {
     });
     if (Array.isArray(cfg.pts) && cfg.pts.length) { var G = new Float64Array(Fv.length); cfg.pts.forEach(function (p) { pickForce(ex, p, Fv, G); }); }
     if (cfg.g && !noWeight) F.weight(model, GRAV, Fv);
+    if (ex.drive) ex.drive(Fv, cfg);   // the sea of an example, with or without the own weight
     if (cfg.g && ex.afloat) ex.afloat(Fv, cfg);   // a body in the water: its weight comes with the push of the water on the hull
     /* a node of a frame that stands apart from the hull hands what is put on it, and its hold, to its ring, and is itself held still */
     (ex.follow || []).forEach(function (f) {

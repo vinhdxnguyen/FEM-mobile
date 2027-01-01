@@ -244,7 +244,7 @@ for (const lv of [1, 2]) { const ML = at('mlfloater.js'), d = JSON.parse(fs.read
       ok(l.length > 0 && l.every((q) => q.part && q.kind && q.refs.length && q.refs.every((r) => byId[r])), name + ': every line has a part, a kind of element and a theory that is in the Reference');
       ok(new Set(l.map((q) => q.part)).size === l.length, name + ': no part comes twice', l.map((q) => q.part).join('|'));
       const nl = m.lam ? Array.from(m.lam.of).filter((v) => v).length : 0, ns = m.kind === 'shell' ? m.conn.length / 4 : 0, cells = m.kind === 'solid' ? m.conn.length / 8 : m.solids ? m.solids.conn.length / 8 : 0, li = m.lines || [], has = (k) => li.some((q) => q.kind === k);
-      const cfg = X.defaults(ex), masses = (m.points || []).filter((p) => p.m > 0).length, ground = !!ex.water;
+      const cfg = X.defaults(ex), masses = (m.points || []).filter((p) => p.m > 0).length, ground = !!ex.water || !!ex.sea;
       const want = { shell: ns > nl, lam: nl > 0 && !ex.plates, hex8: cells > 0 && !m.mid, mixed: !!m.mid && !ex.plates, sizes: !!m.ties, wall: !!ex.plates, tim: has('beam'), link: has('link') || (!!ex.plates && has('beam')), bar: masses > 0, float: ground };
       Object.keys(want).forEach((k) => ok(says(l, k) === want[k], name + ': ' + (want[k] ? 'says' : 'does not say') + ' ' + k, l.map((q) => q.refs[0]).join()));
       ok(li.every((q) => ['beam', 'link'].indexOf(q.kind) >= 0 || (q.kind === 'rod' && q.inside)), name + ': no other kind of line element is in it', Array.from(new Set(li.map((q) => q.kind))).join());
