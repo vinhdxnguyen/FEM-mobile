@@ -17,10 +17,10 @@ const settled = async (t) => { await until(() => !!t.ui().result && !t.api().bus
   t.click('#bSParams'); await t.wait(5); ok(on(t) === 'design:drawn,load:own,walls:plates', 'the three choices', on(t));
   choose(t, 'walls:cells'); ok(t.ex().opt.walls === 'cells', 'cells as before'); choose(t, 'design:strong');
   ok(t.ex().opt.walls === 'plates' && !shown(t, 'walls:cells') && t.S().level === 2 && /Fine/.test(toast(t)), 'Reinforced goes to Fine, as shells, and says so', toast(t) + t.S().level);
-  ok(t.cfg().loads.length === 1 && t.ex().mats.every((m) => m.fixed) && !/thickness/.test(t.text('matS')) && /4,892 t/.test(t.text('exSSub')) && !/undefined|NaN/.test(t.text('exSSub')), 'with the push, its own plates and its own words', t.text('exSSub').slice(0, 200));
+  ok(t.cfg().loads.length === 1 && t.ex().mats.every((m) => m.fixed) && !/thickness/.test(t.text('matS')) && /5,400 t/.test(t.text('exSSub')) && !/undefined|NaN/.test(t.text('exSSub')), 'with the push, its own plates and its own words', t.text('exSSub').slice(0, 200));
   t.click('[data-lv="0"]'); ok(t.S().level === 2 && /Fine mesh alone/.test(toast(t)), 'the other meshes are refused with the reason', toast(t));
   let r = await solve(t); ok(r.checks.length === 2 && r.checks.every((c) => Math.abs(c.diff) < 0.02), 'its push drifts and tilts it as its springs say', r.checks.map((c) => c.diff).join());
-  t.click('#tSGrav'); t.cfg().loads = []; r = await solve(t); ok(near(top(t), 117, 0.01) && near(r.maxVm / 1e6, 126, 0.01), 'under its weight 117 MPa in the stiffeners and 126 in the plates', top(t) + ' ' + r.maxVm / 1e6);
+  t.click('#tSGrav'); t.cfg().loads = []; r = await solve(t); ok(near(top(t), 91.6, 0.01) && near(r.maxVm / 1e6, 99.3, 0.01), 'under its weight 92 MPa in the stiffeners and 99 in the plates', top(t) + ' ' + r.maxVm / 1e6);
   const E = t.win.FLOATWAVES.CASES, want = { rated: 'rated wind, 8.5 m', strong: 'strong wind, 9.8 m', storm: '50-year storm, 10.7 m' };
   for (const d of ['strong', 'drawn']) {
     if (d === 'drawn') { choose(t, 'design:drawn'); await settled(t); }
@@ -29,7 +29,7 @@ const settled = async (t) => { await until(() => !!t.ui().result && !t.api().bus
       ok(t.S().level === 2 && near(top(t), q.stiff, 0.011) && near(r.maxVm / 1e6, q.plate, 0.003), name + ': the largest stresses worked out beforehand', [top(t), q.stiff, r.maxVm / 1e6, q.plate].join(' '));
       ok(/worked out beforehand, with the movement of the hull\. NREL wave loads/.test(t.text('exSEls')), name + ': the way to its theory', t.text('exSEls').slice(-160)); ok(!!t.cfg().g === (s !== 'regular') && t.cfg().loads.length === 0 && t.doc.getElementById('waterS').hidden && !shown(t, 'walls:cells'), name + ': its weight, no push, no other draft, no cells');
       if (s !== 'regular') ok(/^Stiffeners [\d,]+ MPa, plates \d+ MPa, yield 355 MPa$/.test(t.text('resSMax')) && t.ex().sub.indexOf('NREL wave load: ' + want[s]) > 0, name + ': the line with the limit', t.text('resSMax') + ' | ' + t.ex().sub);
-      t.click('#bSDetails'); const b = t.text('detSBody'); ok(!/NaN|undefined|Infinity|textbook value to compare with\./.test(b) && /concepts and not checked designs/.test(b) && (s === 'regular' || (d === 'strong' ? /Storm, plated structure \(1\.11\)320 MPabelow[\s\S]*Working conditions, plated structure \(1\.43\)248 MPaabove/ : /Yield strength of AH36355 MPaabove/).test(b)), name + ': Details', b.slice(0, 500)); t.click('#detailsS [data-xs]');
+      t.click('#bSDetails'); const b = t.text('detSBody'); ok(!/NaN|undefined|Infinity|textbook value to compare with\./.test(b) && /concepts and not checked designs/.test(b) && (s === 'regular' || (d === 'strong' ? /Storm, plated structure \(1\.11\)320 MPabelow[\s\S]*Working conditions, plated structure \(1\.43\)248 MPabelow/ : /Yield strength of AH36355 MPaabove/).test(b)), name + ': Details', b.slice(0, 500)); t.click('#detailsS [data-xs]');
       t.click('[data-ms="load"]'); t.texts.length = 0; t.frame(); ok(t.texts.some((x) => x.indexOf(s === 'regular' ? 'Regular wave, 1 m' : 'NREL wave load') >= 0), name + ': named on the picture'); await solve(t); t.click('#bSParams');
     }
   }

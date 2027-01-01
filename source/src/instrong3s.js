@@ -3,18 +3,27 @@
    outer shape stays, but for the three struts, which are wider and sit a little lower. It is a concept and not a checked design. No DOM.
      in the pontoons      a bulkhead along the middle from column to column with a pillar at every frame, one more web frame near the centre column, thicker web
                           frames with knees in the corners of their openings, plates along the seams between the pontoons, brackets where the stiffeners of
-                          deck and bottom end, heavier stiffeners, thicker plates beside the centre column;
-     under the columns    floors between the keel plate and the plate above it, with stiffeners; an inner bottom in the centre column;
+                          deck, bottom and seams end, heavier stiffeners, thicker plates beside the centre column and most of all where two pontoons meet;
+     in the columns       floors between the keel plate and the plate above it, with stiffeners; an inner bottom in the centre column, a thicker wall, and
+                          stiffeners across the middle of its flat; the outer walls thicker at the foot and thinner above it;
+     elsewhere            plates of decks, sides, bulkheads and tops a little thinner where the drawing has steel to spare;
      at the struts        wider and thicker tubes, a ring frame and deep webs behind their ends, a thicker wall there.
    It needs the lines of the Fine mesh, where every stiffener has its own: the other two sizes have no nodes for it. */
 var FLOATSTRONG = (function (I, B3) {
   'use strict';
   var PI = Math.PI, D2R = PI / 180, H = I.HULL, ANG = H.ang, RHO = I.STEEL.rho, RO = H.ro, RC = H.rc, R = H.R, S1 = R - RO, BAY = (S1 - RC) / 11, LINE = 0.78125;   // LINE: from one stiffener of a pontoon's deck to the next
   /* plates, in metres */
-  var T = { middle: 0.020, middleHub: 0.050, seam: 0.030, web: 0.025, knee: 0.025, bracket: 0.025, bracketOut: 0.016, floor: 0.016, inner: 0.025, ring: 0.030, strutWeb: 0.030, strutWebC: 0.050, hub: 0.036, columnWeb: 0.025, wallC: 0.040, wallStrutC: 0.060, wallStrut: 0.050 };
+  var T = { middle: 0.022, middleHub: 0.060, middleEnd: 0.030, seam: 0.030, web: 0.025, knee: 0.025, bracket: 0.025, bracketOut: 0.016, floor: 0.018, floorC: 0.022, inner: 0.025, ring: 0.055, ringMid: 0.028, strutWeb: 0.040, strutWebC: 0.085, hub: 0.042, corner: 0.065,
+    wallStrutC: 0.070, wallEndC: 0.100, wallStrut: 0.060, flatEnd: 0.045 };
+  /* and those of the drawing that are another thickness; the walls by height, from, to, thickness */
+  var PLATE = { 'pontoon.column_web': 0.025, 'pontoon.bulkhead': 0.020, 'pontoon.shell_top': 0.026, 'pontoon.shell_side+': 0.026, 'pontoon.shell_side-': 0.026, 'column.flat': 0.036, 'column.keel': 0.028, 'column.top': 0.025 };
+  var WALL = { column: [[-20, -13, 0.038], [-13, -4.5, 0.030], [-4.5, 15, 0.028]], center_column: [[-20, -6, 0.052], [-6, 15, 0.046]] };
   /* T sections: web height, web, flange width, flange */
-  var S = { middle: [0.25, 0.012, 0.10, 0.016], pillar: [0.40, 0.014, 0.20, 0.020], floor: [0.15, 0.010, 0.075, 0.010], deck: [0.40, 0.014, 0.20, 0.022], bottom: [0.35, 0.012, 0.15, 0.020], vertC: [0.35, 0.016, 0.18, 0.025], strut: [0.35, 0.020, 0.25, 0.030], vertLow: [0.38, 0.018, 0.22, 0.028], flat: [0.35, 0.014, 0.15, 0.022] };
-  var FACE = [0.30, 0.020], FACESTRUT = [0.40, 0.030], TUBE = [1.40, 0.035];
+  var S = { middle: [0.25, 0.012, 0.10, 0.016], pillar: [0.40, 0.014, 0.20, 0.020], floor: [0.15, 0.010, 0.075, 0.010], core: [0.30, 0.016, 0.14, 0.022], vertC: [0.35, 0.016, 0.18, 0.025], strut: [0.35, 0.020, 0.25, 0.030], vertLow: [0.44, 0.020, 0.18, 0.038], vertMid: [0.38, 0.014, 0.16, 0.024] };
+  var HEAVIER = { 'pontoon.long_stiff_top': [0.45, 0.016, 0.14, 0.032], 'pontoon.long_stiff_bottom': [0.35, 0.014, 0.15, 0.024], 'pontoon.long_stiff_side+': [0.40, 0.016, 0.12, 0.036], 'pontoon.long_stiff_side-': [0.40, 0.016, 0.12, 0.036], 'pontoon.bhd_stiff': [0.35, 0.014, 0.15, 0.022],
+    'column.flat_stiff': [0.42, 0.016, 0.15, 0.030], 'column.top_stiff': [0.36, 0.016, 0.12, 0.028], 'column.keel_stiff': [0.35, 0.014, 0.12, 0.022], 'center_column.flat_stiff': [0.32, 0.022, 0.07, 0.028] };
+  /* face plates: width, thickness */
+  var FACE = [0.30, 0.020], FACESTRUT = [0.20, 0.090], FACEEND = [0.45, 0.100], FACEMID = [0.40, 0.035], TUBE = [1.80, 0.045];
   /* the plate each kind of stiffener stands on */
   var ON = { vert_stiff: 'shell', keel_stiff: 'keel', top_stiff: 'top', flat_stiff: 'flat', bhd_stiff: 'bulkhead', long_stiff_top: 'shell_top', long_stiff_bottom: 'shell_bottom', 'long_stiff_side+': 'shell_side+', 'long_stiff_side-': 'shell_side-' };
 
@@ -124,11 +133,11 @@ var FLOATSTRONG = (function (I, B3) {
     function edgesOf(g) { var E = new Map(); byTag[g].forEach(function (e) { var n = distinct(corners(e)); n.forEach(function (a, i) { var b = n[(i + 1) % n.length]; E.set(pair(a, b), [a, b]); }); }); return Array.from(E.values()); }
     var stood = new Set(), small = tee(S.floor);
     function stand(a, b, zs, g) {
-      var A = at(a), B = at(b), col = function (q) { return zs.map(function (z, j) { return j ? node([q[0], q[1], z]) : find([q[0], q[1], z]); }); };
-      grid([col(A), col(B)], T.floor, g);
+      var t = g === 'center_column.floor' ? T.floorC : T.floor, A = at(a), B = at(b), col = function (q) { return zs.map(function (z, j) { return j ? node([q[0], q[1], z]) : find([q[0], q[1], z]); }); };
+      grid([col(A), col(B)], t, g);
       [[A, B], [B, A]].forEach(function (w) {
         var P = w[0], N = w[1], c = col(P), q = c[0] + '_' + c[1], d = Math.hypot(N[0] - P[0], N[1] - P[1]); if (stood.has(q)) return; stood.add(q); if (onWall.has(c[0])) return;
-        for (var j = 0; j + 1 < c.length; j++) beam(c[j], c[j + 1], small, [-(N[1] - P[1]) / d, (N[0] - P[0]) / d, 0], T.floor, g.split('.')[0] + '.floor_stiff');
+        for (var j = 0; j + 1 < c.length; j++) beam(c[j], c[j + 1], small, [-(N[1] - P[1]) / d, (N[0] - P[0]) / d, 0], t, g.split('.')[0] + '.floor_stiff');
       });
     }
     (function () {   // the centre column: an inner bottom and floors under it
@@ -157,13 +166,23 @@ var FLOATSTRONG = (function (I, B3) {
         });
       });
     });
-    /* thicker frames, and thicker plates of the pontoons beside the centre column */
+    /* plates of another thickness than the drawing's, and the thicker ones of the pontoons beside the centre column */
     function middle(e) { var n = corners(e); return [0, 1, 2].map(function (d) { return (X[3 * n[0] + d] + X[3 * n[1] + d] + X[3 * n[2] + d] + X[3 * n[3] + d]) / 4; }); }
     tag.forEach(function (g, e) {
-      var r = g.split('.')[1], c; if (r === 'web') thick[e] = T.web; if (r === 'column_web') thick[e] = T.columnWeb;
-      if (/^pontoon\d\.shell_/.test(g)) { c = middle(e); if (Math.hypot(c[0], c[1]) < 10) thick[e] = T.hub; }
-      if (r === 'cl_bulkhead') { c = middle(e); if (Math.hypot(c[0], c[1]) < RC + BAY) thick[e] = T.middleHub; }
+      var r = g.split('.')[1], q = PLATE[g.replace(/\d/, '')], c; if (r === 'web') thick[e] = T.web; if (q) thick[e] = q;
+      if (/^pontoon\d\.shell_/.test(g)) { c = middle(e); if (Math.hypot(c[0], c[1]) < 10) thick[e] = T.hub; if ([0, 120, 240].some(function (a) { return Math.hypot(c[0] - corner * Math.cos(a * D2R), c[1] - corner * Math.sin(a * D2R)) < 1.3; })) thick[e] = T.corner; }
+      if (r === 'cl_bulkhead') { c = middle(e); if (Math.hypot(c[0], c[1]) < RC + BAY) thick[e] = T.middleHub; else if (axes(+g.charAt(7) - 1).L(c)[0] > 43) thick[e] = T.middleEnd; }
+      if (/^column\d\.flat$/.test(g)) { c = axes(+g.charAt(6) - 1).L(middle(e)); if (c[2] < -18 && c[0] > 47.5 && c[0] < 50.5 && Math.abs(c[1]) > 4.8) thick[e] = Math.max(thick[e], T.flatEnd); }   // where a side of the pontoon ends on the flat
     });
+    /* stiffeners across the middle of the centre column's flat, which the drawing leaves bare: along the edges of its core and on to the ring of stiffeners round it */
+    (function () {
+      var g = 'center_column.flat', r = function (i) { return Math.hypot(X[3 * i], X[3 * i + 1]); }, bar = tee(S.core), best = new Map(), put = function (a, b) { if (Math.abs(X[3 * a + 2] + 13) < 1e-3) beam(a, b, bar, [0, 0, 1], thick[byTag[g][0]], g + '_core'); };
+      edgesOf(g).forEach(function (q) {
+        var a = q[0], b = q[1], ca = r(a) < RC / 2 - 1e-3, cb = r(b) < RC / 2 - 1e-3; if (ca && cb) { put(a, b); return; } if (cb) { a = q[1]; b = q[0]; } if (!(ca || cb) || Math.abs(r(b) - RC / 2) > 1e-3) return;
+        var A = at(a), B = at(b), d = Math.hypot(B[0] - A[0], B[1] - A[1]), c = ((B[0] - A[0]) * A[0] + (B[1] - A[1]) * A[1]) / d / r(a); if (!best.has(a) || best.get(a)[1] < c) best.set(a, [b, c]);
+      });
+      best.forEach(function (v, a) { if (v[1] > 0.7) put(a, v[0]); });
+    })();
     /* under the struts' ends: a ring frame round each column */
     var ZC = 13.787, ZO = 13.61;   // the rows of the walls the struts end on
     [['center_column', 0, 0, RC, ZC]].concat(ANG.map(function (a, k) { return ['column' + (k + 1), R * Math.cos(a * D2R), R * Math.sin(a * D2R), RO, ZO]; })).forEach(function (q) {
@@ -194,26 +213,31 @@ var FLOATSTRONG = (function (I, B3) {
         web(col, col.map(function (i, j) { return j === col.length - 1 ? end[0] : node(Q.P(s, u, X[3 * i + 2])); }), T.strutWeb, Q.s.slice(), g);
       });
     });
-    /* thicker walls: where the struts and the tower land, and the centre column between deck and there */
+    /* the walls: by height, and thicker where the struts and the tower land */
     tag.forEach(function (g, e) {
       if (!/^(center_)?column\d?\.shell$/.test(g)) return; var c = middle(e), q;
-      if (g.charAt(1) === 'e') { if (c[2] > 10) thick[e] = T.wallStrutC; else if (c[2] > -13) thick[e] = T.wallC; }
+      WALL[g.charAt(1) === 'e' ? 'center_column' : 'column'].forEach(function (w) { if (c[2] > w[0] && c[2] < w[1]) thick[e] = w[2]; });
+      if (g.charAt(1) === 'e') { if (c[2] > 8) thick[e] = T.wallStrutC; if (c[2] > 10 && ANG.some(function (_, k) { var p = axes(k).L(c); return p[0] > 4.6 && Math.abs(p[1]) < 1.7; })) thick[e] = T.wallEndC; }
       else if (c[2] > 8) { q = axes(+g.charAt(6) - 1).L(c); if (q[0] < R - RO * Math.cos(50 * D2R)) thick[e] = T.wallStrut; }
     });
-    /* heavier stiffeners */
+    /* heavier stiffeners and face plates */
     function z(l, f) { return f(X[3 * l.a + 2], X[3 * l.b + 2]); }
+    function level(l, h, by) { return Math.abs(X[3 * l.a + 2] - h) < by && Math.abs(X[3 * l.b + 2] - h) < by; }
     lines.forEach(function (l) {
-      if (l.kind !== 'beam') return; var r = (l.role || '').split('.'), q = null, s, old = l.sec.name;
-      if (r[1] === 'long_stiff_top') q = S.deck; else if (r[1] === 'long_stiff_bottom') q = S.bottom;
-      else if (r[1] === 'flat_stiff' && /^column/.test(r[0])) q = S.flat;
-      else if (r[1] === 'vert_stiff' && r[0] === 'center_column') q = z(l, Math.min) > 10 - 1e-3 ? S.strut : S.vertC;
-      else if (r[1] === 'vert_stiff') {
+      if (l.kind !== 'beam') return; var part = (l.role || '').replace(/\d/, ''), r = (l.role || '').split('.'), q = HEAVIER[part], f = null, s, old = l.sec.name;
+      if (part === 'center_column.vert_stiff') q = z(l, Math.min) > 5 - 1e-3 ? S.strut : S.vertC;
+      else if (part === 'column.vert_stiff') {
         if (z(l, Math.max) < -13 + 1e-3) q = S.vertLow;
+        else if (z(l, Math.min) > -13 - 1e-3 && z(l, Math.max) < -6 + 1e-3) q = S.vertMid;
         else if (z(l, Math.min) > 8 - 1e-3) { s = axes(+r[0].charAt(6) - 1).L(at(l.a)); if (s[0] < R - RO * Math.cos(35 * D2R)) q = S.strut; }
+      } else if (part === 'column.face_plate') {
+        if (level(l, 8, 0.3)) f = FACEMID;   // the ring frame the webs behind the struts' ends stand on
+        else if (level(l, ZO, 0.06)) { s = [axes(+r[0].charAt(6) - 1)].map(function (Q) { var a = Q.L(at(l.a)), b = Q.L(at(l.b)); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; })[0]; if (s[0] < R && Math.abs(s[1]) < 2.5) f = FACEEND; }   // and beside the end itself
       }
-      if (q) l.sec = tee(q); else if (r[1] === 'brace') l.sec = Object.assign(B3.tube(TUBE[0], TUBE[1]), { n: 1 }); else return;
+      if (q) l.sec = tee(q); else if (f) l.sec = flat(f); else if (r[1] === 'brace') l.sec = Object.assign(B3.tube(TUBE[0], TUBE[1]), { n: 1 }); else return;
       l.sec.name = old;
     });
+    tag.forEach(function (g, e) { if (/^column\d\.ring$/.test(g) && Math.abs(X[3 * conn[4 * e] + 2] - 8) < 0.3) thick[e] = T.ringMid; });
     /* the stiffeners on the pontoons' middle line give way to the bulkhead there */
     lines = lines.filter(function (l) { var q = /^pontoon(\d)\.long_stiff_(top|bottom)$/.exec(l.role || ''), A; if (!q) return true; A = axes(+q[1] - 1); return !(Math.abs(A.L(at(l.a))[1]) < 1e-3 && Math.abs(A.L(at(l.b))[1]) < 1e-3); });
     /* the struts sit lower, on a row of the walls with a ring frame behind it */
@@ -242,10 +266,10 @@ var FLOATSTRONG = (function (I, B3) {
     var taken = new Set(); tag.forEach(function (g, e) { if (/strut_web$/.test(g)) { var n = distinct(corners(e)); n.forEach(function (a, i) { taken.add(pair(a, n[(i + 1) % n.length])); }); } });
     lines = lines.filter(function (l) { return !(/(vert|top)_stiff$/.test(l.role || '') && taken.has(pair(l.a, l.b))); });
 
-    /* every bar set off from the plate it stands on: half the thickest of that kind of plate, and its own middle */
-    var most = {}; tag.forEach(function (g, e) { most[g] = Math.max(most[g] || 0, thick[e]); });
+    /* every bar set off from the plate it stands on: half of the plate under this piece of it, and its own middle. Where the plate changes beside the bar, the thicker side counts */
+    var most = {}, under = new Map(); tag.forEach(function (g, e) { most[g] = Math.max(most[g] || 0, thick[e]); corners(e).forEach(function (n) { var q = n + g; under.set(q, Math.max(under.get(q) || 0, thick[e])); }); });
     lines.forEach(function (l) {
-      if (l.kind !== 'beam' || !l.up || l.sec.kind === 'tube') return; var r = l.role.split('.'), d = (l.tp !== undefined ? l.tp : ON[r[1]] ? most[r[0] + '.' + ON[r[1]]] : 0) / 2 + l.sec.yc;
+      if (l.kind !== 'beam' || !l.up || l.sec.kind === 'tube') return; var r = l.role.split('.'), g = r[0] + '.' + ON[r[1]], t = Math.min(under.get(l.a + g) || 9, under.get(l.b + g) || 9), d = (l.tp !== undefined ? l.tp : !ON[r[1]] ? 0 : t < 9 ? t : most[g] || 0) / 2 + l.sec.yc;
       l.off = [l.up[0] * d, l.up[1] * d, l.up[2] * d]; delete l.pk; delete l.tp; delete l.draw;
     });
     /* one material for each thickness; the drawing's plates keep the density that makes up for the straight sides of their elements */

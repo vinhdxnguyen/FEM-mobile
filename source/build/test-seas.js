@@ -10,7 +10,7 @@ const near = (a, b, r) => Math.abs(a - b) <= r * Math.abs(b), top = (ex, r) => X
 // ---------- the inside ----------
 { const a = FM.build(2), was = JSON.stringify([size(a), a.ties, a.lines.slice(0, 50)]), b = ST.apply(a), P = (i) => [b.X[3 * i], b.X[3 * i + 1], b.X[3 * i + 2]];
   ok(JSON.stringify([size(a), a.ties, a.lines.slice(0, 50)]) === was, 'the drawing is left as it is');
-  ok(size(b) === '23885,25977,23549', 'nodes, plates and bars', size(b));
+  ok(size(b) === '23885,25977,23585', 'nodes, plates and bars', size(b));
   const used = new Uint8Array(b.X.length / 3); b.conn.forEach((n) => { used[n] = 1; }); let loose = 0; b.lines.forEach((l) => { used[l.a] |= 2; used[l.b] |= 2; }); for (const u of used) if (!u) loose++; ok(loose === 0, 'no node stands alone', loose);
   let thin = Infinity, flatT = 0; const seen = new Set(); let twice = 0;
   for (let e = 0; e < b.conn.length / 4; e++) { const n = [0, 1, 2, 3].map((j) => b.conn[4 * e + j]).filter((v, j, q) => q.indexOf(v) === j), k = n.slice().sort((x, y) => x - y).join(); if (seen.has(k)) twice++; seen.add(k); const p = n.map(P); for (let j = 0; j < n.length; j++) { const q = p[(j + 1) % n.length]; thin = Math.min(thin, Math.hypot(p[j][0] - q[0], p[j][1] - q[1], p[j][2] - q[2])); } if (n.length < 3) flatT++; }
@@ -19,9 +19,9 @@ const near = (a, b, r) => Math.abs(a - b) <= r * Math.abs(b), top = (ex, r) => X
   const out = (m) => { let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (let i = 0; i < m.X.length; i++) { lo[i % 3] = Math.min(lo[i % 3], m.X[i]); hi[i % 3] = Math.max(hi[i % 3], m.X[i]); } return lo.concat(hi).map((v) => v.toFixed(6)).join(); }; ok(out(a) === out(b), 'the outside is as large as it was'); }
 // ---------- the seas ----------
 const nn = (ex) => ex.model.X.length / 3;
-for (const [design, steel] of [['drawn', 3920.9], ['strong', 4891.8]]) {
+for (const [design, steel] of [['drawn', 3920.9], ['strong', 5399.98]]) {
   const own = X.build('inside', 2, { design }); ok(near(own.dry / 1e3, steel, 1e-4), design + ': its steel', own.dry / 1e3);
-  const c0 = X.defaults(own); c0.g = 1; c0.loads = []; const r0 = X.run(own, c0), want = design === 'drawn' ? [813.5, 175.4] : [116.7, 125.6]; ok(near(top(own, r0), want[0], 1e-3) && near(r0.maxVm / 1e6, want[1], 1e-3), design + ': under its own weight', top(own, r0) + ' ' + r0.maxVm / 1e6);
+  const c0 = X.defaults(own); c0.g = 1; c0.loads = []; const r0 = X.run(own, c0), want = design === 'drawn' ? [813.5, 175.4] : [91.6, 99.3]; ok(near(top(own, r0), want[0], 1e-3) && near(r0.maxVm / 1e6, want[1], 1e-3), design + ': under its own weight', top(own, r0) + ' ' + r0.maxVm / 1e6);
   for (const sea of ['rated', 'strong', 'storm', 'regular']) {
     const ex = X.build('inside', 2, { design, load: sea }), cfg = X.defaults(ex), name = design + ' ' + sea, q = W.CASES[name]; ex.sync(cfg); ex.model.mat = cfg.mats;
     const n6 = 6 * nn(ex), still = new Float64Array(n6), drive = new Float64Array(n6); F.weight(ex.model, [0, 0, -9.81], still); ex.afloat(still, cfg); ex.drive(drive, cfg);

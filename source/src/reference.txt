@@ -390,6 +390,7 @@ The moment shown is the most likely one in which the governing stiffener reaches
 $$ a(ω) = k S r^* / \sqrt{m_0}
 with $k$ about 3.5 to 3.8 from three hours of waves with random phases, played through several times. The pressure, the weight, the inertia, the ballast, the chains, the thrust and the drag of the wind at that moment are laid on the mesh together.
 where: $p_0$ incoming wave, $p_7$ thrown back, $p_j$ made by motion $j$, $σ_0$ the stress under still water, wind and chains, $A$ and $B$ added mass and damping, $C$ stiffness of water and mooring, $r^*$ the conjugate of $r$.
+Held against: the yield strength over the factors of the ABS rules for single point moorings (3-2-2/7); the design table of IEC 61400-3 puts these seas in one safety class.
 From NREL: the sea states, the masses, the chains, the rated thrust. Worked out for the app: pressure and motions, with 3,156 panels, 18 periods from 4.2 to 27 s and 200 m of water. Assumed: 25 m of drift, where the chains can pull harder than the wind pushes and the masses carry the rest as a steady push; damping by drag, the drag of the parked rotor and the tower.
 out: Waves that are steep or break, slow drift, gusts, the rotor's own response, buckling, the pressure above the still waterline, and wind and waves from two sides.
 src: C. Allen et al., Definition of the UMaine VolturnUS-S Reference Platform Developed for the IEA Wind 15-Megawatt Offshore Reference Wind Turbine, NREL/TP-5000-76773, 2020.
